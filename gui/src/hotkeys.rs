@@ -140,6 +140,7 @@ mod platform {
             Self
         }
 
+        #[allow(dead_code)]
         pub fn set_enabled(&mut self, _enabled: bool) {}
 
         pub fn stop(&mut self) {}

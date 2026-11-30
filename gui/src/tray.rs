@@ -11,8 +11,11 @@ pub enum TrayAction {
     ApplyProfile(String),
     SetLightBarPower(bool),
     SetLightBarBrightness(u8),
+    #[cfg_attr(not(windows), allow(dead_code))]
     ToggleCrosshair,
+    #[cfg_attr(not(windows), allow(dead_code))]
     CycleFpsCounter,
+    #[cfg_attr(not(windows), allow(dead_code))]
     CycleInput,
     Standby,
     Refresh,
