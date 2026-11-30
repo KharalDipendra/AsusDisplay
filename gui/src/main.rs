@@ -8,6 +8,7 @@ mod assets;
 mod autostart;
 mod components;
 mod hotkeys;
+mod idle;
 mod ipc;
 mod settings;
 mod theme;
@@ -90,11 +91,16 @@ fn main() {
     }
 
     let initial_settings = settings::load();
-    let (worker_handle, worker_rx) = worker::spawn_worker(initial_settings.sleep_multiplier, initial_settings.auto_rotate);
+    let (worker_handle, worker_rx) = worker::spawn_worker(
+        initial_settings.sleep_multiplier,
+        initial_settings.auto_rotate,
+        initial_settings.idle_dim_minutes,
+        initial_settings.idle_dim_level,
+    );
     let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
     let tray_handle = SystemTrayHandle::spawn(tray_tx.clone());
     let hotkey_mgr = hotkeys::HotkeyManager::new(initial_settings.hotkeys_enabled, tray_tx.clone());
-    ipc::spawn_ipc_listener(tray_tx);
+    ipc::spawn_ipc_listener(tray_tx, worker_handle.clone());
 
     // Bridge blocking mpsc tray/IPC events onto an async_channel for zero-polling GPUI wakeup.
     let (async_tray_tx, async_tray_rx) = async_channel::unbounded::<TrayAction>();

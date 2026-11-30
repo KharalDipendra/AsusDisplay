@@ -32,18 +32,30 @@ It's free and open source, a few MB, with no account and no telemetry.
 - **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB and the rest, one click away.
 - **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Variable Overdrive, and the
   GamePlus crosshair, timer and FPS counter.
-- **OLED care** for ROG OLED monitors: panel usage hours, pixel cleaning, screen move, uniform
-  brightness, logo and taskbar detection, plus quick screen standby from the tray.
+- **OLED care** for ROG OLED monitors: panel usage hours, idle dimming (dims without triggering
+  DisplayPort sleep), pixel cleaning, screen move, uniform brightness, logo and taskbar detection,
+  plus quick screen standby from the tray.
 - **Colour:** colour temperature, gamma, red/green/blue gain and saturation.
 - **Input switching** between HDMI, DisplayPort and USB-C, plus KVM, picture-in-picture and a
   virtual OSD remote on monitors that have them.
 - **Profiles & automation:** save your settings, switch by app (AppSync), or schedule brightness
   and profiles by time of day.
-- **Tray icon & shortcuts:** close the window and change modes, inputs, brightness or profiles from
-  the system tray. Optional global hotkeys on Windows (`Ctrl+Alt+Up/Down`, `C`, `F`, `K`) and
-  scroll-to-dim on Linux.
-- **Several monitors** at once, each in its own tab, with optional brightness sync across displays.
+- **Tray icon & shortcuts:** close the window and change brightness, GameVisual modes, HDR modes,
+  inputs or profiles from the system tray. Optional global hotkeys on Windows (`Ctrl+Alt+Up/Down`,
+  `C`, `F`, `K`) and scroll-to-dim on Linux.
+- **Several monitors** at once, each in its own tab, with relative brightness sync across displays
+  (keeps per-monitor offsets intact).
 - **ASUS monitor light bars** (Linux and Windows).
+
+## Why AsusDisplay?
+
+| | AsusDisplay | ASUS DisplayWidget Center | Twinkle Tray / ddcutil |
+|---|---|---|---|
+| **OS** | Linux & Windows | Windows only | Windows or Linux |
+| **Footprint** | ~5 MB native Rust (GPUI) | ~600 MB (.NET + PyTorch) | Electron / CLI |
+| **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
+| **AppSync, Day/Night Schedule & OLED Idle Dim** | Yes | AppSync only | Schedules / brightness only |
+| **Account / Telemetry** | None | Yes | None |
 
 The app asks your monitor what it supports and only shows those settings, so you won't see
 controls your monitor doesn't have.
@@ -94,8 +106,8 @@ Prebuilt binaries are on the [Releases](../../releases) page once tagged, or you
 
 ### Windows
 
-1. Download `asusdisplay-*-windows-x86_64.zip` from [Releases](../../releases), unzip it, and run
-   `asusdisplay-gui.exe`.
+1. Download `AsusDisplay-*-Setup-x86_64.exe` (installer) or `asusdisplay-*-windows-x86_64.zip`
+   (portable) from [Releases](../../releases).
 2. Or build from source with [Rust](https://rustup.rs) and Visual Studio Build Tools (**Desktop
    development with C++**):
    ```powershell
@@ -118,6 +130,9 @@ sudo apt install ./asusdisplay_*_amd64.deb
 
 **Other distros (tarball):** download `asusdisplay-*-linux-x86_64.tar.gz` from
 [Releases](../../releases), extract it, and run `./install.sh`.
+
+**NixOS:** run directly with `nix run github:KharalDipendra/AsusDisplay` (enable
+`hardware.i2c.enable = true;` for DDC/CI permissions).
 
 **Build from source (Arch):**
 

@@ -53,6 +53,9 @@ If you have an ASUS monitor light bar, `asusdisplay lightbar white 60 5000` and
 
 Monitor capabilities are cached on disk (`caps_cache.json` in the config folder) so repeat runs
 start immediately; pass `--no-cache` (or click **Rescan** in the GUI) to re-read from the monitor.
+When `asusdisplay-gui` is already running in the tray, `asusdisplay get`, `set`, and
+`profile apply` automatically route through its loopback daemon to skip re-enumeration, avoid
+DDC/CI bus collisions, and keep GUI sliders in sync.
 
 `asusdisplay-gui --tray` starts straight into the tray. `asusdisplay-gui --monitor 1` opens on the
 second monitor's tab (also works when the app is already running in the tray).

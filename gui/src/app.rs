@@ -228,22 +228,56 @@ impl DaemonState {
 
     /// Shows the new value right away and queues the write; the worker reports back if it fails.
     fn write(&mut self, key: &'static str, input: String, force: bool, cx: &mut Context<Self>) {
-        let targets: Vec<usize> = if self.settings.sync_brightness && key == "brightness" && self.monitors.len() > 1 {
-            (0..self.monitors.len()).collect()
-        } else {
-            vec![self.active]
-        };
-        for index in targets {
-            if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == key)) {
-                match f.kind {
-                    Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
-                    Kind::Toggle => f.on = input == "on",
-                    Kind::Enum => f.selected = Some(input.clone()),
-                    _ => {}
+        if self.settings.sync_brightness
+            && key == "brightness"
+            && self.monitors.len() > 1
+            && let Ok(new_val) = input.parse::<i32>()
+        {
+            let active = self.active;
+            let old_val = self
+                .features
+                .get(&active)
+                .and_then(|l| l.iter().find(|f| f.key == "brightness"))
+                .map(|f| i32::from(f.current));
+            let delta = old_val.map(|old| new_val - old);
+
+            for index in 0..self.monitors.len() {
+                let target_val: u16 = if index == active {
+                    new_val.clamp(0, 100) as u16
+                } else if let Some(d) = delta
+                    && let Some(f) = self.features.get(&index).and_then(|l| l.iter().find(|f| f.key == "brightness"))
+                {
+                    let max = i32::from(f.max.max(1));
+                    (i32::from(f.current) + d).clamp(0, max) as u16
+                } else {
+                    new_val.clamp(0, 100) as u16
+                };
+
+                if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == "brightness")) {
+                    f.current = target_val;
                 }
+                self.worker.send(WorkerCommand::Write {
+                    index,
+                    key,
+                    input: target_val.to_string(),
+                    force,
+                });
             }
-            self.worker.send(WorkerCommand::Write { index, key, input: input.clone(), force });
+            self.sync_tray();
+            cx.notify();
+            return;
         }
+
+        let index = self.active;
+        if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == key)) {
+            match f.kind {
+                Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
+                Kind::Toggle => f.on = input == "on",
+                Kind::Enum => f.selected = Some(input.clone()),
+                _ => {}
+            }
+        }
+        self.worker.send(WorkerCommand::Write { index, key, input, force });
         self.sync_tray();
         cx.notify();
     }
@@ -410,6 +444,13 @@ impl DaemonState {
             self.feature(key).map_or_else(Vec::new, |f| f.choices.iter().map(|c| (c.name.clone(), c.label.clone())).collect())
         };
         let level = |key| self.feature(key).filter(|f| f.blocked.is_none()).map(|f| f.current);
+        let hdr_choices = self.feature("hdr").map_or_else(Vec::new, |f| {
+            f.choices
+                .iter()
+                .filter(|c| c.raw != 0)
+                .map(|c| (c.name.clone(), c.label.clone()))
+                .collect()
+        });
         tray.update(TrayStateSnapshot {
             monitors: self.monitors.clone(),
             active_monitor: self.active,
@@ -420,6 +461,8 @@ impl DaemonState {
             contrast: level("contrast"),
             current_mode: self.feature("mode").and_then(|f| f.selected.clone()),
             available_modes: choices("mode"),
+            current_hdr: self.feature("hdr").and_then(|f| f.selected.clone()),
+            available_hdr: hdr_choices,
             current_input: self.feature("input").and_then(|f| f.selected.clone()),
             available_inputs: choices("input"),
             profiles: self.profiles.iter().map(|p| p.name.clone()).collect(),
@@ -1328,13 +1371,42 @@ impl MainView {
             .into_any_element(),
             row(
                 "Sync brightness across monitors",
-                hint("Adjusts brightness on all connected monitors together."),
+                hint("Adjusts all monitors together while keeping each monitor's brightness offset."),
                 switch("sync-brightness", sync_brightness, false, on_daemon(&self.daemon, move |s, cx| {
                     s.update_settings(|cfg| cfg.sync_brightness = !sync_brightness, cx);
                 })),
             )
             .into_any_element(),
         ];
+
+        let idle_opts: Vec<(String, String)> = [("0", "Off"), ("5", "5m"), ("10", "10m"), ("15", "15m"), ("30", "30m")]
+            .into_iter()
+            .map(|(v, l)| (v.to_string(), l.to_string()))
+            .collect();
+        let current_idle = state.settings.idle_dim_minutes.to_string();
+        let idle_level = state.settings.idle_dim_level;
+        let d_idle = self.daemon.clone();
+        general.push(
+            row(
+                "Idle dimming (OLED)",
+                hint("Dims screens to 5% when away without triggering display sleep, then restores on input."),
+                segmented(
+                    "idle-dim",
+                    &idle_opts,
+                    Some(current_idle.as_str()),
+                    false,
+                    Rc::new(move |v: String, _, cx| {
+                        if let Ok(minutes) = v.parse::<u16>() {
+                            d_idle.update(cx, |s, cx| {
+                                s.update_settings(|cfg| cfg.idle_dim_minutes = minutes, cx);
+                                s.worker.send(WorkerCommand::SetIdleDim { minutes, level: idle_level });
+                            });
+                        }
+                    }),
+                ),
+            )
+            .into_any_element(),
+        );
 
         #[cfg(windows)]
         {

@@ -5,6 +5,7 @@
 
 pub mod appsync;
 mod caps;
+pub mod daemon_ipc;
 mod features;
 pub mod lightbar;
 mod monitor;

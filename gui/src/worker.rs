@@ -1,10 +1,11 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use asusdisplay::appsync::{self, AppSyncConfig};
+use asusdisplay::daemon_ipc::{DaemonItem, DaemonReply, DaemonRequest};
 use asusdisplay::lightbar::{self, Effect};
 use asusdisplay::profiles::{self, MonitorProfile};
 use asusdisplay::schedule::{self, ScheduleConfig};
@@ -137,6 +138,8 @@ pub enum WorkerCommand {
     SaveAppSyncConfig { config: AppSyncConfig },
     SaveScheduleConfig { config: ScheduleConfig },
     SetSleepMultiplier { multiplier: f64 },
+    SetIdleDim { minutes: u16, level: u16 },
+    DaemonCli { req: DaemonRequest, reply_tx: SyncSender<DaemonReply> },
     SetActiveMonitor { index: usize },
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetAutoRotate { enabled: bool },
@@ -200,6 +203,9 @@ struct WorkerState {
     last_matched_rule: Option<String>,
     schedule_config: ScheduleConfig,
     last_schedule_entry: Option<String>,
+    idle_dim_minutes: u16,
+    idle_dim_level: u16,
+    idle_saved_brightness: Option<Vec<(usize, u16)>>,
     auto_rotate_enabled: bool,
     last_orientation: Option<u16>,
     lightbar_state: LightBarState,
@@ -207,7 +213,13 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(ev_tx: async_channel::Sender<WorkerEvent>, sleep_multiplier: f64, auto_rotate_enabled: bool) -> Self {
+    fn new(
+        ev_tx: async_channel::Sender<WorkerEvent>,
+        sleep_multiplier: f64,
+        auto_rotate_enabled: bool,
+        idle_dim_minutes: u16,
+        idle_dim_level: u16,
+    ) -> Self {
         Self {
             monitors: Vec::new(),
             loaded: HashSet::new(),
@@ -219,6 +231,9 @@ impl WorkerState {
             last_matched_rule: None,
             schedule_config: schedule::load_schedule_config(),
             last_schedule_entry: None,
+            idle_dim_minutes,
+            idle_dim_level: idle_dim_level.min(100),
+            idle_saved_brightness: None,
             auto_rotate_enabled,
             last_orientation: None,
             lightbar_state: LightBarState::default(),
@@ -510,6 +525,178 @@ impl WorkerState {
         });
     }
 
+    fn restore_idle_brightness(&mut self) {
+        let Some(saved) = self.idle_saved_brightness.take() else { return };
+        for (index, level) in saved {
+            if let Some(m) = self.monitors.get_mut(index) {
+                let _ = m.set_vcp(0x10, level);
+                if let Some(f) = m.feature("brightness") {
+                    self.reload_feature(index, &f);
+                }
+            }
+        }
+    }
+
+    fn poll_idle_dim(&mut self) {
+        if self.idle_dim_minutes == 0 || self.monitors.is_empty() {
+            self.restore_idle_brightness();
+            return;
+        }
+        let Some(idle) = crate::idle::idle_duration() else { return };
+        let threshold = Duration::from_secs(u64::from(self.idle_dim_minutes) * 60);
+        if idle >= threshold && self.idle_saved_brightness.is_none() {
+            let mut saved = Vec::new();
+            let dim_to = self.idle_dim_level;
+            for index in 0..self.monitors.len() {
+                if let Some(m) = self.monitors.get_mut(index)
+                    && let Ok(vcp) = m.get_vcp(0x10)
+                    && vcp.current > dim_to
+                    && m.set_vcp(0x10, dim_to).is_ok()
+                {
+                    saved.push((index, vcp.current));
+                    if let Some(f) = m.feature("brightness") {
+                        self.reload_feature(index, &f);
+                    }
+                }
+            }
+            if !saved.is_empty() {
+                self.idle_saved_brightness = Some(saved);
+            }
+        } else if idle < Duration::from_secs(5) && self.idle_saved_brightness.is_some() {
+            self.restore_idle_brightness();
+        }
+    }
+
+    fn select_cli_monitors(&self, selector: Option<&str>) -> Result<Vec<usize>, String> {
+        if self.monitors.is_empty() {
+            return Err("no DDC/CI monitors found".into());
+        }
+        let Some(s) = selector else {
+            return Ok(vec![0]);
+        };
+        if s.eq_ignore_ascii_case("all") {
+            return Ok((0..self.monitors.len()).collect());
+        }
+        if let Ok(i) = s.parse::<usize>() {
+            return if i < self.monitors.len() {
+                Ok(vec![i])
+            } else {
+                Err(format!("no monitor {i}, see 'list'"))
+            };
+        }
+        let s = s.to_lowercase();
+        let found: Vec<usize> = (0..self.monitors.len())
+            .filter(|&i| {
+                let m = &self.monitors[i];
+                let serial = m.edid.as_ref().and_then(|e| e.serial.as_deref()).unwrap_or_default();
+                m.model.to_lowercase().contains(&s)
+                    || [m.id.as_str(), m.connector.as_deref().unwrap_or_default(), serial]
+                        .iter()
+                        .any(|v| v.to_lowercase() == s)
+            })
+            .collect();
+        if found.is_empty() {
+            Err(format!("no monitor matches '{s}', see 'list'"))
+        } else {
+            Ok(found)
+        }
+    }
+
+    fn handle_daemon_cli(&mut self, req: DaemonRequest) -> DaemonReply {
+        let display = match &req {
+            DaemonRequest::Get { display, .. }
+            | DaemonRequest::Set { display, .. }
+            | DaemonRequest::ApplyProfile { display, .. } => display.as_deref(),
+        };
+        let indices = match self.select_cli_monitors(display) {
+            Ok(i) => i,
+            Err(e) => return DaemonReply { ok: false, items: Vec::new(), error: Some(e) },
+        };
+
+        let mut items = Vec::with_capacity(indices.len());
+        match req {
+            DaemonRequest::Get { feature, .. } => {
+                for index in indices {
+                    let Some(m) = self.monitors.get_mut(index) else { continue };
+                    let Some(f) = m.feature(&feature) else {
+                        return DaemonReply {
+                            ok: false,
+                            items: Vec::new(),
+                            error: Some(format!("unknown feature '{feature}', see 'features --all'")),
+                        };
+                    };
+                    match m.read(&f) {
+                        Ok(r) => items.push(DaemonItem {
+                            model: m.model.clone(),
+                            id: m.id.clone(),
+                            text: r.text,
+                            key: Some(f.key.to_string()),
+                            label: Some(f.label.to_string()),
+                            code: Some(format!("0x{:02X}", f.code)),
+                            current: Some(r.current),
+                            max: Some(r.max),
+                            unavailable: Some(r.unavailable),
+                            on: r.on,
+                            selected: r.selected,
+                        }),
+                        Err(e) => return DaemonReply { ok: false, items: Vec::new(), error: Some(e) },
+                    }
+                }
+            }
+            DaemonRequest::Set { feature, value, force, .. } => {
+                for index in indices {
+                    let Some(m) = self.monitors.get_mut(index) else { continue };
+                    let Some(f) = m.feature(&feature) else {
+                        return DaemonReply {
+                            ok: false,
+                            items: Vec::new(),
+                            error: Some(format!("unknown feature '{feature}', see 'features --all'")),
+                        };
+                    };
+                    if let Err(e) = m.write(&f, &value, force) {
+                        return DaemonReply { ok: false, items: Vec::new(), error: Some(e) };
+                    }
+                    if matches!(f.key, "mode" | "color-temp" | "reset") {
+                        self.load_monitor(index);
+                    } else if f.kind != Kind::Action {
+                        self.reload_feature(index, &f);
+                    }
+                }
+            }
+            DaemonRequest::ApplyProfile { name, .. } => {
+                let profile = match profiles::load_profile(&name) {
+                    Ok(p) => p,
+                    Err(e) => return DaemonReply { ok: false, items: Vec::new(), error: Some(e) },
+                };
+                for index in indices {
+                    let Some(m) = self.monitors.get_mut(index) else { continue };
+                    match profiles::apply_profile(m, &profile) {
+                        Ok(count) => {
+                            let model = m.model.clone();
+                            let id = m.id.clone();
+                            self.load_monitor(index);
+                            items.push(DaemonItem {
+                                model,
+                                id,
+                                text: format!("applied profile '{}' ({count} settings)", profile.name),
+                                key: None,
+                                label: None,
+                                code: None,
+                                current: None,
+                                max: None,
+                                unavailable: None,
+                                on: None,
+                                selected: None,
+                            });
+                        }
+                        Err(e) => return DaemonReply { ok: false, items: Vec::new(), error: Some(e) },
+                    }
+                }
+            }
+        }
+        DaemonReply { ok: true, items, error: None }
+    }
+
     fn generate_report(&mut self, index: usize) {
         let Some(monitor) = self.monitors.get_mut(index) else { return };
         let markdown = asusdisplay::report::generate_device_report(monitor);
@@ -652,17 +839,23 @@ fn coalesce(rx: &mpsc::Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCom
     *pending = out;
 }
 
-pub fn spawn_worker(sleep_multiplier: f64, auto_rotate: bool) -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
+pub fn spawn_worker(
+    sleep_multiplier: f64,
+    auto_rotate: bool,
+    idle_dim_minutes: u16,
+    idle_dim_level: u16,
+) -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<WorkerEvent>();
 
     let _ = thread::Builder::new().name("asusdisplay-worker".into()).spawn(move || {
-        let mut state = WorkerState::new(ev_tx, sleep_multiplier, auto_rotate);
+        let mut state = WorkerState::new(ev_tx, sleep_multiplier, auto_rotate, idle_dim_minutes, idle_dim_level);
         state.send_initial_state();
 
         let mut pending: VecDeque<WorkerCommand> = VecDeque::new();
         let mut last_appsync = Instant::now();
         let mut last_schedule = Instant::now();
+        let mut last_idle_check = Instant::now();
         let mut last_rotate = Instant::now();
         let mut last_display_check = Instant::now();
 
@@ -717,6 +910,17 @@ pub fn spawn_worker(sleep_multiplier: f64, auto_rotate: bool) -> (WorkerHandle, 
                         state.sleep_multiplier = if multiplier.is_finite() && multiplier > 0.0 { multiplier } else { 1.0 };
                         state.discover(false);
                     }
+                    WorkerCommand::SetIdleDim { minutes, level } => {
+                        state.idle_dim_minutes = minutes;
+                        state.idle_dim_level = level.min(100);
+                        if minutes == 0 {
+                            state.restore_idle_brightness();
+                        }
+                    }
+                    WorkerCommand::DaemonCli { req, reply_tx } => {
+                        let reply = state.handle_daemon_cli(req);
+                        let _ = reply_tx.send(reply);
+                    }
                     WorkerCommand::SetActiveMonitor { index } => state.active_monitor = index,
                     WorkerCommand::SetAutoRotate { enabled } => {
                         state.auto_rotate_enabled = enabled;
@@ -743,7 +947,10 @@ pub fn spawn_worker(sleep_multiplier: f64, auto_rotate: bool) -> (WorkerHandle, 
                         (s.on, s.is_rgb, s.effect, s.r, s.g, s.b) = (true, true, effect, r, g, b);
                         state.apply_lightbar_state();
                     }
-                    WorkerCommand::Shutdown => break,
+                    WorkerCommand::Shutdown => {
+                        state.restore_idle_brightness();
+                        break;
+                    }
                 }
             }
 
@@ -755,6 +962,10 @@ pub fn spawn_worker(sleep_multiplier: f64, auto_rotate: bool) -> (WorkerHandle, 
             if last_schedule.elapsed() >= Duration::from_secs(15) {
                 last_schedule = Instant::now();
                 state.poll_schedule();
+            }
+            if state.idle_dim_minutes > 0 && last_idle_check.elapsed() >= Duration::from_secs(2) {
+                last_idle_check = Instant::now();
+                state.poll_idle_dim();
             }
             // Windows only: on Linux each pass would probe idle I2C buses for EDIDs every few seconds.
             if cfg!(windows) && pending.is_empty() && last_display_check.elapsed() >= Duration::from_secs(5) {

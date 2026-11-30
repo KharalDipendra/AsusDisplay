@@ -26,10 +26,11 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Package Windows zip
+      - name: Package Windows zip and installer
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.0.0-dev" }
+          $ver = $tag.TrimStart('v')
           $stage = "dist\asusdisplay-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target\release\asusdisplay.exe $stage\
@@ -37,10 +38,18 @@ jobs:
           Copy-Item README.md, LICENSE $stage\
           Compress-Archive -Path "$stage\*" -DestinationPath "dist\asusdisplay-$tag-windows-x86_64.zip" -Force
 
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          $isccPath = if ($iscc) { $iscc.Source } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" } else { $null }
+          if ($isccPath) {
+            & $isccPath "/DAppVersion=$ver" packaging\windows\installer.iss
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.exe
 
   build-linux:
     name: Build Linux (x86_64)

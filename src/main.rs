@@ -159,6 +159,14 @@ fn run(cli: &Cli) -> Result<()> {
         }
     }
 
+    // Fast path: if the GUI daemon is already running and no low-level override flags were passed,
+    // route Get / Set / Profile Apply through it to avoid re-enumeration and DDC/CI bus contention.
+    if cli.bus.is_none() && !cli.no_cache && !cli.verbose && (cli.sleep_mult - 1.0).abs() < f64::EPSILON
+        && let Some(res) = try_via_daemon(cli)
+    {
+        return res;
+    }
+
     let options = Options {
         bus: cli.bus,
         sleep_multiplier: cli.sleep_mult,
@@ -232,6 +240,58 @@ fn print_json(value: &impl serde::Serialize) -> Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     println!("{text}");
     Ok(())
+}
+
+fn try_via_daemon(cli: &Cli) -> Option<Result<()>> {
+    use asusdisplay::daemon_ipc::{self, DaemonRequest};
+
+    let req = match &cli.command {
+        Command::Get { feature } => DaemonRequest::Get {
+            display: cli.display.clone(),
+            feature: feature.clone(),
+        },
+        Command::Set { feature, value } => DaemonRequest::Set {
+            display: cli.display.clone(),
+            feature: feature.clone(),
+            value: value.clone(),
+            force: cli.force,
+        },
+        Command::Profile { action: ProfileAction::Apply { name } } => DaemonRequest::ApplyProfile {
+            display: cli.display.clone(),
+            name: name.clone(),
+        },
+        _ => return None,
+    };
+
+    let reply = daemon_ipc::try_send(&req)?;
+    if !reply.ok {
+        return Some(Err(reply.error.unwrap_or_else(|| "daemon request failed".into())));
+    }
+
+    if matches!(cli.command, Command::Get { .. }) {
+        if cli.json {
+            let out = if reply.items.len() == 1 {
+                print_json(&reply.items[0])
+            } else {
+                print_json(&reply.items)
+            };
+            return Some(out);
+        }
+        for item in &reply.items {
+            if reply.items.len() > 1 {
+                println!("== {} ({})", item.model, item.id);
+            }
+            println!("{}", item.text);
+        }
+    } else if matches!(cli.command, Command::Profile { action: ProfileAction::Apply { .. } }) {
+        for item in &reply.items {
+            if reply.items.len() > 1 {
+                println!("== {} ({})", item.model, item.id);
+            }
+            println!("{}", item.text);
+        }
+    }
+    Some(Ok(()))
 }
 
 fn command_json(m: &mut Monitor, cli: &Cli) -> Result<Option<Value>> {

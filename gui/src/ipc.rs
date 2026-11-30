@@ -2,14 +2,17 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
+use asusdisplay::daemon_ipc::{DaemonReply, DaemonRequest};
+
 use crate::tray::TrayAction;
+use crate::worker::{WorkerCommand, WorkerHandle};
 
 fn daemon_addr_path() -> PathBuf {
-    asusdisplay::config_dir().join("daemon.addr")
+    asusdisplay::daemon_ipc::addr_path()
 }
 
 /// Attempts to contact a running instance via `daemon.addr` and ask it to show its window,
@@ -57,8 +60,8 @@ fn parse_command(line: &str) -> Option<TrayAction> {
 }
 
 /// Binds a loopback IPC listener, records its port in `daemon.addr`, and forwards
-/// `SHOW` activation requests onto `action_tx`.
-pub fn spawn_ipc_listener(action_tx: Sender<TrayAction>) {
+/// `SHOW` activation requests onto `action_tx` and `CLI` commands to `worker`.
+pub fn spawn_ipc_listener(action_tx: Sender<TrayAction>, worker: WorkerHandle) {
     let config_dir = asusdisplay::config_dir();
     let _ = fs::create_dir_all(&config_dir);
 
@@ -76,14 +79,39 @@ pub fn spawn_ipc_listener(action_tx: Sender<TrayAction>) {
         .name("asusdisplay-ipc".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
-                let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
-                if reader.read_line(&mut line).is_ok()
-                    && let Some(action) = parse_command(&line)
-                {
+                if reader.read_line(&mut line).is_err() {
+                    continue;
+                }
+                if let Some(json_str) = line.trim().strip_prefix("CLI ") {
+                    let reply = match serde_json::from_str::<DaemonRequest>(json_str) {
+                        Ok(req) => {
+                            let (reply_tx, reply_rx) = mpsc::sync_channel::<DaemonReply>(1);
+                            worker.send(WorkerCommand::DaemonCli { req, reply_tx });
+                            reply_rx.recv_timeout(Duration::from_secs(4)).unwrap_or_else(|_| DaemonReply {
+                                ok: false,
+                                items: Vec::new(),
+                                error: Some("daemon timed out".into()),
+                            })
+                        }
+                        Err(e) => DaemonReply {
+                            ok: false,
+                            items: Vec::new(),
+                            error: Some(format!("invalid CLI request: {e}")),
+                        },
+                    };
+                    if let Ok(encoded) = serde_json::to_string(&reply) {
+                        let mut stream = reader.into_inner();
+                        let _ = writeln!(stream, "{encoded}");
+                        let _ = stream.flush();
+                    }
+                    continue;
+                }
+                if let Some(action) = parse_command(&line) {
                     let mut stream = reader.into_inner();
                     let _ = stream.write_all(b"OK\n");
                     let _ = stream.flush();

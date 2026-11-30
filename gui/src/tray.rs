@@ -34,6 +34,8 @@ pub struct TrayStateSnapshot {
     /// `(choice name, label)` pairs; `current_*` is a choice name.
     pub current_mode: Option<String>,
     pub available_modes: Vec<(String, String)>,
+    pub current_hdr: Option<String>,
+    pub available_hdr: Vec<(String, String)>,
     pub current_input: Option<String>,
     pub available_inputs: Vec<(String, String)>,
     pub profiles: Vec<String>,
@@ -327,6 +329,46 @@ mod platform {
                 );
             }
 
+            // HDR Mode submenu
+            if !self.snapshot.available_hdr.is_empty() {
+                let hdrs = self.snapshot.available_hdr.clone();
+                let selected = self
+                    .snapshot
+                    .current_hdr
+                    .as_ref()
+                    .and_then(|cur| hdrs.iter().position(|(v, _)| v == cur))
+                    .unwrap_or(0);
+                let options = hdrs
+                    .iter()
+                    .map(|(_, name)| RadioItem {
+                        label: name.clone(),
+                        ..Default::default()
+                    })
+                    .collect();
+                items.push(
+                    SubMenu {
+                        label: "HDR Mode".into(),
+                        submenu: vec![
+                            RadioGroup {
+                                selected,
+                                select: Box::new(move |this: &mut Self, idx| {
+                                    if let Some((val, _)) = hdrs.get(idx) {
+                                        let _ = this.action_tx.send(TrayAction::Write {
+                                            key: "hdr",
+                                            input: val.clone(),
+                                        });
+                                    }
+                                }),
+                                options,
+                            }
+                            .into(),
+                        ],
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+
             // Input Source submenu
             if !self.snapshot.available_inputs.is_empty() {
                 let inputs = self.snapshot.available_inputs.clone();
@@ -577,6 +619,21 @@ mod platform {
             let _ = menu.append(&mode_sub);
         }
 
+        if !snapshot.available_hdr.is_empty() {
+            let hdr_sub = Submenu::new("HDR Mode", true);
+            for (val, name) in &snapshot.available_hdr {
+                let item = CheckMenuItem::with_id(
+                    format!("hdr:{val}"),
+                    name,
+                    true,
+                    snapshot.current_hdr.as_ref() == Some(val),
+                    None,
+                );
+                let _ = hdr_sub.append(&item);
+            }
+            let _ = menu.append(&hdr_sub);
+        }
+
         if !snapshot.available_inputs.is_empty() {
             let input_sub = Submenu::new("Input Source", true);
             for (val, name) in &snapshot.available_inputs {
@@ -649,6 +706,8 @@ mod platform {
                     Some(TrayAction::Write { key: "brightness", input: rest.to_string() })
                 } else if let Some(rest) = id.strip_prefix("mode:") {
                     Some(TrayAction::Write { key: "mode", input: rest.to_string() })
+                } else if let Some(rest) = id.strip_prefix("hdr:") {
+                    Some(TrayAction::Write { key: "hdr", input: rest.to_string() })
                 } else if let Some(rest) = id.strip_prefix("input:") {
                     Some(TrayAction::Write { key: "input", input: rest.to_string() })
                 } else if let Some(rest) = id.strip_prefix("profile:") {
