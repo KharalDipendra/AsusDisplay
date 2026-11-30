@@ -486,6 +486,11 @@ pub fn all(model: &str) -> Vec<Feature> {
         Feature::choose("osd-shortcut-2", "OSD Shortcut 2", 0xFB, "OSD", shortcut(0)).packed(0x00FF),
 
         // ---- ToggleSettings2 (0xFD) bits confirmed written by the app ----
+        if proart {
+            Feature::toggle("hdr-preview", "HDR Preview", 0x0001, "HDR")
+        } else {
+            Feature::toggle("vrr", "Adaptive-Sync / VRR", 0x0001, "Gaming")
+        },
         Feature::toggle("ascr", "ASCR", 0x0002, "Picture").oled_hidden(),
         Feature::toggle("screen-saver", "Screen Dimming", 0x0008, "OLED Care"),
         Feature::toggle("pixel-cleaning", "Pixel Cleaning", 0x0010, "OLED Care")

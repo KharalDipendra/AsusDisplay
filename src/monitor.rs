@@ -37,6 +37,7 @@ pub struct Monitor {
     pub edid: Option<Edid>,
     ddc: Box<dyn Ddc>,
     caps: Option<Result<Capabilities>>,
+    use_cache: bool,
     /// The 0xEF reply: read once, used for both the table version and the ASUS vendor check.
     version: Option<Option<Vcp>>,
 }
@@ -50,7 +51,11 @@ impl Monitor {
         os_name: Option<String>,
     ) -> Monitor {
         let model = edid.as_ref().and_then(|e| e.name.clone()).or(os_name).unwrap_or_else(|| "unknown".into());
-        Monitor { id, connector, model, edid, ddc, caps: None, version: None }
+        Monitor { id, connector, model, edid, ddc, caps: None, use_cache: false, version: None }
+    }
+
+    pub(crate) fn set_use_cache(&mut self, use_cache: bool) {
+        self.use_cache = use_cache;
     }
 
     pub fn is_asus(&self) -> bool {
@@ -66,12 +71,26 @@ impl Monitor {
         features::is_oled(&self.model)
     }
 
-    /// Read once per `Monitor`; it takes a second or two. Falls back to the strings DisplayWidget
-    /// Center ships for monitors that don't answer.
+    /// Read once per `Monitor`; cached on disk across runs unless disabled. Falls back to the
+    /// strings DisplayWidget Center ships for monitors that don't answer.
     pub fn capabilities(&mut self) -> Result<&Capabilities> {
-        let (ddc, model) = (&mut self.ddc, &self.model);
+        let (ddc, model, edid, use_cache) = (&mut self.ddc, &self.model, &self.edid, self.use_cache);
         let caps = self.caps.get_or_insert_with(|| {
-            let raw = ddc.capabilities().or_else(|e| caps::fallback(model).map(str::to_string).ok_or(e));
+            let key = use_cache
+                .then(|| caps::cache_key(model, edid.as_ref().and_then(|e| e.serial.as_deref())))
+                .flatten();
+            if let Some(cached) = key.as_deref().and_then(caps::load_cached) {
+                return Ok(Capabilities::parse(&cached));
+            }
+            let raw = match ddc.capabilities() {
+                Ok(raw) => {
+                    if let Some(k) = &key {
+                        caps::save_cached(k, &raw);
+                    }
+                    Ok(raw)
+                }
+                Err(e) => caps::fallback(model).map(str::to_string).ok_or(e),
+            };
             raw.map(|raw| Capabilities::parse(&raw))
         });
         caps.as_ref().map_err(Clone::clone)
@@ -426,7 +445,7 @@ mod tests {
         let mut m = xg27acdms();
         assert!(m.new_table() && m.is_asus_vcp() && m.is_oled());
         let keys: Vec<_> = m.features(false).iter().map(|f| f.key).collect();
-        assert!(keys.contains(&"uniform-brightness") && keys.contains(&"screen-move"));
+        assert!(keys.contains(&"vrr") && keys.contains(&"uniform-brightness") && keys.contains(&"screen-move"));
         assert!(!keys.contains(&"od"), "OLED hides overdrive");
         assert!(!keys.contains(&"ascr"), "OLED hides ASCR");
         assert!(!keys.contains(&"kvm"), "F3(FE) means KVM not available");

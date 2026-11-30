@@ -31,6 +31,10 @@ struct Cli {
     #[arg(long, global = true, default_value_t = 1.0)]
     sleep_mult: f64,
 
+    /// Ignore cached monitor capabilities and re-read over DDC/CI
+    #[arg(long, global = true)]
+    no_cache: bool,
+
     /// Output JSON instead of human-readable text
     #[arg(long, global = true)]
     json: bool,
@@ -155,7 +159,12 @@ fn run(cli: &Cli) -> Result<()> {
         }
     }
 
-    let options = Options { bus: cli.bus, sleep_multiplier: cli.sleep_mult, verbose: cli.verbose };
+    let options = Options {
+        bus: cli.bus,
+        sleep_multiplier: cli.sleep_mult,
+        no_cache: cli.no_cache,
+        verbose: cli.verbose,
+    };
     let mut monitors = asusdisplay::enumerate(&options);
     if monitors.is_empty() {
         let hint = if cfg!(target_os = "linux") { "Load i2c-dev and install the udev rule (see README), or retry with -v" } else { "check the monitor supports DDC/CI and it's enabled in the OSD" };

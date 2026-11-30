@@ -49,7 +49,10 @@ shortcuts. Disruptive settings and values outside what the monitor advertises ne
 `asusdisplay raw 0xE9` reads any VCP code and `asusdisplay raw 0xE9 1` writes it, without checks.
 
 If you have an ASUS monitor light bar, `asusdisplay lightbar white 60 5000` and
-`asusdisplay lightbar rgb static 255 80 0` control it (Linux, hidraw).
+`asusdisplay lightbar rgb static 255 80 0` control it (Linux hidraw and Windows HID).
+
+Monitor capabilities are cached on disk (`caps_cache.json` in the config folder) so repeat runs
+start immediately; pass `--no-cache` (or click **Rescan** in the GUI) to re-read from the monitor.
 
 `asusdisplay-gui --tray` starts straight into the tray. `asusdisplay-gui --monitor 1` opens on the
 second monitor's tab (also works when the app is already running in the tray).

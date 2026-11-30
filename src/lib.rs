@@ -10,6 +10,7 @@ pub mod lightbar;
 mod monitor;
 pub mod profiles;
 pub mod report;
+pub mod schedule;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -19,7 +20,7 @@ mod windows;
 #[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("asusdisplay only supports Linux (i2c-dev) and Windows (dxva2)");
 
-pub use caps::Capabilities;
+pub use caps::{Capabilities, clear_cache as clear_caps_cache};
 pub use features::{Choice, Feature, Kind, ProductLine};
 pub use monitor::{Monitor, Reading, Support, parse_number};
 
@@ -46,13 +47,15 @@ pub struct Options {
     pub bus: Option<u32>,
     /// Scales the DDC/CI delays. Raise it for monitors that answer slowly.
     pub sleep_multiplier: f64,
+    /// Ignore the on-disk capabilities cache and query the monitor directly.
+    pub no_cache: bool,
     /// Print bus discovery to stderr.
     pub verbose: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { bus: None, sleep_multiplier: 1.0, verbose: false }
+        Self { bus: None, sleep_multiplier: 1.0, no_cache: false, verbose: false }
     }
 }
 
@@ -63,6 +66,9 @@ pub fn enumerate(options: &Options) -> Vec<Monitor> {
     #[cfg(windows)]
     let mut monitors = windows::enumerate(options);
 
+    for m in &mut monitors {
+        m.set_use_cache(!options.no_cache);
+    }
     monitors.sort_by_key(|m| (!m.is_asus(), m.id.to_lowercase()));
     monitors
 }

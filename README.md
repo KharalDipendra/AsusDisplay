@@ -5,9 +5,9 @@
 <h1 align="center">AsusDisplay</h1>
 
 <p align="center">
-  <a href="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/releases"><img src="https://img.shields.io/github/v/release/KharalDipendra/Asus-Displaywidget-Linux?label=download" alt="Latest release"></a>
-  <a href="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/actions/workflows/ci.yml"><img src="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/KharalDipendra/Asus-Displaywidget-Linux" alt="License"></a>
+  <a href="https://github.com/KharalDipendra/AsusDisplay/releases"><img src="https://img.shields.io/github/v/release/KharalDipendra/AsusDisplay?label=download" alt="Latest release"></a>
+  <a href="https://github.com/KharalDipendra/AsusDisplay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KharalDipendra/AsusDisplay/ci.yml?label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/KharalDipendra/AsusDisplay" alt="License"></a>
 </p>
 
 <p align="center">
@@ -30,19 +30,20 @@ It's free and open source, a few MB, with no account and no telemetry.
 
 - **Brightness and contrast** sliders that change instantly.
 - **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB and the rest, one click away.
-- **Gaming settings:** HDR mode, Shadow Boost, Variable Overdrive, and the GamePlus crosshair, timer
-  and FPS counter.
-- **OLED care** for ROG OLED monitors: pixel cleaning, screen move, uniform brightness, logo and
-  taskbar detection.
+- **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Variable Overdrive, and the
+  GamePlus crosshair, timer and FPS counter.
+- **OLED care** for ROG OLED monitors: panel usage hours, pixel cleaning, screen move, uniform
+  brightness, logo and taskbar detection, plus quick screen standby from the tray.
 - **Colour:** colour temperature, gamma, red/green/blue gain and saturation.
-- **Input switching** between HDMI, DisplayPort and USB-C, plus KVM and picture-in-picture on
-  monitors that have them.
-- **Profiles:** save your settings and switch back with one click. Pick a picture mode or profile
-  per app, and the monitor switches when you open that game.
-- **Tray icon:** close the window and change modes, inputs, brightness or profiles from the system
-  tray. On Linux you can scroll on the icon to change brightness.
+- **Input switching** between HDMI, DisplayPort and USB-C, plus KVM, picture-in-picture and a
+  virtual OSD remote on monitors that have them.
+- **Profiles & automation:** save your settings, switch by app (AppSync), or schedule brightness
+  and profiles by time of day.
+- **Tray icon & shortcuts:** close the window and change modes, inputs, brightness or profiles from
+  the system tray. Optional global hotkeys on Windows (`Ctrl+Alt+Up/Down`, `C`, `F`, `K`) and
+  scroll-to-dim on Linux.
 - **Several monitors** at once, each in its own tab, with optional brightness sync across displays.
-- **ASUS monitor light bars** (Linux).
+- **ASUS monitor light bars** (Linux and Windows).
 
 The app asks your monitor what it supports and only shows those settings, so you won't see
 controls your monitor doesn't have.
@@ -79,8 +80,8 @@ Prebuilt binaries are on the [Releases](../../releases) page once tagged, or you
 2. Or build from source with [Rust](https://rustup.rs) and Visual Studio Build Tools (**Desktop
    development with C++**):
    ```powershell
-   git clone https://github.com/KharalDipendra/Asus-Displaywidget-Linux
-   cd Asus-Displaywidget-Linux
+   git clone https://github.com/KharalDipendra/AsusDisplay
+   cd AsusDisplay
    cargo build --release --workspace
    .\target\release\asusdisplay-gui.exe
    ```
@@ -104,8 +105,8 @@ sudo apt install ./asusdisplay_*_amd64.deb
 ```sh
 sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland
 
-git clone https://github.com/KharalDipendra/Asus-Displaywidget-Linux
-cd Asus-Displaywidget-Linux
+git clone https://github.com/KharalDipendra/AsusDisplay
+cd AsusDisplay
 cargo build --release --workspace
 ./linux/install.sh
 ```

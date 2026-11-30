@@ -11,6 +11,10 @@ pub enum TrayAction {
     ApplyProfile(String),
     SetLightBarPower(bool),
     SetLightBarBrightness(u8),
+    ToggleCrosshair,
+    CycleFpsCounter,
+    CycleInput,
+    Standby,
     Refresh,
     Quit,
 }
@@ -433,6 +437,19 @@ mod platform {
 
             items.push(MenuItem::Separator);
 
+            if !self.snapshot.model_name.is_empty() {
+                items.push(
+                    StandardItem {
+                        label: "Screen Standby".into(),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.action_tx.send(TrayAction::Standby);
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+
             items.push(
                 StandardItem {
                     label: "Rescan Monitors".into(),
@@ -600,6 +617,9 @@ mod platform {
         }
 
         let _ = menu.append(&PredefinedMenuItem::separator());
+        if !snapshot.model_name.is_empty() {
+            let _ = menu.append(&MenuItem::with_id("standby", "Screen Standby", true, None));
+        }
         let _ = menu.append(&MenuItem::with_id("refresh", "Rescan Monitors", true, None));
         let _ = menu.append(&MenuItem::with_id("quit", "Quit AsusDisplay", true, None));
 
@@ -609,6 +629,7 @@ mod platform {
     fn parse_menu_action(id: &str, lightbar_on: &AtomicBool) -> Option<TrayAction> {
         match id {
             "toggle" => Some(TrayAction::ToggleWindow),
+            "standby" => Some(TrayAction::Standby),
             "refresh" => Some(TrayAction::Refresh),
             "quit" => Some(TrayAction::Quit),
             "lb_power" => {

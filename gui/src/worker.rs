@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use asusdisplay::appsync::{self, AppSyncConfig};
 use asusdisplay::lightbar::{self, Effect};
 use asusdisplay::profiles::{self, MonitorProfile};
+use asusdisplay::schedule::{self, ScheduleConfig};
 use asusdisplay::{Choice, Feature, Kind, Monitor, Options, Reading};
 
 pub type RgbEffect = Effect;
@@ -123,7 +124,7 @@ pub struct LightBarSnapshot {
 
 #[derive(Debug, Clone)]
 pub enum WorkerCommand {
-    Discover,
+    Discover { fresh: bool },
     LoadMonitor { index: usize },
     /// `input` is what the CLI takes: a number, a choice name, or on/off.
     Write { index: usize, key: &'static str, input: String, force: bool },
@@ -134,6 +135,8 @@ pub enum WorkerCommand {
     ExportProfile { name: String, path: PathBuf },
     ImportProfile { path: PathBuf },
     SaveAppSyncConfig { config: AppSyncConfig },
+    SaveScheduleConfig { config: ScheduleConfig },
+    SetSleepMultiplier { multiplier: f64 },
     SetActiveMonitor { index: usize },
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetAutoRotate { enabled: bool },
@@ -156,6 +159,7 @@ pub enum WorkerEvent {
     LightBarLoaded { snapshot: Option<LightBarSnapshot> },
     ProfilesUpdated { profiles: Vec<MonitorProfile> },
     AppSyncUpdated { config: AppSyncConfig, active_rule: Option<String> },
+    ScheduleUpdated { config: ScheduleConfig, active_entry: Option<String> },
     ReportGenerated { markdown: String },
     StatusMessage { message: String, is_error: bool },
 }
@@ -190,9 +194,12 @@ struct WorkerState {
     /// Monitor ids that already got an automatic re-detect after going silent.
     retried: HashSet<String>,
     active_monitor: usize,
+    sleep_multiplier: f64,
     show_unsupported: bool,
     appsync_config: AppSyncConfig,
     last_matched_rule: Option<String>,
+    schedule_config: ScheduleConfig,
+    last_schedule_entry: Option<String>,
     auto_rotate_enabled: bool,
     last_orientation: Option<u16>,
     lightbar_state: LightBarState,
@@ -200,19 +207,29 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(ev_tx: async_channel::Sender<WorkerEvent>) -> Self {
+    fn new(ev_tx: async_channel::Sender<WorkerEvent>, sleep_multiplier: f64, auto_rotate_enabled: bool) -> Self {
         Self {
             monitors: Vec::new(),
             loaded: HashSet::new(),
             retried: HashSet::new(),
             active_monitor: 0,
+            sleep_multiplier: if sleep_multiplier.is_finite() && sleep_multiplier > 0.0 { sleep_multiplier } else { 1.0 },
             show_unsupported: std::env::args().any(|a| a == "--all-vcp"),
             appsync_config: appsync::load_appsync_config(),
             last_matched_rule: None,
-            auto_rotate_enabled: false,
+            schedule_config: schedule::load_schedule_config(),
+            last_schedule_entry: None,
+            auto_rotate_enabled,
             last_orientation: None,
             lightbar_state: LightBarState::default(),
             ev_tx,
+        }
+    }
+
+    fn options(&self) -> Options {
+        Options {
+            sleep_multiplier: self.sleep_multiplier,
+            ..Default::default()
         }
     }
 
@@ -230,12 +247,20 @@ impl WorkerState {
             config: self.appsync_config.clone(),
             active_rule: self.last_matched_rule.clone(),
         });
+        self.emit(WorkerEvent::ScheduleUpdated {
+            config: self.schedule_config.clone(),
+            active_entry: self.last_schedule_entry.clone(),
+        });
         self.refresh_lightbar();
-        self.discover();
+        self.discover(false);
+        self.poll_schedule();
     }
 
-    fn discover(&mut self) {
-        self.set_monitors(asusdisplay::enumerate(&Options::default()));
+    fn discover(&mut self, fresh: bool) {
+        if fresh {
+            asusdisplay::clear_caps_cache();
+        }
+        self.set_monitors(asusdisplay::enumerate(&self.options()));
     }
 
     fn set_monitors(&mut self, monitors: Vec<Monitor>) {
@@ -249,7 +274,7 @@ impl WorkerState {
     /// driver reset. Enumerating costs no DDC/CI traffic (Windows asks the OS, Linux reads sysfs
     /// and EDIDs), so this is cheap enough to run every few seconds.
     fn check_displays(&mut self) {
-        let fresh = asusdisplay::enumerate(&Options::default());
+        let fresh = asusdisplay::enumerate(&self.options());
         let key = |m: &Monitor| (m.id.clone(), m.model.clone());
         if !fresh.iter().map(key).eq(self.monitors.iter().map(key)) {
             return self.set_monitors(fresh);
@@ -269,7 +294,7 @@ impl WorkerState {
     fn recover(&mut self, index: usize) {
         let Some(id) = self.monitors.get(index).map(|m| m.id.clone()) else { return };
         if self.retried.insert(id) {
-            self.discover();
+            self.discover(false);
         } else {
             self.emit(WorkerEvent::MonitorFailed { index });
         }
@@ -417,6 +442,74 @@ impl WorkerState {
         }
     }
 
+    fn save_schedule_config(&mut self, config: ScheduleConfig) {
+        match schedule::save_schedule_config(&config) {
+            Ok(()) => {
+                self.schedule_config = config.clone();
+                self.last_schedule_entry = None;
+                self.emit(WorkerEvent::ScheduleUpdated { config, active_entry: None });
+                self.poll_schedule();
+            }
+            Err(e) => self.emit_status(format!("Couldn't save schedule: {e}"), true),
+        }
+    }
+
+    fn schedule_targets(&self) -> Vec<usize> {
+        if self.monitors.is_empty() {
+            return Vec::new();
+        }
+        match self.schedule_config.target_monitor.as_deref() {
+            None | Some("all") => (0..self.monitors.len()).collect(),
+            Some(model) => {
+                let matched: Vec<usize> = self
+                    .monitors
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.model.eq_ignore_ascii_case(model))
+                    .map(|(i, _)| i)
+                    .collect();
+                if matched.is_empty() {
+                    (0..self.monitors.len()).collect()
+                } else {
+                    matched
+                }
+            }
+        }
+    }
+
+    fn poll_schedule(&mut self) {
+        if !self.schedule_config.enabled || self.monitors.is_empty() {
+            return;
+        }
+        let (hour, minute) = schedule::local_time_hm();
+        let entry = schedule::active_entry(&self.schedule_config, hour, minute).cloned();
+        let entry_id = entry.as_ref().map(|e| format!("{} ({})", e.name, e.time_label()));
+        if entry_id == self.last_schedule_entry {
+            return;
+        }
+        self.last_schedule_entry = entry_id.clone();
+
+        if let Some(entry) = entry {
+            let targets = self.schedule_targets();
+            for index in targets {
+                if let Some(profile) = &entry.target_profile {
+                    self.apply_profile(index, profile);
+                } else if let Some(level) = entry.target_brightness {
+                    self.write(index, "brightness", &level.to_string(), false);
+                    if let Some(m) = self.monitors.get_mut(index)
+                        && let Some(f) = m.feature("brightness")
+                    {
+                        self.reload_feature(index, &f);
+                    }
+                }
+            }
+        }
+        self.emit(WorkerEvent::ScheduleUpdated {
+            config: self.schedule_config.clone(),
+            active_entry: entry_id,
+        });
+    }
+
     fn generate_report(&mut self, index: usize) {
         let Some(monitor) = self.monitors.get_mut(index) else { return };
         let markdown = asusdisplay::report::generate_device_report(monitor);
@@ -559,16 +652,17 @@ fn coalesce(rx: &mpsc::Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCom
     *pending = out;
 }
 
-pub fn spawn_worker() -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
+pub fn spawn_worker(sleep_multiplier: f64, auto_rotate: bool) -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<WorkerEvent>();
 
     let _ = thread::Builder::new().name("asusdisplay-worker".into()).spawn(move || {
-        let mut state = WorkerState::new(ev_tx);
+        let mut state = WorkerState::new(ev_tx, sleep_multiplier, auto_rotate);
         state.send_initial_state();
 
         let mut pending: VecDeque<WorkerCommand> = VecDeque::new();
         let mut last_appsync = Instant::now();
+        let mut last_schedule = Instant::now();
         let mut last_rotate = Instant::now();
         let mut last_display_check = Instant::now();
 
@@ -589,10 +683,10 @@ pub fn spawn_worker() -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
 
             if let Some(cmd) = cmd {
                 match cmd {
-                    WorkerCommand::Discover => {
+                    WorkerCommand::Discover { fresh } => {
                         // A manual rescan gives every monitor a fresh chance.
                         state.retried.clear();
-                        state.discover();
+                        state.discover(fresh);
                     }
                     // Only the first time; writes that change other settings reload on their own.
                     WorkerCommand::LoadMonitor { index } => {
@@ -618,6 +712,11 @@ pub fn spawn_worker() -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
                     WorkerCommand::ExportProfile { name, path } => state.export_profile(&name, path),
                     WorkerCommand::ImportProfile { path } => state.import_profile(path),
                     WorkerCommand::SaveAppSyncConfig { config } => state.save_appsync_config(config),
+                    WorkerCommand::SaveScheduleConfig { config } => state.save_schedule_config(config),
+                    WorkerCommand::SetSleepMultiplier { multiplier } => {
+                        state.sleep_multiplier = if multiplier.is_finite() && multiplier > 0.0 { multiplier } else { 1.0 };
+                        state.discover(false);
+                    }
                     WorkerCommand::SetActiveMonitor { index } => state.active_monitor = index,
                     WorkerCommand::SetAutoRotate { enabled } => {
                         state.auto_rotate_enabled = enabled;
@@ -652,6 +751,10 @@ pub fn spawn_worker() -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
             if last_appsync.elapsed() >= appsync_interval {
                 last_appsync = Instant::now();
                 state.poll_appsync();
+            }
+            if last_schedule.elapsed() >= Duration::from_secs(15) {
+                last_schedule = Instant::now();
+                state.poll_schedule();
             }
             // Windows only: on Linux each pass would probe idle I2C buses for EDIDs every few seconds.
             if cfg!(windows) && pending.is_empty() && last_display_check.elapsed() >= Duration::from_secs(5) {

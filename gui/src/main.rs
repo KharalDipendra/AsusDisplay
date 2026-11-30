@@ -7,7 +7,9 @@ mod app;
 mod assets;
 mod autostart;
 mod components;
+mod hotkeys;
 mod ipc;
+mod settings;
 mod theme;
 mod tray;
 mod worker;
@@ -87,9 +89,11 @@ fn main() {
         return;
     }
 
-    let (worker_handle, worker_rx) = worker::spawn_worker();
+    let initial_settings = settings::load();
+    let (worker_handle, worker_rx) = worker::spawn_worker(initial_settings.sleep_multiplier, initial_settings.auto_rotate);
     let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
     let tray_handle = SystemTrayHandle::spawn(tray_tx.clone());
+    let hotkey_mgr = hotkeys::HotkeyManager::new(initial_settings.hotkeys_enabled, tray_tx.clone());
     ipc::spawn_ipc_listener(tray_tx);
 
     // Bridge blocking mpsc tray/IPC events onto an async_channel for zero-polling GPUI wakeup.
@@ -108,7 +112,14 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             let daemon = cx.new(|cx| {
-                DaemonState::new(worker_handle.clone(), tray_handle, !start_in_tray, cx)
+                DaemonState::new(
+                    worker_handle.clone(),
+                    tray_handle,
+                    hotkey_mgr,
+                    initial_settings,
+                    !start_in_tray,
+                    cx,
+                )
             });
 
             if !start_in_tray {
@@ -177,6 +188,7 @@ fn main() {
                                     }
                                 }
                                 TrayAction::Quit => {
+                                    tray_daemon.update(cx, |state, _| state.stop_hotkeys());
                                     shutdown_worker.send(WorkerCommand::Shutdown);
                                     ipc::cleanup_ipc_file();
                                     cx.quit();

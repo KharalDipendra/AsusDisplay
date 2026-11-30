@@ -107,7 +107,7 @@ jobs:
           Architecture: amd64
           Depends: libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1
           Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
-          Homepage: https://github.com/KharalDipendra/Asus-Displaywidget-Linux
+          Homepage: https://github.com/KharalDipendra/AsusDisplay
           Description: Free ASUS DisplayWidget Center alternative for Linux
            Control ASUS monitors over DDC/CI: brightness, GameVisual modes,
            HDR, OLED care, GamePlus, colour, inputs and profiles.

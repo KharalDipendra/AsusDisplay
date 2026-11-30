@@ -11,15 +11,18 @@ use gpui::{
 use asusdisplay::Kind;
 use asusdisplay::appsync::AppRule;
 use asusdisplay::profiles::MonitorProfile;
+use asusdisplay::schedule::{ScheduleConfig, ScheduleEntry, parse_time};
 
 use crate::assets::*;
 use crate::autostart;
 use crate::components::{Callback, TextInput, Variant, button, card, dropdown, row, segmented, slider, switch, toolbar_button};
+use crate::hotkeys::HotkeyManager;
+use crate::settings::{self, GuiSettings};
 use crate::theme;
 use crate::tray::{SystemTrayHandle, TrayAction, TrayStateSnapshot};
 use crate::worker::{FeatureState, LightBarSnapshot, MonitorInfo, RgbEffect, WorkerCommand, WorkerEvent, WorkerHandle};
 
-const REPO_URL: &str = "https://github.com/KharalDipendra/Asus-Displaywidget-Linux";
+const REPO_URL: &str = "https://github.com/KharalDipendra/AsusDisplay";
 
 /// Settings that mean nothing to most people (the OSD remote and the VCP table version).
 const HIDDEN: [&str; 2] = ["vcp-version", "osd"];
@@ -105,6 +108,8 @@ fn section_of(f: &FeatureState) -> &'static str {
 pub struct DaemonState {
     pub worker: WorkerHandle,
     tray: Option<SystemTrayHandle>,
+    hotkeys: HotkeyManager,
+    settings: GuiSettings,
     window_visible: bool,
     monitors: Vec<MonitorInfo>,
     active: usize,
@@ -117,16 +122,22 @@ pub struct DaemonState {
     profiles: Vec<MonitorProfile>,
     appsync: asusdisplay::appsync::AppSyncConfig,
     appsync_match: Option<String>,
+    schedule: ScheduleConfig,
+    schedule_active: Option<String>,
     status: Option<(String, bool)>,
     status_seq: u64,
     autostart: bool,
-    sync_brightness: bool,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    auto_rotate: bool,
 }
 
 impl DaemonState {
-    pub fn new(worker: WorkerHandle, tray: Option<SystemTrayHandle>, window_visible: bool, _cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        worker: WorkerHandle,
+        tray: Option<SystemTrayHandle>,
+        hotkeys: HotkeyManager,
+        settings: GuiSettings,
+        window_visible: bool,
+        _cx: &mut Context<Self>,
+    ) -> Self {
         let active = std::env::args()
             .skip_while(|a| a != "--monitor" && a != "-m")
             .nth(1)
@@ -135,6 +146,8 @@ impl DaemonState {
         Self {
             worker,
             tray,
+            hotkeys,
+            settings,
             window_visible,
             monitors: Vec::new(),
             active,
@@ -145,12 +158,24 @@ impl DaemonState {
             profiles: Vec::new(),
             appsync: Default::default(),
             appsync_match: None,
+            schedule: Default::default(),
+            schedule_active: None,
             status: None,
             status_seq: 0,
             autostart: autostart::is_autostart_enabled(),
-            sync_brightness: false,
-            auto_rotate: false,
         }
+    }
+
+    pub fn stop_hotkeys(&mut self) {
+        self.hotkeys.stop();
+    }
+
+    fn update_settings(&mut self, change: impl FnOnce(&mut GuiSettings), cx: &mut Context<Self>) {
+        change(&mut self.settings);
+        if let Err(e) = settings::save(&self.settings) {
+            self.set_status(format!("Couldn't save settings: {e}"), true, cx);
+        }
+        cx.notify();
     }
 
     pub fn sync_window_visible(&mut self, visible: bool) {
@@ -170,7 +195,7 @@ impl DaemonState {
 
     fn discover(&mut self, cx: &mut Context<Self>) {
         self.scanning = true;
-        self.worker.send(WorkerCommand::Discover);
+        self.worker.send(WorkerCommand::Discover { fresh: true });
         self.worker.send(WorkerCommand::RefreshLightBar);
         cx.notify();
     }
@@ -188,7 +213,7 @@ impl DaemonState {
 
     /// Shows the new value right away and queues the write; the worker reports back if it fails.
     fn write(&mut self, key: &'static str, input: String, force: bool, cx: &mut Context<Self>) {
-        let targets: Vec<usize> = if self.sync_brightness && key == "brightness" && self.monitors.len() > 1 {
+        let targets: Vec<usize> = if self.settings.sync_brightness && key == "brightness" && self.monitors.len() > 1 {
             (0..self.monitors.len()).collect()
         } else {
             vec![self.active]
@@ -221,6 +246,27 @@ impl DaemonState {
         change(&mut self.appsync);
         self.worker.send(WorkerCommand::SaveAppSyncConfig { config: self.appsync.clone() });
         cx.notify();
+    }
+
+    fn save_schedule(&mut self, change: impl FnOnce(&mut ScheduleConfig), cx: &mut Context<Self>) {
+        change(&mut self.schedule);
+        self.schedule.entries.sort_by_key(ScheduleEntry::minutes_of_day);
+        self.worker.send(WorkerCommand::SaveScheduleConfig { config: self.schedule.clone() });
+        cx.notify();
+    }
+
+    fn cycle_choice(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let Some(f) = self.feature(key) else { return };
+        if f.choices.is_empty() {
+            return;
+        }
+        let next_idx = f
+            .selected
+            .as_deref()
+            .and_then(|cur| f.choices.iter().position(|c| c.name == cur))
+            .map_or(0, |i| (i + 1) % f.choices.len());
+        let next = f.choices[next_idx].name.clone();
+        self.write(key, next, false, cx);
     }
 
     fn set_status(&mut self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
@@ -287,6 +333,10 @@ impl DaemonState {
                 self.appsync = config;
                 self.appsync_match = active_rule;
             }
+            WorkerEvent::ScheduleUpdated { config, active_entry } => {
+                self.schedule = config;
+                self.schedule_active = active_entry;
+            }
             WorkerEvent::ReportGenerated { markdown } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(markdown));
                 self.set_status("Support report copied to the clipboard", false, cx);
@@ -302,7 +352,7 @@ impl DaemonState {
             TrayAction::SelectMonitor(index) => self.select_monitor(index, cx),
             TrayAction::Write { key, input } => self.write(key, input, false, cx),
             TrayAction::StepBrightness(delta) => {
-                if self.sync_brightness && self.monitors.len() > 1 {
+                if self.settings.sync_brightness && self.monitors.len() > 1 {
                     for index in 0..self.monitors.len() {
                         self.worker.send(WorkerCommand::StepBrightness { index, delta });
                     }
@@ -317,6 +367,22 @@ impl DaemonState {
                 |s| (s.on, s.brightness, s.is_rgb) = (level > 0, level, false),
                 cx,
             ),
+            TrayAction::ToggleCrosshair => {
+                if let Some(f) = self.feature("crosshair") {
+                    let is_off = f.selected.as_deref().is_none_or(|s| s == "off");
+                    let next = if is_off {
+                        f.choices.iter().find(|c| c.name != "off").map(|c| c.name.clone())
+                    } else {
+                        Some("off".to_string())
+                    };
+                    if let Some(val) = next {
+                        self.write("crosshair", val, false, cx);
+                    }
+                }
+            }
+            TrayAction::CycleFpsCounter => self.cycle_choice("fps-counter", cx),
+            TrayAction::CycleInput => self.cycle_choice("input", cx),
+            TrayAction::Standby => self.write("power", "standby".into(), true, cx),
             TrayAction::Refresh => self.discover(cx),
             TrayAction::ToggleWindow | TrayAction::ShowWindow(_) | TrayAction::Quit => {}
         }
@@ -367,6 +433,8 @@ pub struct MainView {
     profile_name: TextInput,
     rule_process: TextInput,
     rule_mode: Option<String>,
+    schedule_time: TextInput,
+    schedule_target: Option<String>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     move_pending: bool,
 }
@@ -382,6 +450,8 @@ impl MainView {
             profile_name: TextInput::new("Profile name, e.g. Night", cx),
             rule_process: TextInput::new("App name, e.g. cs2 or mpv", cx),
             rule_mode: None,
+            schedule_time: TextInput::new("Time (24h), e.g. 21:00", cx),
+            schedule_target: None,
             move_pending: false,
         }
     }
@@ -448,6 +518,43 @@ impl MainView {
             )
         });
         self.rule_process.value.clear();
+    }
+
+    fn add_schedule_entry(&mut self, cx: &mut Context<Self>) {
+        let Some((hour, minute)) = parse_time(&self.schedule_time.value) else {
+            self.daemon.update(cx, |s, cx| s.set_status("Enter a 24-hour time like 08:00 or 21:30", true, cx));
+            return;
+        };
+        let target = self.schedule_target.as_deref().and_then(|v| {
+            if let Some(level) = v.strip_prefix("bright:") {
+                level.parse::<u16>().ok().map(|b| (Some(b), None, format!("Brightness {b}%")))
+            } else {
+                v.strip_prefix("profile:")
+                    .map(|profile| (None, Some(profile.to_string()), format!("Profile {profile}")))
+            }
+        });
+        let Some((target_brightness, target_profile, name)) = target else {
+            self.daemon.update(cx, |s, cx| s.set_status("Pick a brightness level or saved profile", true, cx));
+            return;
+        };
+        self.daemon.update(cx, |s, cx| {
+            s.save_schedule(
+                |c| {
+                    let id = format!("sched-{:02}{:02}-{}", hour, minute, c.entries.len() + 1);
+                    c.entries.push(ScheduleEntry {
+                        id,
+                        name,
+                        hour,
+                        minute,
+                        target_brightness,
+                        target_profile,
+                        enabled: true,
+                    });
+                },
+                cx,
+            )
+        });
+        self.schedule_time.value.clear();
     }
 }
 
@@ -681,7 +788,81 @@ impl MainView {
             }
         }
         // The page heading already names a section with the same title.
-        sections.into_iter().map(|(title, rows)| card(if title == page.label() { "" } else { title }, rows).into_any_element()).collect()
+        let mut cards: Vec<AnyElement> =
+            sections.into_iter().map(|(title, rows)| card(if title == page.label() { "" } else { title }, rows).into_any_element()).collect();
+
+        if page == Page::OledCare
+            && let Some(usage) = state.feature("usage-hours")
+            && usage.blocked.is_none()
+        {
+            let hours = format!("{} hours", usage.text);
+            let status_card = card(
+                "Panel Status",
+                vec![
+                    row(
+                        "Panel usage time",
+                        hint("Reported directly by the monitor (VCP 0xC0)."),
+                        div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(hours),
+                    )
+                    .into_any_element(),
+                ],
+            )
+            .into_any_element();
+            cards.insert(0, status_card);
+        }
+
+        if page == Page::System
+            && let Some(osd) = state.feature("osd")
+        {
+            cards.push(self.osd_remote_card(osd, view));
+        }
+
+        cards
+    }
+
+    fn osd_remote_card(&self, osd: &FeatureState, view: &Entity<Self>) -> AnyElement {
+        let has = |name: &str| osd.choices.iter().any(|c| c.name == name);
+        let key_btn = |id: &'static str, label: &'static str, cmd: &'static str, variant: Variant| {
+            let view = view.clone();
+            button(id, label, variant, !has(cmd), move |_, cx| {
+                view.update(cx, |this, cx| this.write("osd", cmd.into(), cx))
+            })
+        };
+
+        let dpad = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .child(key_btn("osd-up", "Up", "up", Variant::Normal))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(key_btn("osd-left", "Left", "left", Variant::Normal))
+                    .child(key_btn("osd-enter", "Enter", "enter", Variant::Primary))
+                    .child(key_btn("osd-right", "Right", "right", Variant::Normal)),
+            )
+            .child(key_btn("osd-down", "Down", "down", Variant::Normal));
+
+        let nav = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.))
+            .child(key_btn("osd-show", "Menu", "show", Variant::Primary))
+            .child(key_btn("osd-back", "Back", "back", Variant::Normal))
+            .child(key_btn("osd-close", "Close", "close", Variant::Normal));
+
+        card(
+            "On-Screen Menu Remote",
+            vec![
+                row("Menu", hint("Open or dismiss the monitor's own OSD menu."), nav).into_any_element(),
+                row("Navigation", hint("Move through the OSD without reaching behind the monitor."), dpad).into_any_element(),
+            ],
+        )
+        .into_any_element()
     }
 
     fn lightbar_page(&self, state: &DaemonState) -> Vec<AnyElement> {
@@ -833,11 +1014,138 @@ impl MainView {
         );
 
         let mut cards = vec![card("Saved Profiles", rows).into_any_element()];
+        cards.push(card("Day / Night Schedule", self.schedule_rows(state, view, window)).into_any_element());
         let mode = state.feature("mode");
         if mode.is_some() || !state.profiles.is_empty() {
             cards.push(card("Automatic Picture Mode", self.appsync_rows(state, mode, view, window)).into_any_element());
         }
         cards
+    }
+
+    fn schedule_rows(&self, state: &DaemonState, view: &Entity<Self>, window: &Window) -> Vec<AnyElement> {
+        let cfg = &state.schedule;
+        let menu = |id: &'static str| -> (bool, Callback<bool>) {
+            let view = view.clone();
+            let open = self.open_menu.as_deref() == Some(id);
+            (
+                open,
+                Rc::new(move |open, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.open_menu = open.then(|| id.into());
+                        cx.notify();
+                    })
+                }),
+            )
+        };
+
+        let enabled = cfg.enabled;
+        let mut rows = vec![row(
+            "Run brightness & profile schedule",
+            hint(match &state.schedule_active {
+                Some(active) => format!("Active: {active}"),
+                None => "Automatically change brightness or apply a profile at set times of day.".into(),
+            }),
+            switch("schedule-on", enabled, false, on_daemon(&self.daemon, move |s, cx| s.save_schedule(|c| c.enabled = !enabled, cx))),
+        )
+        .into_any_element()];
+
+        if state.monitors.len() > 1 {
+            let mut monitor_opts = vec![("all".to_string(), "All monitors".to_string())];
+            for m in &state.monitors {
+                if !monitor_opts.iter().any(|(v, _)| v.eq_ignore_ascii_case(&m.model_name)) {
+                    monitor_opts.push((m.model_name.clone(), m.model_name.clone()));
+                }
+            }
+            let current = cfg.target_monitor.as_deref().unwrap_or("all");
+            let (open, toggle) = menu("schedule-monitor");
+            let d = self.daemon.clone();
+            rows.push(
+                row(
+                    "Apply to",
+                    None,
+                    dropdown(
+                        "schedule-monitor",
+                        &monitor_opts,
+                        Some(current),
+                        open,
+                        false,
+                        toggle,
+                        Rc::new(move |v: String, _, cx| {
+                            d.update(cx, |s, cx| {
+                                s.save_schedule(
+                                    |c| c.target_monitor = if v == "all" { None } else { Some(v.clone()) },
+                                    cx,
+                                )
+                            })
+                        }),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+
+        for (i, entry) in cfg.entries.iter().enumerate() {
+            let target = entry
+                .target_profile
+                .as_ref()
+                .map(|p| format!("Profile: {p}"))
+                .or_else(|| entry.target_brightness.map(|b| format!("Brightness {b}%")))
+                .unwrap_or_else(|| entry.name.clone());
+            let entry_on = entry.enabled;
+            let controls = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(switch(("sched-on", i), entry_on, false, on_daemon(&self.daemon, move |s, cx| {
+                    s.save_schedule(|c| c.entries.get_mut(i).into_iter().for_each(|e| e.enabled = !entry_on), cx)
+                })))
+                .child(button(("sched-del", i), "Remove", Variant::Danger, false, on_daemon(&self.daemon, move |s, cx| {
+                    s.save_schedule(|c| { if i < c.entries.len() { c.entries.remove(i); } }, cx)
+                })));
+            rows.push(row(entry.time_label(), hint(target), controls).into_any_element());
+        }
+
+        let mut targets: Vec<(String, String)> = [100u16, 80, 60, 40, 25, 10]
+            .into_iter()
+            .map(|b| (format!("bright:{b}"), format!("Brightness {b}%")))
+            .collect();
+        for p in &state.profiles {
+            targets.push((format!("profile:{}", p.name), format!("Profile: {}", p.name)));
+        }
+
+        let (open, toggle) = menu("schedule-new-target");
+        let pick_target: Callback<String> = {
+            let view = view.clone();
+            Rc::new(move |v, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.schedule_target = Some(v);
+                    cx.notify();
+                })
+            })
+        };
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(16.))
+                .py(px(12.))
+                .child(self.schedule_time.render("schedule-time", window, {
+                    let view = view.clone();
+                    move |ev: &KeyDownEvent, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if this.schedule_time.key(ev, cx) {
+                                this.add_schedule_entry(cx);
+                            }
+                            cx.notify();
+                        })
+                    }
+                }))
+                .child(dropdown("schedule-new-target", &targets, self.schedule_target.as_deref(), open, false, toggle, pick_target))
+                .child(button("schedule-add", "Add", Variant::Primary, false, on_view(view, |this, cx| this.add_schedule_entry(cx))))
+                .into_any_element(),
+        );
+        rows
     }
 
     fn appsync_rows(&self, state: &DaemonState, mode: Option<&FeatureState>, view: &Entity<Self>, window: &Window) -> Vec<AnyElement> {
@@ -990,7 +1298,7 @@ impl MainView {
 
     fn settings_page(&self, state: &DaemonState) -> Vec<AnyElement> {
         let autostart = state.autostart;
-        let sync_brightness = state.sync_brightness;
+        let sync_brightness = state.settings.sync_brightness;
         let mut general = vec![
             row(
                 "Launch at login",
@@ -1002,36 +1310,82 @@ impl MainView {
                 "Sync brightness across monitors",
                 hint("Adjusts brightness on all connected monitors together."),
                 switch("sync-brightness", sync_brightness, false, on_daemon(&self.daemon, move |s, cx| {
-                    s.sync_brightness = !sync_brightness;
-                    cx.notify();
+                    s.update_settings(|cfg| cfg.sync_brightness = !sync_brightness, cx);
                 })),
             )
             .into_any_element(),
         ];
 
-        #[cfg(target_os = "linux")]
+        #[cfg(windows)]
         {
-            let on = state.auto_rotate;
+            let hotkeys_on = state.settings.hotkeys_enabled;
             general.push(
                 row(
-                    "Auto-rotate",
-                    hint("Rotates the desktop when you pivot the monitor (needs xrandr, kscreen-doctor or hyprctl)."),
-                    switch("auto-rotate", on, false, on_daemon(&self.daemon, move |s, cx| {
-                        s.auto_rotate = !on;
-                        s.worker.send(WorkerCommand::SetAutoRotate { enabled: !on });
-                        cx.notify();
+                    "Global keyboard shortcuts",
+                    hint("Ctrl+Alt+Up/Down brightness, C crosshair, F FPS counter, K cycle input."),
+                    switch("hotkeys", hotkeys_on, false, on_daemon(&self.daemon, move |s, cx| {
+                        let next = !hotkeys_on;
+                        s.hotkeys.set_enabled(next);
+                        s.update_settings(|cfg| cfg.hotkeys_enabled = next, cx);
                     })),
                 )
                 .into_any_element(),
             );
         }
 
+        #[cfg(target_os = "linux")]
+        {
+            let on = state.settings.auto_rotate;
+            general.push(
+                row(
+                    "Auto-rotate",
+                    hint("Rotates the desktop when you pivot the monitor (needs xrandr, kscreen-doctor or hyprctl)."),
+                    switch("auto-rotate", on, false, on_daemon(&self.daemon, move |s, cx| {
+                        let next = !on;
+                        s.worker.send(WorkerCommand::SetAutoRotate { enabled: next });
+                        s.update_settings(|cfg| cfg.auto_rotate = next, cx);
+                    })),
+                )
+                .into_any_element(),
+            );
+        }
+
+        let timings: Vec<(String, String)> = [("1.0", "1×"), ("1.5", "1.5×"), ("2.0", "2×"), ("3.0", "3×")]
+            .into_iter()
+            .map(|(v, l)| (v.to_string(), l.to_string()))
+            .collect();
+        let current_timing = format!("{:.1}", state.settings.sleep_multiplier);
+        let d = self.daemon.clone();
+        general.push(
+            row(
+                "DDC/CI timing",
+                hint("Raise this if your monitor occasionally drops reads or writes."),
+                segmented(
+                    "sleep-mult",
+                    &timings,
+                    Some(current_timing.as_str()),
+                    false,
+                    Rc::new(move |v: String, _, cx| {
+                        if let Ok(mult) = v.parse::<f64>() {
+                            d.update(cx, |s, cx| {
+                                s.update_settings(|cfg| cfg.sleep_multiplier = mult, cx);
+                                s.worker.send(WorkerCommand::SetSleepMultiplier { multiplier: mult });
+                            });
+                        }
+                    }),
+                ),
+            )
+            .into_any_element(),
+        );
+
+        let d_quit = self.daemon.clone();
         let worker = state.worker.clone();
         general.push(
             row(
                 "Quit AsusDisplay",
                 hint("Closing the window keeps it running in the tray. This stops it."),
                 button("quit", "Quit", Variant::Normal, false, move |_, cx| {
+                    d_quit.update(cx, |s, _| s.stop_hotkeys());
                     worker.send(WorkerCommand::Shutdown);
                     crate::ipc::cleanup_ipc_file();
                     cx.quit();

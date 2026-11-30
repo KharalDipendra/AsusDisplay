@@ -1,6 +1,50 @@
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
 
 use crate::ProductLine;
+
+fn cache_path() -> PathBuf {
+    crate::config_dir().join("caps_cache.json")
+}
+
+/// Stable cache key for a monitor's capabilities string (`None` for unidentified monitors).
+pub fn cache_key(model: &str, serial: Option<&str>) -> Option<String> {
+    let model = model.trim();
+    if model.is_empty() || model.eq_ignore_ascii_case("unknown") {
+        return None;
+    }
+    let serial = serial.map(str::trim).unwrap_or("");
+    Some(format!("{model}::{serial}"))
+}
+
+pub fn load_cached(key: &str) -> Option<String> {
+    let text = fs::read_to_string(cache_path()).ok()?;
+    let map: BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
+    map.get(key).filter(|s| !s.trim().is_empty()).cloned()
+}
+
+pub fn save_cached(key: &str, raw: &str) {
+    if raw.trim().is_empty() {
+        return;
+    }
+    let path = cache_path();
+    let mut map: BTreeMap<String, String> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if map.get(key).map(String::as_str) == Some(raw) {
+        return;
+    }
+    map.insert(key.to_string(), raw.to_string());
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let _ = fs::write(path, json);
+    }
+}
+
+pub fn clear_cache() {
+    let _ = fs::remove_file(cache_path());
+}
 
 /// The `vcp(...)` section of an MCCS capabilities string, e.g. `vcp(10 12 14(05 06) FD(7879))`.
 /// ASUS also uses 4-digit tokens: 16-bit values and bit masks.
