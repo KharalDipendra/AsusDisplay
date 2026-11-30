@@ -48,6 +48,25 @@ It's free and open source, a few MB, with no account and no telemetry.
 The app asks your monitor what it supports and only shows those settings, so you won't see
 controls your monitor doesn't have.
 
+<table>
+  <tr>
+    <td><img src="docs/images/gui-oled.png" alt="OLED Care page showing panel usage hours and OLED protection toggles"></td>
+    <td><img src="docs/images/gui-gaming.png" alt="Gaming page showing Adaptive-Sync / VRR and GamePlus controls"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>OLED Care &amp; panel usage hours</em></td>
+    <td align="center"><em>Adaptive-Sync / VRR &amp; GamePlus</em></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/gui-profiles.png" alt="Profiles page showing Saved Profiles, Day/Night Schedule, and AppSync"></td>
+    <td><img src="docs/images/gui-settings.png" alt="Settings page showing brightness sync, global hotkeys, and DDC/CI timing"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Profiles, Day / Night Schedule &amp; AppSync</em></td>
+    <td align="center"><em>Multi-monitor sync, hotkeys &amp; settings</em></td>
+  </tr>
+</table>
+
 ## Supported monitors
 
 There's no model list. Like DisplayWidget Center, the app reads what each monitor supports, so any

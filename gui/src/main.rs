@@ -66,7 +66,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         println!(
-            "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
+            "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  -p, --page <PAGE>       Open on a specific page (picture, color, gaming, oled-care, inputs, system, profiles, settings)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
             env!("CARGO_PKG_VERSION")
         );
         return;

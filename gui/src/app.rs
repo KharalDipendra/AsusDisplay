@@ -53,6 +53,21 @@ impl Page {
         Page::Settings,
     ];
 
+    fn parse(s: &str) -> Option<Page> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "picture" => Some(Page::Picture),
+            "color" | "colour" => Some(Page::Color),
+            "gaming" => Some(Page::Gaming),
+            "oled" | "oled-care" | "oledcare" => Some(Page::OledCare),
+            "inputs" | "input" => Some(Page::Inputs),
+            "system" => Some(Page::System),
+            "lightbar" | "light-bar" => Some(Page::LightBar),
+            "profiles" | "profile" => Some(Page::Profiles),
+            "settings" | "setting" => Some(Page::Settings),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Page::Picture => "Picture",
@@ -441,17 +456,22 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(daemon: Entity<DaemonState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let initial_page = std::env::args()
+            .skip_while(|a| a != "--page" && a != "-p")
+            .nth(1)
+            .and_then(|v| Page::parse(&v))
+            .unwrap_or(Page::Picture);
         Self {
             _sub: cx.observe(&daemon, |_, _, cx| cx.notify()),
             daemon,
-            page: Page::Picture,
+            page: initial_page,
             open_menu: None,
             confirm: None,
             profile_name: TextInput::new("Profile name, e.g. Night", cx),
             rule_process: TextInput::new("App name, e.g. cs2 or mpv", cx),
             rule_mode: None,
             schedule_time: TextInput::new("Time (24h), e.g. 21:00", cx),
-            schedule_target: None,
+            schedule_target: Some("bright:40".into()),
             move_pending: false,
         }
     }
@@ -1542,7 +1562,7 @@ impl Render for MainView {
                 _ => state.active_features().iter().any(|f| page_of(f) == p && !HIDDEN.contains(&f.key)),
             })
             .collect();
-        if !pages.contains(&self.page) {
+        if state.features.contains_key(&state.active) && !pages.contains(&self.page) {
             self.page = Page::Picture;
         }
 
