@@ -259,9 +259,10 @@ pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usiz
 
     // ASUS firmware resets brightness/contrast/RGB registers on picture-mode changes (0xDC).
     if let Some(mode) = parsed.remove(&0xDC) {
+        let changed = mon.get_vcp(0xDC).ok().map(|v| v.current) != Some(mode);
         mon.set_vcp(0xDC, mode)?;
         applied += 1;
-        sleep(Duration::from_millis(150));
+        sleep(Duration::from_millis(if changed { 1000 } else { 150 }));
     }
 
     // Write Color Temperature (0x14) before RGB gains (0x16/0x18/0x1A).

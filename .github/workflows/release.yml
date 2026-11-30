@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Package Windows zip
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.0.0-dev" }
+          $stage = "dist\asusdisplay-$tag-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target\release\asusdisplay.exe $stage\
+          Copy-Item target\release\asusdisplay-gui.exe $stage\
+          Copy-Item README.md, LICENSE $stage\
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\asusdisplay-$tag-windows-x86_64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+
+  build-linux:
+    name: Build Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libxcb1-dev \
+            libfontconfig1-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Package Linux tarball and .deb
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-v0.0.0-dev}"
+          VER="${TAG#v}"
+          mkdir -p dist
+
+          # Tarball
+          STAGE="dist/asusdisplay-${TAG}-linux-x86_64"
+          mkdir -p "$STAGE/linux"
+          install -Dm755 target/release/asusdisplay "$STAGE/asusdisplay"
+          install -Dm755 target/release/asusdisplay-gui "$STAGE/asusdisplay-gui"
+          install -Dm755 linux/install.sh "$STAGE/install.sh"
+          install -Dm644 linux/asusdisplay.desktop "$STAGE/linux/asusdisplay.desktop"
+          install -Dm644 linux/60-asusdisplay-i2c.rules "$STAGE/linux/60-asusdisplay-i2c.rules"
+          install -Dm644 linux/i2c-dev.conf "$STAGE/linux/i2c-dev.conf"
+          install -Dm644 gui/assets/icon.png "$STAGE/icon.png"
+          install -Dm644 README.md "$STAGE/README.md"
+          install -Dm644 LICENSE "$STAGE/LICENSE"
+          tar -C dist -czf "dist/asusdisplay-${TAG}-linux-x86_64.tar.gz" "asusdisplay-${TAG}-linux-x86_64"
+
+          # Debian/Ubuntu .deb package
+          DEB="dist/deb"
+          mkdir -p "$DEB/DEBIAN"
+          install -Dm755 target/release/asusdisplay "$DEB/usr/bin/asusdisplay"
+          install -Dm755 target/release/asusdisplay-gui "$DEB/usr/bin/asusdisplay-gui"
+          install -Dm644 linux/asusdisplay.desktop "$DEB/usr/share/applications/asusdisplay.desktop"
+          install -Dm644 gui/assets/icon.png "$DEB/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
+          install -Dm644 linux/i2c-dev.conf "$DEB/etc/modules-load.d/i2c-dev.conf"
+          install -Dm644 linux/60-asusdisplay-i2c.rules "$DEB/usr/lib/udev/rules.d/60-asusdisplay-i2c.rules"
+
+          cat > "$DEB/DEBIAN/control" <<EOF
+          Package: asusdisplay
+          Version: ${VER}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Depends: libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1
+          Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
+          Homepage: https://github.com/KharalDipendra/Asus-Displaywidget-Linux
+          Description: Free ASUS DisplayWidget Center alternative for Linux
+           Control ASUS monitors over DDC/CI: brightness, GameVisual modes,
+           HDR, OLED care, GamePlus, colour, inputs and profiles.
+          EOF
+
+          cat > "$DEB/DEBIAN/postinst" <<'EOF'
+          #!/bin/sh
+          set -e
+          modprobe i2c-dev 2>/dev/null || true
+          if command -v udevadm >/dev/null 2>&1; then
+            udevadm control --reload 2>/dev/null || true
+            udevadm trigger 2>/dev/null || true
+          fi
+          EOF
+          chmod 755 "$DEB/DEBIAN/postinst"
+
+          dpkg-deb --build "$DEB" "dist/asusdisplay_${VER}_amd64.deb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

@@ -1,0 +1,32 @@
+name: Bug Report
+description: Something isn't working as expected
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A short description of the problem and what you expected to happen.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, GPU, and version
+      placeholder: "e.g. Ubuntu 24.04 (GNOME Wayland), NVIDIA 565, AsusDisplay 0.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open AsusDisplay
+        2. ...
+  - type: textarea
+    id: report
+    attributes:
+      label: Support report or command output (optional)
+      description: Click **Copy report** in Settings, or paste `asusdisplay -v list` output.
+      render: markdown

@@ -1,0 +1,47 @@
+name: Tested Monitor Report
+description: Report how AsusDisplay works on your ASUS monitor (works great or needs fixes)
+title: "[Monitor] "
+labels: ["monitor-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing AsusDisplay on your monitor!
+        Even if everything works out of the box, your report helps confirm compatibility for other owners.
+  - type: input
+    id: model
+    attributes:
+      label: Monitor model
+      placeholder: "e.g. ROG Swift PG32UCDM, TUF Gaming VG27AQ"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Overall status
+      options:
+        - Everything works
+        - Mostly works (some settings missing or wrong)
+        - Monitor not detected / major issues
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and connection
+      placeholder: "e.g. Arch Linux (Wayland / AMD RX 7900 XTX, DisplayPort) or Windows 11 (NVIDIA, HDMI)"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What worked / what didn't?
+      placeholder: "Mention any settings that read wrong, don't apply, or are missing."
+  - type: textarea
+    id: report
+    attributes:
+      label: Support report
+      description: Click **Copy report** on the Settings page in AsusDisplay, or run `asusdisplay report`.
+      placeholder: "Paste the report here..."
+    validations:
+      required: true

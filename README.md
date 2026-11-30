@@ -5,6 +5,12 @@
 <h1 align="center">AsusDisplay</h1>
 
 <p align="center">
+  <a href="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/releases"><img src="https://img.shields.io/github/v/release/KharalDipendra/Asus-Displaywidget-Linux?label=download" alt="Latest release"></a>
+  <a href="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/actions/workflows/ci.yml"><img src="https://github.com/KharalDipendra/Asus-Displaywidget-Linux/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/KharalDipendra/Asus-Displaywidget-Linux" alt="License"></a>
+</p>
+
+<p align="center">
   <b>A free ASUS DisplayWidget Center alternative for Linux and Windows.</b><br>
   Control your ASUS monitor from your desktop: brightness, GameVisual modes, HDR, OLED care,
   GamePlus, colour and input.
@@ -31,11 +37,11 @@ It's free and open source, a few MB, with no account and no telemetry.
 - **Colour:** colour temperature, gamma, red/green/blue gain and saturation.
 - **Input switching** between HDMI, DisplayPort and USB-C, plus KVM and picture-in-picture on
   monitors that have them.
-- **Profiles:** save your settings and switch back with one click. Pick a picture mode per app, and
-  the monitor switches when you open that game.
+- **Profiles:** save your settings and switch back with one click. Pick a picture mode or profile
+  per app, and the monitor switches when you open that game.
 - **Tray icon:** close the window and change modes, inputs, brightness or profiles from the system
   tray. On Linux you can scroll on the icon to change brightness.
-- **Several monitors** at once, each in its own tab.
+- **Several monitors** at once, each in its own tab, with optional brightness sync across displays.
 - **ASUS monitor light bars** (Linux).
 
 The app asks your monitor what it supports and only shows those settings, so you won't see
@@ -64,24 +70,36 @@ it just works. **Copy report** in the app's Settings page copies everything I ne
 
 ## Install
 
+Prebuilt binaries are on the [Releases](../../releases) page once tagged, or you can build from source.
+
 ### Windows
 
-There's no installer yet, so you build it once:
-
-1. Install [Rust](https://rustup.rs) and Visual Studio Build Tools with **Desktop development with C++**.
-2. Run:
+1. Download `asusdisplay-*-windows-x86_64.zip` from [Releases](../../releases), unzip it, and run
+   `asusdisplay-gui.exe`.
+2. Or build from source with [Rust](https://rustup.rs) and Visual Studio Build Tools (**Desktop
+   development with C++**):
    ```powershell
    git clone https://github.com/KharalDipendra/Asus-Displaywidget-Linux
    cd Asus-Displaywidget-Linux
    cargo build --release --workspace
+   .\target\release\asusdisplay-gui.exe
    ```
-3. Start `target\release\asusdisplay-gui.exe`.
 
 You can keep DisplayWidget Center installed, just don't run both at the same time.
 
 ### Linux
 
-On Arch:
+**Debian / Ubuntu:** download the `.deb` from [Releases](../../releases) and install it (sets up
+the `i2c-dev` module and udev permissions automatically):
+
+```sh
+sudo apt install ./asusdisplay_*_amd64.deb
+```
+
+**Other distros (tarball):** download `asusdisplay-*-linux-x86_64.tar.gz` from
+[Releases](../../releases), extract it, and run `./install.sh`.
+
+**Build from source (Arch):**
 
 ```sh
 sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland
@@ -89,23 +107,12 @@ sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcom
 git clone https://github.com/KharalDipendra/Asus-Displaywidget-Linux
 cd Asus-Displaywidget-Linux
 cargo build --release --workspace
-sudo install -Dm755 target/release/asusdisplay /usr/local/bin/asusdisplay
-sudo install -Dm755 target/release/asusdisplay-gui /usr/local/bin/asusdisplay-gui
-sudo install -Dm644 linux/asusdisplay.desktop /usr/share/applications/asusdisplay.desktop
-sudo install -Dm644 gui/assets/icon.png /usr/share/icons/hicolor/512x512/apps/asusdisplay.png
+./linux/install.sh
 ```
 
 On other distros, install Rust plus your distro's Vulkan, xkbcommon and Wayland packages, then run
-the same steps.
-
-Then let the app talk to your monitors (once):
-
-```sh
-sudo install -Dm644 linux/i2c-dev.conf /etc/modules-load.d/i2c-dev.conf
-sudo install -Dm644 linux/60-asusdisplay-i2c.rules /etc/udev/rules.d/60-asusdisplay-i2c.rules
-sudo modprobe i2c-dev
-sudo udevadm control --reload && sudo udevadm trigger
-```
+the same steps. `./linux/install.sh` installs the binaries, desktop entry, icon, `i2c-dev` config
+and udev rule (which grants the logged-in user access to GPU I2C buses only).
 
 AsusDisplay is now in your app menu.
 

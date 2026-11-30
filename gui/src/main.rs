@@ -61,10 +61,29 @@ fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) {
 }
 
 fn main() {
-    let start_in_tray = std::env::args()
-        .any(|arg| matches!(arg.as_str(), "--tray" | "--minimized" | "--background"));
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        println!(
+            "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+    if args.iter().any(|a| matches!(a.as_str(), "-V" | "--version")) {
+        println!("asusdisplay-gui {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
 
-    if !start_in_tray && ipc::try_activate_existing() {
+    let start_in_tray = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--tray" | "--minimized" | "--background"));
+    let initial_monitor = args
+        .iter()
+        .skip_while(|a| a.as_str() != "--monitor" && a.as_str() != "-m")
+        .nth(1)
+        .and_then(|v| v.parse::<usize>().ok());
+
+    if !start_in_tray && ipc::try_activate_existing(initial_monitor) {
         return;
     }
 
@@ -139,7 +158,12 @@ fn main() {
                                         open_main_window(cx, tray_daemon.clone());
                                     }
                                 }
-                                TrayAction::ShowWindow => {
+                                TrayAction::ShowWindow(monitor) => {
+                                    if let Some(idx) = monitor {
+                                        tray_daemon.update(cx, |state, cx| {
+                                            state.handle_tray_action(TrayAction::SelectMonitor(idx), cx);
+                                        });
+                                    }
                                     if let Some(win) = cx.windows().first().copied() {
                                         let _ = win.update(cx, |_, window, cx| {
                                             window.activate();

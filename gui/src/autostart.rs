@@ -47,7 +47,7 @@ mod platform {
              Name=AsusDisplay\n\
              Comment=ASUS Monitor DDC/CI Control Daemon\n\
              Exec={exec_line}\n\
-             Icon=video-display\n\
+             Icon=asusdisplay\n\
              Terminal=false\n\
              Categories=Utility;HardwareSettings;Settings;\n\
              StartupNotify=false\n"

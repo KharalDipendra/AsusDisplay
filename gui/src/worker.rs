@@ -449,30 +449,59 @@ impl WorkerState {
         }
     }
 
+    fn appsync_targets(&self) -> Vec<usize> {
+        if self.monitors.is_empty() {
+            return Vec::new();
+        }
+        match self.appsync_config.target_monitor.as_deref() {
+            Some("all") => (0..self.monitors.len()).collect(),
+            Some(model) => {
+                let matched: Vec<usize> = self
+                    .monitors
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.model.eq_ignore_ascii_case(model))
+                    .map(|(i, _)| i)
+                    .collect();
+                if matched.is_empty() {
+                    vec![self.active_monitor.min(self.monitors.len() - 1)]
+                } else {
+                    matched
+                }
+            }
+            None => vec![self.active_monitor.min(self.monitors.len() - 1)],
+        }
+    }
+
     fn poll_appsync(&mut self) {
         if !self.appsync_config.enabled || self.monitors.is_empty() {
             return;
         }
-        let procs = appsync::list_running_processes();
-        let matched = appsync::match_active_rule(&self.appsync_config, &procs).cloned();
+        let (fg, procs) = appsync::running_apps();
+        let matched = appsync::match_active_rule_with_foreground(&self.appsync_config, fg.as_deref(), &procs).cloned();
         let matched_name = matched.as_ref().map(|r| r.name.clone());
         if matched_name == self.last_matched_rule {
             return;
         }
         self.last_matched_rule = matched_name.clone();
 
-        let index = self.active_monitor;
+        let targets = self.appsync_targets();
         match matched {
             Some(rule) => {
-                if let Some(profile) = rule.target_profile {
-                    self.apply_profile(index, &profile);
-                } else if let Some(mode) = rule.target_mode {
-                    self.write(index, "mode", &mode.to_string(), false);
+                for index in targets {
+                    if let Some(profile) = &rule.target_profile {
+                        self.apply_profile(index, profile);
+                    } else if let Some(mode) = rule.target_mode {
+                        self.write(index, "mode", &mode.to_string(), false);
+                    }
                 }
             }
             None => {
                 if let Some(mode) = self.appsync_config.default_mode {
-                    self.write(index, "mode", &mode.to_string(), false);
+                    let mode_str = mode.to_string();
+                    for index in targets {
+                        self.write(index, "mode", &mode_str, false);
+                    }
                 }
             }
         }
@@ -619,7 +648,8 @@ pub fn spawn_worker() -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
                 }
             }
 
-            if last_appsync.elapsed() >= Duration::from_secs(2) {
+            let appsync_interval = Duration::from_millis(state.appsync_config.poll_interval_ms.clamp(500, 60_000));
+            if last_appsync.elapsed() >= appsync_interval {
                 last_appsync = Instant::now();
                 state.poll_appsync();
             }

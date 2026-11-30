@@ -61,10 +61,7 @@ pub fn enumerate(options: &Options) -> Vec<Monitor> {
     #[cfg(target_os = "linux")]
     let mut monitors = linux::enumerate(options);
     #[cfg(windows)]
-    let mut monitors = {
-        let _ = options;
-        windows::enumerate()
-    };
+    let mut monitors = windows::enumerate(options);
 
     monitors.sort_by_key(|m| (!m.is_asus(), m.id.to_lowercase()));
     monitors

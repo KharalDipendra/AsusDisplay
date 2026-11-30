@@ -22,6 +22,9 @@ pub struct AppSyncConfig {
     pub poll_interval_ms: u64,
     /// Fallback mode when no rule matches
     pub default_mode: Option<u16>,
+    /// Monitor target: `None` = active monitor, `Some("all")` = every monitor, or a monitor model name.
+    #[serde(default)]
+    pub target_monitor: Option<String>,
     pub rules: Vec<AppRule>,
 }
 
@@ -31,6 +34,7 @@ impl Default for AppSyncConfig {
             enabled: false,
             poll_interval_ms: 2000,
             default_mode: None,
+            target_monitor: None,
             rules: Vec::new(),
         }
     }
@@ -50,6 +54,22 @@ pub fn save_appsync_config(cfg: &AppSyncConfig) -> Result<(), String> {
     fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Extract a lowercase executable basename from a native or Wine/Proton path.
+#[cfg(any(target_os = "linux", test))]
+fn exe_basename(arg: &str) -> Option<String> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+#[cfg(target_os = "linux")]
+pub fn running_apps() -> (Option<String>, Vec<String>) {
+    (None, list_running_processes())
+}
+
 #[cfg(target_os = "linux")]
 pub fn list_running_processes() -> Vec<String> {
     let Ok(entries) = fs::read_dir("/proc") else {
@@ -57,6 +77,11 @@ pub fn list_running_processes() -> Vec<String> {
     };
     let mut seen = HashSet::new();
     let mut out = Vec::new();
+    let mut push = |name: String| {
+        if !name.is_empty() && seen.insert(name.clone()) {
+            out.push(name);
+        }
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(pid_str) = name.to_str() else {
@@ -65,19 +90,30 @@ pub fn list_running_processes() -> Vec<String> {
         if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let Ok(comm) = fs::read_to_string(entry.path().join("comm")) else {
-            continue;
-        };
-        let proc_name = comm.trim().to_ascii_lowercase();
-        if !proc_name.is_empty() && seen.insert(proc_name.clone()) {
-            out.push(proc_name);
+        let path = entry.path();
+        if let Ok(comm) = fs::read_to_string(path.join("comm")) {
+            push(comm.trim().to_ascii_lowercase());
+        }
+        // `/proc/<pid>/comm` is truncated to 15 bytes by the kernel; also inspect `exe` and `cmdline`
+        // so long binary names and Wine/Proton `.exe` targets match reliably.
+        if let Ok(exe) = fs::read_link(path.join("exe"))
+            && let Some(base) = exe.file_name().and_then(|s| s.to_str()).and_then(exe_basename)
+        {
+            push(base);
+        }
+        if let Ok(cmdline) = fs::read(path.join("cmdline"))
+            && let Some(first) = cmdline.split(|&b| b == 0).next()
+            && let Ok(arg0) = std::str::from_utf8(first)
+            && let Some(base) = exe_basename(arg0)
+        {
+            push(base);
         }
     }
     out
 }
 
 #[cfg(windows)]
-pub fn list_running_processes() -> Vec<String> {
+pub fn running_apps() -> (Option<String>, Vec<String>) {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -100,7 +136,7 @@ pub fn list_running_processes() -> Vec<String> {
     // SAFETY: TH32CS_SNAPPROCESS snapshot handle is checked against INVALID_HANDLE_VALUE and closed.
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snap == INVALID_HANDLE_VALUE {
-        return Vec::new();
+        return (None, Vec::new());
     }
 
     let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
@@ -133,39 +169,63 @@ pub fn list_running_processes() -> Vec<String> {
 
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    if let Some(fg) = fg_exe
+    if let Some(fg) = &fg_exe
         && seen.insert(fg.clone())
     {
-        out.push(fg);
+        out.push(fg.clone());
     }
     for exe in others {
         if seen.insert(exe.clone()) {
             out.push(exe);
         }
     }
-    out
+    (fg_exe, out)
+}
+
+#[cfg(windows)]
+pub fn list_running_processes() -> Vec<String> {
+    running_apps().1
+}
+
+fn rule_matches_process(rule: &AppRule, proc_name: &str) -> bool {
+    let needle = rule.process_match.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let needle_stem = needle.strip_suffix(".exe").unwrap_or(&needle);
+    let p = proc_name.trim().to_ascii_lowercase();
+    if p.is_empty() {
+        return false;
+    }
+    let stem = p.strip_suffix(".exe").unwrap_or(&p);
+    p == needle || stem == needle || stem == needle_stem || p.contains(&needle)
 }
 
 pub fn match_active_rule<'a>(config: &'a AppSyncConfig, processes: &[String]) -> Option<&'a AppRule> {
-    for rule in config.rules.iter().filter(|r| r.enabled) {
-        let needle = rule.process_match.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            continue;
-        }
-        let needle_stem = needle.strip_suffix(".exe").unwrap_or(&needle);
-        let matched = processes.iter().any(|proc_name| {
-            let p = proc_name.trim().to_ascii_lowercase();
-            if p.is_empty() {
-                return false;
-            }
-            let stem = p.strip_suffix(".exe").unwrap_or(&p);
-            p == needle || stem == needle || stem == needle_stem || p.contains(&needle)
-        });
-        if matched {
-            return Some(rule);
-        }
+    config
+        .rules
+        .iter()
+        .filter(|r| r.enabled)
+        .find(|rule| processes.iter().any(|p| rule_matches_process(rule, p)))
+}
+
+/// Like [`match_active_rule`], but prefers a rule matching the currently focused foreground app
+/// over background processes.
+pub fn match_active_rule_with_foreground<'a>(
+    config: &'a AppSyncConfig,
+    foreground: Option<&str>,
+    processes: &[String],
+) -> Option<&'a AppRule> {
+    if let Some(fg) = foreground
+        && let Some(rule) = config
+            .rules
+            .iter()
+            .filter(|r| r.enabled)
+            .find(|rule| rule_matches_process(rule, fg))
+    {
+        return Some(rule);
     }
-    None
+    match_active_rule(config, processes)
 }
 
 #[cfg(test)]
@@ -189,6 +249,7 @@ mod tests {
             enabled: true,
             poll_interval_ms: 2000,
             default_mode: Some(4),
+            target_monitor: None,
             rules: vec![
                 rule("disabled", "cs2", false),
                 rule("game", "  CS2 ", true),
@@ -219,5 +280,36 @@ mod tests {
         // No match returns None.
         let none_procs = vec!["firefox.exe".into()];
         assert!(match_active_rule(&cfg, &none_procs).is_none());
+    }
+
+    #[test]
+    fn foreground_rule_takes_priority_over_earlier_background_rule() {
+        let cfg = AppSyncConfig {
+            enabled: true,
+            poll_interval_ms: 2000,
+            default_mode: Some(4),
+            target_monitor: None,
+            rules: vec![rule("editor", "code", true), rule("game", "cs2", true)],
+        };
+        let procs = vec!["cs2.exe".into(), "code.exe".into()];
+        assert_eq!(
+            match_active_rule_with_foreground(&cfg, Some("cs2.exe"), &procs).map(|r| r.id.as_str()),
+            Some("game")
+        );
+        // Falls back to background process when foreground app has no rule.
+        assert_eq!(
+            match_active_rule_with_foreground(&cfg, Some("explorer.exe"), &procs).map(|r| r.id.as_str()),
+            Some("editor")
+        );
+    }
+
+    #[test]
+    fn exe_basename_handles_unix_and_wine_paths() {
+        assert_eq!(exe_basename("/usr/bin/Cyberpunk2077"), Some("cyberpunk2077".into()));
+        assert_eq!(
+            exe_basename(r"Z:\games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"),
+            Some("cyberpunk2077.exe".into())
+        );
+        assert_eq!(exe_basename("  "), None);
     }
 }

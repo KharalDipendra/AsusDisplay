@@ -12,11 +12,11 @@ use windows_sys::Win32::Foundation::{GetLastError, HANDLE, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RegGetValueW};
 
-use crate::{Ddc, Edid, Monitor, Vcp};
+use crate::{Ddc, Edid, Monitor, Options, Vcp};
 
 const ERROR_GRAPHICS_DDCCI_VCP_NOT_SUPPORTED: u32 = 0xC026_2584;
 
-pub fn enumerate() -> Vec<Monitor> {
+pub fn enumerate(options: &Options) -> Vec<Monitor> {
     let names = display_names();
     let mut monitors = Vec::new();
 
@@ -40,7 +40,15 @@ pub fn enumerate() -> Vec<Monitor> {
             let (friendly, edid) = names.get(&gdi_name).cloned().unwrap_or_default();
             for (i, p) in physical.iter().enumerate() {
                 let id = if count > 1 { format!("{gdi_name}#{i}") } else { gdi_name.clone() };
-                let ddc = Dxva { handle: p.hPhysicalMonitor, idle_since: Instant::now() };
+                if options.verbose {
+                    let name = edid.as_ref().and_then(|e| e.name.as_deref()).or(friendly.as_deref()).unwrap_or("unknown");
+                    eprintln!("{id}: {name} (sleep_mult={:.2})", options.sleep_multiplier);
+                }
+                let ddc = Dxva {
+                    handle: p.hPhysicalMonitor,
+                    idle_since: Instant::now(),
+                    sleep_multiplier: options.sleep_multiplier.max(0.0),
+                };
                 monitors.push(Monitor::new(Box::new(ddc), id, None, edid.clone(), friendly.clone()));
             }
         }
@@ -131,6 +139,7 @@ struct Dxva {
     /// When the last command finished. DDC/CI wants 50 ms between commands and dxva2 leaves that to
     /// the caller (DisplayWidget Center sleeps before every call too); some monitors fail without it.
     idle_since: Instant,
+    sleep_multiplier: f64,
 }
 
 // SAFETY: the handle is a plain token that dxva2 accepts from any thread; `&mut self` keeps calls serial.
@@ -138,7 +147,8 @@ unsafe impl Send for Dxva {}
 
 impl Dxva {
     fn call(&mut self, api: impl FnOnce(HANDLE) -> i32) -> bool {
-        sleep(Duration::from_millis(50).saturating_sub(self.idle_since.elapsed()));
+        let gap = Duration::from_secs_f64(0.050 * self.sleep_multiplier);
+        sleep(gap.saturating_sub(self.idle_since.elapsed()));
         let ok = api(self.handle) != 0;
         self.idle_since = Instant::now();
         ok

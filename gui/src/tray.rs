@@ -3,7 +3,7 @@ use crate::worker::MonitorInfo;
 #[derive(Debug, Clone)]
 pub enum TrayAction {
     ToggleWindow,
-    ShowWindow,
+    ShowWindow(Option<usize>),
     SelectMonitor(usize),
     /// `input` as the CLI takes it: a number or a choice name.
     Write { key: &'static str, input: String },

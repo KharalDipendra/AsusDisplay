@@ -41,6 +41,7 @@ asusdisplay profile list               # list saved profiles
 asusdisplay report                     # generate a markdown device report for GitHub issues
 asusdisplay debug                      # list settings this monitor doesn't expose, and why
 asusdisplay features                   # names, VCP codes and accepted values
+asusdisplay --json list                # machine-readable JSON (works with list, status, get, features, debug, caps, raw)
 ```
 
 Brightness and the other sliders apply in about 0.2 s, so they work well bound to keyboard
@@ -51,7 +52,29 @@ If you have an ASUS monitor light bar, `asusdisplay lightbar white 60 5000` and
 `asusdisplay lightbar rgb static 255 80 0` control it (Linux, hidraw).
 
 `asusdisplay-gui --tray` starts straight into the tray. `asusdisplay-gui --monitor 1` opens on the
-second monitor's tab.
+second monitor's tab (also works when the app is already running in the tray).
+
+### Keyboard shortcuts and status bars
+
+Hyprland example (`hyprland.conf`):
+
+```ini
+bind = , XF86MonBrightnessUp, exec, asusdisplay -d all set brightness +5
+bind = , XF86MonBrightnessDown, exec, asusdisplay -d all set brightness -5
+```
+
+Waybar custom module example:
+
+```json
+"custom/monitor": {
+  "exec": "asusdisplay --json get brightness | jq -c '{text: (.current | tostring + \"%\"), tooltip: (.model + \": \" + .text)}'",
+  "return-type": "json",
+  "interval": 10,
+  "on-scroll-up": "asusdisplay set brightness +5",
+  "on-scroll-down": "asusdisplay set brightness -5",
+  "on-click": "asusdisplay-gui"
+}
+```
 
 ## Troubleshooting
 

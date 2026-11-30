@@ -1,0 +1,42 @@
+# Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
+pkgname=asusdisplay
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Free ASUS DisplayWidget Center alternative for Linux (CLI and native GPUI app)"
+arch=('x86_64')
+url="https://github.com/KharalDipendra/Asus-Displaywidget-Linux"
+license=('MIT')
+depends=('vulkan-icd-loader' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'fontconfig')
+makedepends=('cargo')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "Asus-Displaywidget-Linux-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "Asus-Displaywidget-Linux-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release --workspace
+}
+
+check() {
+    cd "Asus-Displaywidget-Linux-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --workspace
+}
+
+package() {
+    cd "Asus-Displaywidget-Linux-$pkgver"
+    install -Dm755 target/release/asusdisplay "$pkgdir/usr/bin/asusdisplay"
+    install -Dm755 target/release/asusdisplay-gui "$pkgdir/usr/bin/asusdisplay-gui"
+    install -Dm644 linux/asusdisplay.desktop "$pkgdir/usr/share/applications/asusdisplay.desktop"
+    install -Dm644 gui/assets/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
+    install -Dm644 linux/i2c-dev.conf "$pkgdir/etc/modules-load.d/i2c-dev.conf"
+    install -Dm644 linux/60-asusdisplay-i2c.rules "$pkgdir/usr/lib/udev/rules.d/60-asusdisplay-i2c.rules"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

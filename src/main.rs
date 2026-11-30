@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use asusdisplay::{Kind, Monitor, Options, Result, parse_number};
 use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
 
 /// Control ASUS monitors over DDC/CI.
 #[derive(Parser)]
@@ -29,6 +30,10 @@ struct Cli {
     /// Scale DDC/CI delays; try 2 if reads fail
     #[arg(long, global = true, default_value_t = 1.0)]
     sleep_mult: f64,
+
+    /// Output JSON instead of human-readable text
+    #[arg(long, global = true)]
+    json: bool,
 
     /// Show bus discovery
     #[arg(short, long, global = true)]
@@ -119,7 +124,9 @@ fn run(cli: &Cli) -> Result<()> {
         match action {
             ProfileAction::List => {
                 let profiles = asusdisplay::profiles::list_profiles();
-                if profiles.is_empty() {
+                if cli.json {
+                    print_json(&profiles)?;
+                } else if profiles.is_empty() {
                     println!("no saved profiles");
                 } else {
                     for p in profiles {
@@ -156,6 +163,26 @@ fn run(cli: &Cli) -> Result<()> {
     }
 
     if matches!(cli.command, Command::List) {
+        if cli.json {
+            let items: Vec<Value> = monitors
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    json!({
+                        "index": i,
+                        "model": m.model,
+                        "id": m.id,
+                        "connector": m.connector,
+                        "manufacturer": m.edid.as_ref().map(|e| &e.manufacturer),
+                        "serial": m.edid.as_ref().and_then(|e| e.serial.as_deref()),
+                        "product_line": m.product_line(),
+                        "is_asus": m.is_asus(),
+                        "is_oled": m.is_oled(),
+                    })
+                })
+                .collect();
+            return print_json(&items);
+        }
         for (i, m) in monitors.iter().enumerate() {
             let serial = m.edid.as_ref().and_then(|e| e.serial.as_deref()).unwrap_or("-");
             println!("{i}: {:<12} {:<14} {:<6} serial {serial}", m.model, m.id, m.connector.as_deref().unwrap_or(""));
@@ -164,6 +191,24 @@ fn run(cli: &Cli) -> Result<()> {
     }
 
     let selected = select(&monitors, cli.display.as_deref())?;
+    if cli.json {
+        let mut results = Vec::with_capacity(selected.len());
+        for &i in &selected {
+            let m = &mut monitors[i];
+            if let Some(val) = command_json(m, cli)? {
+                results.push(val);
+            }
+        }
+        if !results.is_empty() {
+            if results.len() == 1 {
+                print_json(&results[0])?;
+            } else {
+                print_json(&results)?;
+            }
+        }
+        return Ok(());
+    }
+
     for &i in &selected {
         let m = &mut monitors[i];
         if selected.len() > 1 {
@@ -172,6 +217,117 @@ fn run(cli: &Cli) -> Result<()> {
         command(m, cli)?;
     }
     Ok(())
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
+fn command_json(m: &mut Monitor, cli: &Cli) -> Result<Option<Value>> {
+    match &cli.command {
+        Command::Status => {
+            let features: Vec<Value> = m
+                .features(cli.all)
+                .into_iter()
+                .filter(|f| f.kind != Kind::Action)
+                .map(|f| match m.read(&f) {
+                    Ok(r) => json!({
+                        "key": f.key,
+                        "label": f.label,
+                        "group": f.group,
+                        "code": format!("0x{:02X}", f.code),
+                        "current": r.current,
+                        "max": r.max,
+                        "text": r.text,
+                        "unavailable": r.unavailable,
+                        "on": r.on,
+                        "selected": r.selected,
+                    }),
+                    Err(e) => json!({
+                        "key": f.key,
+                        "label": f.label,
+                        "group": f.group,
+                        "code": format!("0x{:02X}", f.code),
+                        "error": e,
+                    }),
+                })
+                .collect();
+            Ok(Some(json!({
+                "model": m.model,
+                "id": m.id,
+                "connector": m.connector,
+                "product_line": m.product_line(),
+                "is_oled": m.is_oled(),
+                "features": features,
+            })))
+        }
+        Command::Features => Ok(Some(json!({
+            "model": m.model,
+            "id": m.id,
+            "features": m.features(cli.all),
+        }))),
+        Command::Get { feature } => {
+            let f = m.feature(feature).ok_or_else(|| format!("unknown feature '{feature}', see 'features --all'"))?;
+            let r = m.read(&f)?;
+            Ok(Some(json!({
+                "model": m.model,
+                "id": m.id,
+                "key": f.key,
+                "label": f.label,
+                "code": format!("0x{:02X}", f.code),
+                "current": r.current,
+                "max": r.max,
+                "text": r.text,
+                "unavailable": r.unavailable,
+                "on": r.on,
+                "selected": r.selected,
+            })))
+        }
+        Command::Debug => Ok(Some(json!({
+            "model": m.model,
+            "id": m.id,
+            "unsupported": m.unsupported(),
+        }))),
+        Command::Caps => {
+            let (raw, vcp) = {
+                let caps = m.capabilities()?;
+                let vcp: std::collections::BTreeMap<String, Vec<String>> = caps
+                    .vcp
+                    .iter()
+                    .map(|(code, vals)| {
+                        (
+                            format!("0x{code:02X}"),
+                            vals.iter().map(|v| format!("0x{v:02X}")).collect(),
+                        )
+                    })
+                    .collect();
+                (caps.raw.clone(), vcp)
+            };
+            Ok(Some(json!({
+                "model": m.model,
+                "id": m.id,
+                "raw": raw,
+                "vcp": vcp,
+            })))
+        }
+        Command::Raw { code, value: None } => {
+            let code = parse_number(code).and_then(|c| u8::try_from(c).ok()).ok_or("code must be 0-255 (0xE2 or 226)")?;
+            let vcp = m.get_vcp(code)?;
+            Ok(Some(json!({
+                "model": m.model,
+                "id": m.id,
+                "code": format!("0x{code:02X}"),
+                "current": vcp.current,
+                "max": vcp.max,
+            })))
+        }
+        _ => {
+            command(m, cli)?;
+            Ok(None)
+        }
+    }
 }
 
 fn select(monitors: &[Monitor], selector: Option<&str>) -> Result<Vec<usize>> {

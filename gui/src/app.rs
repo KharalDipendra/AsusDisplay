@@ -120,6 +120,7 @@ pub struct DaemonState {
     status: Option<(String, bool)>,
     status_seq: u64,
     autostart: bool,
+    sync_brightness: bool,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     auto_rotate: bool,
 }
@@ -147,6 +148,7 @@ impl DaemonState {
             status: None,
             status_seq: 0,
             autostart: autostart::is_autostart_enabled(),
+            sync_brightness: false,
             auto_rotate: false,
         }
     }
@@ -186,16 +188,22 @@ impl DaemonState {
 
     /// Shows the new value right away and queues the write; the worker reports back if it fails.
     fn write(&mut self, key: &'static str, input: String, force: bool, cx: &mut Context<Self>) {
-        let index = self.active;
-        if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == key)) {
-            match f.kind {
-                Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
-                Kind::Toggle => f.on = input == "on",
-                Kind::Enum => f.selected = Some(input.clone()),
-                _ => {}
+        let targets: Vec<usize> = if self.sync_brightness && key == "brightness" && self.monitors.len() > 1 {
+            (0..self.monitors.len()).collect()
+        } else {
+            vec![self.active]
+        };
+        for index in targets {
+            if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == key)) {
+                match f.kind {
+                    Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
+                    Kind::Toggle => f.on = input == "on",
+                    Kind::Enum => f.selected = Some(input.clone()),
+                    _ => {}
+                }
             }
+            self.worker.send(WorkerCommand::Write { index, key, input: input.clone(), force });
         }
-        self.worker.send(WorkerCommand::Write { index, key, input, force });
         self.sync_tray();
         cx.notify();
     }
@@ -293,7 +301,15 @@ impl DaemonState {
         match action {
             TrayAction::SelectMonitor(index) => self.select_monitor(index, cx),
             TrayAction::Write { key, input } => self.write(key, input, false, cx),
-            TrayAction::StepBrightness(delta) => self.worker.send(WorkerCommand::StepBrightness { index: self.active, delta }),
+            TrayAction::StepBrightness(delta) => {
+                if self.sync_brightness && self.monitors.len() > 1 {
+                    for index in 0..self.monitors.len() {
+                        self.worker.send(WorkerCommand::StepBrightness { index, delta });
+                    }
+                } else {
+                    self.worker.send(WorkerCommand::StepBrightness { index: self.active, delta });
+                }
+            }
             TrayAction::ApplyProfile(name) => self.worker.send(WorkerCommand::ApplyProfile { index: self.active, name }),
             TrayAction::SetLightBarPower(on) => self.update_lightbar(WorkerCommand::SetLightBarPower { on }, |s| s.on = on, cx),
             TrayAction::SetLightBarBrightness(level) => self.update_lightbar(
@@ -302,7 +318,7 @@ impl DaemonState {
                 cx,
             ),
             TrayAction::Refresh => self.discover(cx),
-            TrayAction::ToggleWindow | TrayAction::ShowWindow | TrayAction::Quit => {}
+            TrayAction::ToggleWindow | TrayAction::ShowWindow(_) | TrayAction::Quit => {}
         }
     }
 
@@ -401,9 +417,17 @@ impl MainView {
 
     fn add_rule(&mut self, cx: &mut Context<Self>) {
         let process = self.rule_process.value.trim().to_string();
-        let mode = self.rule_mode.as_deref().and_then(|m| m.parse::<u16>().ok());
-        let (Some(mode), false) = (mode, process.is_empty()) else {
-            self.daemon.update(cx, |s, cx| s.set_status("Type an app name and pick a picture mode", true, cx));
+        let target = self.rule_mode.as_deref().and_then(|v| {
+            if let Some(raw) = v.strip_prefix("mode:") {
+                raw.parse::<u16>().ok().map(|m| (Some(m), None))
+            } else if let Some(profile) = v.strip_prefix("profile:") {
+                Some((None, Some(profile.to_string())))
+            } else {
+                v.parse::<u16>().ok().map(|m| (Some(m), None))
+            }
+        });
+        let (Some((target_mode, target_profile)), false) = (target, process.is_empty()) else {
+            self.daemon.update(cx, |s, cx| s.set_status("Type an app name and pick a picture mode or profile", true, cx));
             return;
         };
         self.daemon.update(cx, |s, cx| {
@@ -411,7 +435,14 @@ impl MainView {
                 |c| {
                     let id = format!("rule-{}", c.rules.len() + 1);
                     let name = process.trim_end_matches(".exe").to_string();
-                    c.rules.push(AppRule { id, name, process_match: process, target_mode: Some(mode), target_profile: None, enabled: true });
+                    c.rules.push(AppRule {
+                        id,
+                        name,
+                        process_match: process,
+                        target_mode,
+                        target_profile,
+                        enabled: true,
+                    });
                 },
                 cx,
             )
@@ -802,15 +833,25 @@ impl MainView {
         );
 
         let mut cards = vec![card("Saved Profiles", rows).into_any_element()];
-        if let Some(mode) = state.feature("mode") {
+        let mode = state.feature("mode");
+        if mode.is_some() || !state.profiles.is_empty() {
             cards.push(card("Automatic Picture Mode", self.appsync_rows(state, mode, view, window)).into_any_element());
         }
         cards
     }
 
-    fn appsync_rows(&self, state: &DaemonState, mode: &FeatureState, view: &Entity<Self>, window: &Window) -> Vec<AnyElement> {
+    fn appsync_rows(&self, state: &DaemonState, mode: Option<&FeatureState>, view: &Entity<Self>, window: &Window) -> Vec<AnyElement> {
         let cfg = &state.appsync;
-        let modes: Vec<(String, String)> = mode.choices.iter().map(|c| (c.raw.to_string(), c.label.clone())).collect();
+        let modes: Vec<(String, String)> = mode
+            .map(|m| m.choices.iter().map(|c| (c.raw.to_string(), c.label.clone())).collect())
+            .unwrap_or_default();
+        let mut rule_targets: Vec<(String, String)> = modes
+            .iter()
+            .map(|(v, l)| (format!("mode:{v}"), l.clone()))
+            .collect();
+        for p in &state.profiles {
+            rule_targets.push((format!("profile:{}", p.name), format!("Profile: {}", p.name)));
+        }
         let mode_label = |raw: u16| modes.iter().find(|(v, _)| *v == raw.to_string()).map_or("Unknown mode", |(_, l)| l.as_str()).to_string();
         let menu = |id: &'static str| -> (bool, Callback<bool>) {
             let view = view.clone();
@@ -831,32 +872,72 @@ impl MainView {
             "Switch picture mode for apps",
             hint(match &state.appsync_match {
                 Some(rule) => format!("Now using the mode for {rule}"),
-                None => "When an app below is running, the monitor switches to its picture mode.".into(),
+                None => "When an app below is running, the monitor switches to its mode or profile.".into(),
             }),
             switch("appsync-on", enabled, false, on_daemon(&self.daemon, move |s, cx| s.save_appsync(|c| c.enabled = !enabled, cx))),
         )
         .into_any_element()];
 
-        let mut fallback = vec![("none".to_string(), "Leave it".to_string())];
-        fallback.extend(modes.iter().cloned());
-        let (open, toggle) = menu("appsync-fallback");
-        let d = self.daemon.clone();
-        rows.push(
-            row(
-                "When none of them is running",
-                None,
-                dropdown(
-                    "appsync-fallback",
-                    &fallback,
-                    Some(cfg.default_mode.map_or_else(|| "none".to_string(), |m| m.to_string()).as_str()),
-                    open,
-                    false,
-                    toggle,
-                    Rc::new(move |v: String, _, cx| d.update(cx, |s, cx| s.save_appsync(|c| c.default_mode = v.parse().ok(), cx))),
-                ),
-            )
-            .into_any_element(),
-        );
+        if state.monitors.len() > 1 {
+            let mut monitor_opts = vec![
+                ("active".to_string(), "Active monitor".to_string()),
+                ("all".to_string(), "All monitors".to_string()),
+            ];
+            for m in &state.monitors {
+                if !monitor_opts.iter().any(|(v, _)| v.eq_ignore_ascii_case(&m.model_name)) {
+                    monitor_opts.push((m.model_name.clone(), m.model_name.clone()));
+                }
+            }
+            let current_target = cfg.target_monitor.as_deref().unwrap_or("active");
+            let (open, toggle) = menu("appsync-monitor");
+            let d = self.daemon.clone();
+            rows.push(
+                row(
+                    "Apply to",
+                    None,
+                    dropdown(
+                        "appsync-monitor",
+                        &monitor_opts,
+                        Some(current_target),
+                        open,
+                        false,
+                        toggle,
+                        Rc::new(move |v: String, _, cx| {
+                            d.update(cx, |s, cx| {
+                                s.save_appsync(
+                                    |c| c.target_monitor = if v == "active" { None } else { Some(v.clone()) },
+                                    cx,
+                                )
+                            })
+                        }),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+
+        if !modes.is_empty() {
+            let mut fallback = vec![("none".to_string(), "Leave it".to_string())];
+            fallback.extend(modes.iter().cloned());
+            let (open, toggle) = menu("appsync-fallback");
+            let d = self.daemon.clone();
+            rows.push(
+                row(
+                    "When none of them is running",
+                    None,
+                    dropdown(
+                        "appsync-fallback",
+                        &fallback,
+                        Some(cfg.default_mode.map_or_else(|| "none".to_string(), |m| m.to_string()).as_str()),
+                        open,
+                        false,
+                        toggle,
+                        Rc::new(move |v: String, _, cx| d.update(cx, |s, cx| s.save_appsync(|c| c.default_mode = v.parse().ok(), cx))),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
 
         for (i, rule) in cfg.rules.iter().enumerate() {
             let target = rule.target_profile.clone().map_or_else(|| rule.target_mode.map(mode_label).unwrap_or_default(), |p| format!("Profile {p}"));
@@ -900,7 +981,7 @@ impl MainView {
                         })
                     }
                 }))
-                .child(dropdown("appsync-new-mode", &modes, self.rule_mode.as_deref(), open, false, toggle, pick_mode))
+                .child(dropdown("appsync-new-mode", &rule_targets, self.rule_mode.as_deref(), open, false, toggle, pick_mode))
                 .child(button("rule-add", "Add", Variant::Primary, false, on_view(view, |this, cx| this.add_rule(cx))))
                 .into_any_element(),
         );
@@ -909,12 +990,24 @@ impl MainView {
 
     fn settings_page(&self, state: &DaemonState) -> Vec<AnyElement> {
         let autostart = state.autostart;
-        let mut general = vec![row(
-            "Launch at login",
-            hint("Starts AsusDisplay in the system tray when you sign in."),
-            switch("autostart", autostart, false, on_daemon(&self.daemon, move |s, cx| s.set_autostart(!autostart, cx))),
-        )
-        .into_any_element()];
+        let sync_brightness = state.sync_brightness;
+        let mut general = vec![
+            row(
+                "Launch at login",
+                hint("Starts AsusDisplay in the system tray when you sign in."),
+                switch("autostart", autostart, false, on_daemon(&self.daemon, move |s, cx| s.set_autostart(!autostart, cx))),
+            )
+            .into_any_element(),
+            row(
+                "Sync brightness across monitors",
+                hint("Adjusts brightness on all connected monitors together."),
+                switch("sync-brightness", sync_brightness, false, on_daemon(&self.daemon, move |s, cx| {
+                    s.sync_brightness = !sync_brightness;
+                    cx.notify();
+                })),
+            )
+            .into_any_element(),
+        ];
 
         #[cfg(target_os = "linux")]
         {

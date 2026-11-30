@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting Guide
+    url: https://github.com/KharalDipendra/Asus-Displaywidget-Linux/blob/main/docs/ADVANCED.md#troubleshooting
+    about: Fixes for DDC/CI detection, NVIDIA I2C on Linux, and udev permissions
