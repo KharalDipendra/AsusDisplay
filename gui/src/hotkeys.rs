@@ -78,6 +78,7 @@ mod platform {
             mgr
         }
 
+        #[allow(dead_code)]
         pub fn set_enabled(&mut self, enabled: bool) {
             if let Ok(mut c) = self.config.lock() {
                 c.enabled = enabled;
@@ -291,6 +292,7 @@ mod platform {
             mgr
         }
 
+        #[allow(dead_code)]
         pub fn set_enabled(&mut self, enabled: bool) {
             if let Ok(mut c) = self.config.lock() {
                 c.enabled = enabled;
@@ -406,6 +408,7 @@ mod platform {
     pub struct HotkeyManager;
     impl HotkeyManager {
         pub fn new(_: HotkeyConfig, _: Sender<TrayAction>) -> Self { Self }
+        #[allow(dead_code)]
         pub fn set_enabled(&mut self, _: bool) {}
         pub fn reload(&mut self, _: HotkeyConfig) {}
         pub fn stop(&mut self) {}

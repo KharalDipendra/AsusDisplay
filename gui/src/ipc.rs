@@ -72,10 +72,9 @@ fn parse_command(line: &str) -> Option<TrayAction> {
         for tok in rest.split_whitespace() {
             if let Some(v) = tok.strip_prefix("m=") {
                 monitor = Some(v.parse::<usize>().ok()?);
-            } else if let Some(v) = tok.strip_prefix("p=") {
-                page = Some(v.to_string());
             } else {
-                return None;
+                let v = tok.strip_prefix("p=")?;
+                page = Some(v.to_string());
             }
         }
         if monitor.is_some() || page.is_some() {
