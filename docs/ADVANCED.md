@@ -38,27 +38,46 @@ asusdisplay -d all set brightness -10  # every monitor at once
 asusdisplay profile save gaming        # save current settings to a named profile
 asusdisplay profile apply gaming       # restore a saved profile
 asusdisplay profile list               # list saved profiles
+asusdisplay profile export gaming g.json # export profile JSON (compatible with DWC import)
+asusdisplay firmware check             # check ASUS CDN for scalar/MCU updates (--download <dir>)
+asusdisplay color-report --out r.html  # fetch ProArt factory calibration report & export HTML/SVG
+asusdisplay icc list                   # list installed .icc / .icm profiles (or `icc install <file>`)
+asusdisplay dial status                # read ProArt CaliContrO MCA02 dial (`dial mode osd`, `dial vibration on`)
+asusdisplay zenscreen                  # show ZenScreen battery (0xD5) & USB-PD status (0xD8/0xD9)
+asusdisplay os info                    # OS displays, HDR state, themes, taskbar (`os hdr on`, `os rotate 90`, `os theme both dark`)
+asusdisplay snap 7 0                   # snap active window into MultiFrame layout 7, zone 0
 asusdisplay report                     # generate a markdown device report for GitHub issues
 asusdisplay debug                      # list settings this monitor doesn't expose, and why
 asusdisplay features                   # names, VCP codes and accepted values
-asusdisplay --json list                # machine-readable JSON (works with list, status, get, features, debug, caps, raw)
+asusdisplay --json list                # machine-readable JSON (works across list, status, get, firmware, color-report, os, etc.)
 ```
 
 Brightness and the other sliders apply in about 0.2 s, so they work well bound to keyboard
 shortcuts. Disruptive settings and values outside what the monitor advertises need `--force`.
 `asusdisplay raw 0xE9` reads any VCP code and `asusdisplay raw 0xE9 1` writes it, without checks.
 
-If you have an ASUS monitor light bar, `asusdisplay lightbar white 60 5000` and
-`asusdisplay lightbar rgb static 255 80 0` control it (Linux hidraw and Windows HID).
+If you have an ASUS monitor light bar, you can control Front White and Back Aura RGB zones
+independently (Linux hidraw and Windows HID):
 
-Monitor capabilities are cached on disk (`caps_cache.json` in the config folder) so repeat runs
-start immediately; pass `--no-cache` (or click **Rescan** in the GUI) to re-read from the monitor.
+```sh
+asusdisplay lightbar status                 # read hardware state, firmware, overpower, and zones
+asusdisplay lightbar front 60 5000          # front white: brightness 0-100, colour temp 2700-6500 K (`white` alias)
+asusdisplay lightbar front-off              # turn off front white light only
+asusdisplay lightbar rgb static 255 80 0    # back Aura RGB (static/breath/strobe/cycle/rainbow)
+asusdisplay lightbar rgb-off                # turn off back Aura RGB only
+asusdisplay lightbar preset Night           # apply a saved preset (e.g. Reading, Gaming, Night)
+asusdisplay lightbar off                    # turn both zones off
+```
+
+Monitor capabilities are cached on disk (`caps_cache.json` in the config folder, keyed with
+firmware version so firmware updates invalidate stale caches) so repeat runs start immediately;
+pass `--no-cache` (or click **Rescan** in the GUI) to re-read from the monitor.
 When `asusdisplay-gui` is already running in the tray, `asusdisplay get`, `set`, and
 `profile apply` automatically route through its loopback daemon to skip re-enumeration, avoid
 DDC/CI bus collisions, and keep GUI sliders in sync.
 
-`asusdisplay-gui --tray` starts straight into the tray. `asusdisplay-gui --monitor 1` opens on the
-second monitor's tab (also works when the app is already running in the tray).
+`asusdisplay-gui --tray` starts straight into the tray. `asusdisplay-gui --monitor 1 --page oled`
+opens on the second monitor's OLED Care tab (also works when the app is already running in the tray).
 
 ### Keyboard shortcuts and status bars
 

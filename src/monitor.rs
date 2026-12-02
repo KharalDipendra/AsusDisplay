@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -71,21 +72,22 @@ impl Monitor {
         features::is_oled(&self.model)
     }
 
-    /// Read once per `Monitor`; cached on disk across runs unless disabled. Falls back to the
-    /// strings DisplayWidget Center ships for monitors that don't answer.
+    /// Read once per `Monitor`; cached on disk across runs unless disabled, invalidated when FW changes.
+    /// Falls back to the strings DisplayWidget Center ships for monitors that don't answer.
     pub fn capabilities(&mut self) -> Result<&Capabilities> {
+        let live_fw = self.use_cache.then(|| self.ddc.get(features::FIRMWARE).ok().map(|v| v.max)).flatten();
         let (ddc, model, edid, use_cache) = (&mut self.ddc, &self.model, &self.edid, self.use_cache);
         let caps = self.caps.get_or_insert_with(|| {
             let key = use_cache
                 .then(|| caps::cache_key(model, edid.as_ref().and_then(|e| e.serial.as_deref())))
                 .flatten();
-            if let Some(cached) = key.as_deref().and_then(caps::load_cached) {
+            if let Some(cached) = key.as_deref().and_then(|k| caps::load_cached_with_fw(k, live_fw)) {
                 return Ok(Capabilities::parse(&cached));
             }
             let raw = match ddc.capabilities() {
                 Ok(raw) => {
                     if let Some(k) = &key {
-                        caps::save_cached(k, &raw);
+                        caps::save_cached_with_fw(k, &raw, live_fw);
                     }
                     Ok(raw)
                 }
@@ -94,6 +96,68 @@ impl Monitor {
             raw.map(|raw| Capabilities::parse(&raw))
         });
         caps.as_ref().map_err(Clone::clone)
+    }
+
+    pub fn is_dock(&self) -> bool {
+        features::is_dock(&self.model)
+    }
+
+    pub fn is_self_calibration(&self) -> bool {
+        features::is_self_calibration(&self.model)
+    }
+
+    /// Raw scalar firmware number from VCP `0xFF`.
+    pub fn firmware_raw(&mut self) -> Option<u16> {
+        self.ddc.get(features::FIRMWARE).ok().map(|v| v.max)
+    }
+
+    /// DisplayWidget Center firmware string: `MCE###` for <=100, `MCM###` for >100.
+    pub fn firmware_display(&mut self) -> Option<String> {
+        self.firmware_raw().map(|fw| {
+            if fw <= 100 { format!("MCE{fw}") } else { format!("MCM{fw}") }
+        })
+    }
+
+    /// Raw MCU firmware version from VCP `0x79` (`None` if 0 or 254 / unsupported).
+    pub fn mcu_firmware_raw(&mut self) -> Option<u16> {
+        self.ddc.get(features::MCU_FIRMWARE).ok().map(|v| v.current).filter(|&v| v != 0 && v != 254)
+    }
+
+    /// Captures readable writable VCP registers for Before/After Compare preview.
+    pub fn capture_compare_snapshot(&mut self) -> BTreeMap<u8, u16> {
+        let mut snap = BTreeMap::new();
+        for f in self.features(false) {
+            if matches!(f.kind, Kind::Action | Kind::Info) || f.force {
+                continue;
+            }
+            if matches!(f.code, 0xD6 | 0xEC | 0xE2 | 0xFD) {
+                continue;
+            }
+            if let Ok(v) = self.ddc.get(f.code)
+                && !locked(&f, v)
+            {
+                snap.insert(f.code, v.current);
+            }
+        }
+        snap
+    }
+
+    /// Restores a snapshot captured by [`Monitor::capture_compare_snapshot`].
+    pub fn restore_compare_snapshot(&mut self, snap: &BTreeMap<u8, u16>) -> Result<()> {
+        let mut copy = snap.clone();
+        for mode_code in [features::MODE, 0xE3] {
+            if let Some(m) = copy.remove(&mode_code) {
+                let _ = self.ddc.set(mode_code, m);
+                sleep(Duration::from_millis(250));
+            }
+        }
+        if let Some(ct) = copy.remove(&0x14) {
+            let _ = self.ddc.set(0x14, ct);
+        }
+        for (code, val) in copy {
+            let _ = self.ddc.set(code, val);
+        }
+        Ok(())
     }
 
     fn version(&mut self) -> Option<Vcp> {
@@ -183,6 +247,23 @@ impl Monitor {
         }
         let vcp = self.ddc.get(f.code)?;
         let mut reading = describe(f, vcp);
+        // ProArt Brightness in Nits (caps `10(minHex divHex)`) and Dock Brightness +1 display.
+        if f.code == 0x10 && !reading.unavailable {
+            if self.product_line() == ProductLine::ProArt
+                && let Ok(caps) = self.capabilities()
+                && let Some((min_nits, div_nits)) = caps.brightness_nits_params()
+            {
+                let nits = caps::step_to_nits(vcp.current, vcp.max, min_nits, div_nits);
+                reading.text = format!("{nits} (step {} / {})", vcp.current, vcp.max);
+            } else if self.is_dock() {
+                reading.text = format!("{} / {}", vcp.current.saturating_add(1), vcp.max.saturating_add(1));
+            }
+        }
+        // DWC per-line slider display scaling (e.g. MainStream Color Aug ×10, ProArt Sharpness ×10, OD ×20).
+        let scale = f.display_scale(self.product_line(), self.new_table(), reading.max);
+        if scale > 1 && !reading.unavailable {
+            reading.text = format!("{} / {}", u32::from(vcp.current) * u32::from(scale), u32::from(reading.max) * u32::from(scale));
+        }
         // RGB gains only apply in the User colour-temperature preset (non-ProArt).
         if matches!(f.key, "red" | "green" | "blue") && self.product_line() != ProductLine::ProArt && !reading.unavailable {
             let user = self.ddc.get(0x14).map(|v| v.current & 0xFF == 0x0B).unwrap_or(true);
@@ -233,6 +314,8 @@ impl Monitor {
 
     fn slider_value(&mut self, f: &Feature, input: &str) -> Result<u16> {
         let Vcp { current, max } = self.ddc.get(f.code)?;
+        // Hue (0x90) may report max 0 while running 0-100 (`VCPAPI.GetHue`).
+        let max = if f.code == 0x90 && max == 0 { 100 } else { max };
         let number = |s: &str| parse_number(s).ok_or_else(|| format!("{} needs a number, got '{input}'", f.key));
         let target = if let Some(step) = input.strip_prefix('+') {
             i64::from(current) + number(step)?
@@ -356,7 +439,10 @@ fn describe(f: &Feature, vcp: Vcp) -> Reading {
             let kind = if vcp.max >> 8 == 2 { "new" } else { "legacy" };
             format!("{}.{} ({kind})", vcp.max >> 8, vcp.max & 0xFF)
         }
-        Kind::Info if f.code == features::FIRMWARE => format!("{} (panel {})", vcp.max, vcp.current & 0xFF),
+        Kind::Info if f.code == features::FIRMWARE => {
+            let tag = if vcp.max <= 100 { format!("MCE{}", vcp.max) } else { format!("MCM{}", vcp.max) };
+            format!("{} ({tag}, panel {})", vcp.max, vcp.current & 0xFF)
+        }
         Kind::Info if f.code == features::MCU_FIRMWARE => {
             if vcp.current == 254 { "none".into() } else { vcp.current.to_string() }
         }
@@ -376,17 +462,17 @@ fn describe(f: &Feature, vcp: Vcp) -> Reading {
 /// ASUS firmware answers 254 (0xFE) in the active byte for a control that's locked in the current
 /// mode; some codes also report max 0. Toggles never carry this.
 fn locked(f: &Feature, vcp: Vcp) -> bool {
-    if f.kind == Kind::Toggle {
+    if f.kind == Kind::Toggle || f.code == features::MCU_FIRMWARE {
         return false;
     }
     let byte_254 = |v: u16| (f.mask & 0x00FF != 0 && v & 0xFF == 0xFE) || (f.mask & 0xFF00 != 0 && v >> 8 == 0xFE);
     if byte_254(vcp.current) || byte_254(vcp.max) {
         return true;
     }
-    // Overdrive and HDR also go dead with max 0; a slider with max 0 has nothing to move.
+    // HDR (new 0xE2 / legacy 0xF8) also goes dead with max 0; a slider with max 0 has nothing to move.
     match f.kind {
         Kind::Continuous if f.code != 0x90 => vcp.max == 0,
-        Kind::Enum if matches!(f.code, 0xE0 | 0xE2) => vcp.max == 0,
+        Kind::Enum if matches!(f.code, 0xE2 | 0xF8) => vcp.max == 0,
         _ => false,
     }
 }
@@ -508,7 +594,42 @@ mod tests {
         assert_eq!(read("blue-light").text, "n/a in current mode");
         assert_eq!(read("mode").selected.as_deref(), Some("user"));
         assert_eq!(read("global-dimming").on, Some(true));
-        assert_eq!(read("firmware").text, "102 (panel 48)");
+        assert_eq!(read("firmware").text, "102 (MCM102, panel 48)");
         assert_eq!(read("vcp-version").text, "2.23 (new)");
+    }
+
+    #[test]
+    fn phase1_bugfixes_hue_mcu_nits_compare() {
+        let mut m = xg27acdms();
+        // Hue with max == 0 still accepts 0..=100 writes.
+        if let Ok(d) = m.ddc.get(0x10) { let _ = d; }
+        let values = [
+            (0x10, 10, 50), (0x14, 0x05, 0x0B), (0x79, 254, 254), (0x90, 50, 0),
+            (0xE3, 0x05FF, 0xFFFF), (0xEF, 0xB1, 0x0217), (0xFF, 0x30, 99),
+        ];
+        let fake = Fake(values.iter().map(|&(code, current, max)| (code, Vcp { current, max })).collect());
+        let edid = Edid { manufacturer: "AUS".into(), name: Some("PA32UCXR".into()), serial: None };
+        let mut pa = Monitor::new(Box::new(fake), "fake".into(), None, Some(edid), None);
+        pa.caps = Some(Ok(Capabilities::parse("(model(PA32UCXR)vcp(10(0A 15E) 79 90 E3(05 0F) EF FF))")));
+
+        // MCU_FIRMWARE 254 reads as "none", not "n/a in current mode".
+        let mcu = pa.feature("mcu-firmware").unwrap();
+        assert_eq!(pa.read(&mcu).unwrap().text, "none");
+
+        // Firmware <= 100 formats as MCE99.
+        assert_eq!(pa.firmware_display().as_deref(), Some("MCE99"));
+
+        // Hue write succeeds when max == 0.
+        assert_eq!(write(&mut pa, "hue", "75", false), Ok(75));
+
+        // ProArt nits readout parses 10(0A 15E) -> min=10, step 10 -> 19 nits.
+        let br = pa.feature("brightness").unwrap();
+        assert!(pa.read(&br).unwrap().text.starts_with("19 nits"));
+
+        // Compare snapshot round-trip.
+        let snap = pa.capture_compare_snapshot();
+        write(&mut pa, "brightness", "25", false).unwrap();
+        pa.restore_compare_snapshot(&snap).unwrap();
+        assert_eq!(pa.get_vcp(0x10).unwrap().current, 10);
     }
 }

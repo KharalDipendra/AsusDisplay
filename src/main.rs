@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use asusdisplay::{Kind, Monitor, Options, Result, parse_number};
@@ -81,16 +82,110 @@ enum Command {
     },
     /// Generate a Markdown device support report
     Report,
+    /// Check ASUS public CDN for monitor firmware updates
+    Firmware {
+        #[command(subcommand)]
+        action: FirmwareAction,
+    },
+    /// Fetch factory color calibration report by monitor serial number
+    ColorReport {
+        /// Optional path to export a printable HTML+SVG report
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Manage OS color calibration (.icc / .icm) profiles
+    Icc {
+        #[command(subcommand)]
+        action: IccAction,
+    },
+    /// Control the ASUS ProArt CaliContrO MCA02 USB HID Dial (0b05:1ce0)
+    Dial {
+        #[command(subcommand)]
+        action: DialAction,
+    },
+    /// Show ZenScreen portable monitor battery and USB-PD power status
+    Zenscreen,
+    /// Query or toggle OS display, HDR, rotation, theme, and taskbar settings
+    Os {
+        #[command(subcommand)]
+        action: OsAction,
+    },
+    /// Snap the active window to a MultiFrame zone (layout 1-13, 0-based zone index)
+    Snap {
+        /// MultiFrame layout id (1..=13)
+        layout: u8,
+        /// Zero-based zone index inside the chosen layout
+        zone: usize,
+        /// Zero-based OS display index
+        #[arg(long, default_value_t = 0)]
+        screen: usize,
+    },
 }
 
 #[derive(Subcommand)]
 enum LightbarAction {
-    /// White light: brightness 0-100, temperature 2700-6500 K
+    /// Read connected light bar hardware status and zones
+    Status,
+    /// Front white light: brightness 0-100, temperature 2700-6500 K
+    #[command(alias = "front")]
     White { brightness: u8, kelvin: u16 },
-    /// Colour: effect is static/breath/strobe/cycle/rainbow, then R G B (0-255)
+    /// Turn the front white light off without changing back RGB
+    FrontOff,
+    /// Back Aura RGB colour: effect is static/breath/strobe/cycle/rainbow, then R G B (0-255)
     Rgb { effect: String, r: u8, g: u8, b: u8 },
-    /// Turn the light bar off
+    /// Turn the back Aura RGB light off without changing front white light
+    RgbOff,
+    /// Apply a saved light bar preset by name (e.g. Reading, Gaming, Night)
+    Preset { name: String },
+    /// Turn both light bar zones off
     Off,
+}
+
+#[derive(Subcommand)]
+enum FirmwareAction {
+    /// Probe ASUS CDN for newer scalar/MCU firmware
+    Check {
+        /// Download the update archive into this directory if available
+        #[arg(long)]
+        download: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum IccAction {
+    /// List installed .icc / .icm profiles
+    List,
+    /// Install an .icc / .icm color profile
+    Install { file: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum DialAction {
+    /// Read connected CaliContrO MCA02 dial status and settings
+    Status,
+    /// Set dial mode: ms | asus | osd (calicontrol) | calibration
+    Mode { mode: String },
+    /// Enable or disable dial haptic vibration (on/off)
+    Vibration { state: String },
+}
+
+#[derive(Subcommand)]
+enum OsAction {
+    /// Show OS display geometry, HDR state, themes, and taskbar auto-hide
+    Info,
+    /// Enable or disable OS HDR for the selected monitor (on/off)
+    Hdr { state: String },
+    /// Rotate the selected monitor (0, 90, 180, or 270 degrees)
+    Rotate { degrees: u16 },
+    /// Set OS light/dark theme for system, app, or both
+    Theme {
+        /// Target: system | app | both
+        target: String,
+        /// Mode: light | dark
+        mode: String,
+    },
+    /// Enable or disable Windows taskbar auto-hide (on/off)
+    TaskbarAutohide { state: String },
 }
 
 #[derive(Subcommand)]
@@ -104,9 +199,9 @@ enum ProfileAction {
     /// Delete a saved profile
     Delete { name: String },
     /// Export a saved profile to a JSON file
-    Export { name: String, file: std::path::PathBuf },
+    Export { name: String, file: PathBuf },
     /// Import a profile from a JSON file
-    Import { file: std::path::PathBuf },
+    Import { file: PathBuf },
 }
 
 fn main() -> ExitCode {
@@ -120,8 +215,20 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<()> {
-    if let Command::Lightbar { action } = &cli.command {
-        return lightbar(action);
+    match &cli.command {
+        Command::Lightbar { action } => return lightbar(action, cli.json),
+        Command::Icc { action } => return icc_command(action, cli.json),
+        Command::Dial { action } => return dial_command(action, cli.json),
+        Command::Snap { layout, zone, screen } => return snap_command(*layout, *zone, *screen, cli.json),
+        Command::Os { action }
+            if matches!(
+                action,
+                OsAction::Info | OsAction::Theme { .. } | OsAction::TaskbarAutohide { .. }
+            ) =>
+        {
+            return os_global_command(action, cli.json);
+        }
+        _ => {}
     }
 
     if let Command::Profile { action } = &cli.command {
@@ -392,6 +499,39 @@ fn command_json(m: &mut Monitor, cli: &Cli) -> Result<Option<Value>> {
                 "max": vcp.max,
             })))
         }
+        Command::Firmware { action: FirmwareAction::Check { download } } => {
+            let res = asusdisplay::firmware::check_monitor(m)?;
+            let downloaded = match (download.as_deref(), res.download_url.as_deref()) {
+                (Some(dir), Some(url)) => Some(asusdisplay::firmware::download_update(url, dir)?),
+                _ => None,
+            };
+            Ok(Some(json!({
+                "result": res,
+                "downloaded": downloaded,
+            })))
+        }
+        Command::ColorReport { out } => {
+            let report = fetch_monitor_color_report(m)?;
+            if let Some(path) = out.as_deref() {
+                asusdisplay::color_report::save_html_report(&report, path)?;
+            }
+            Ok(Some(json!({
+                "report": report,
+                "saved_html": out,
+            })))
+        }
+        Command::Zenscreen => {
+            let (batt, pd_in, pd_out, host) = read_zenscreen_status(m);
+            Ok(Some(json!({
+                "model": m.model,
+                "id": m.id,
+                "battery_percent": batt,
+                "pd_in_watts": pd_in,
+                "pd_out_watts": pd_out,
+                "host_on_ac": host.on_ac,
+                "host_battery_percent": host.battery_percent,
+            })))
+        }
         _ => {
             command(m, cli)?;
             Ok(None)
@@ -480,7 +620,9 @@ fn command(m: &mut Monitor, cli: &Cli) -> Result<()> {
                 println!("current {0} (0x{0:04X}), max {1} (0x{1:04X})", vcp.current, vcp.max);
             }
         }
-        Command::Lightbar { .. } => unreachable!("handled before selecting monitors"),
+        Command::Lightbar { .. } | Command::Icc { .. } | Command::Dial { .. } | Command::Snap { .. } => {
+            unreachable!("handled before selecting monitors")
+        }
         Command::Profile { action } => match action {
             ProfileAction::Save { name } => {
                 let profile = asusdisplay::profiles::capture_profile(m, name)?;
@@ -500,28 +642,416 @@ fn command(m: &mut Monitor, cli: &Cli) -> Result<()> {
         Command::Report => {
             print!("{}", asusdisplay::report::generate_device_report(m));
         }
+        Command::Firmware { action: FirmwareAction::Check { download } } => {
+            let res = asusdisplay::firmware::check_monitor(m)?;
+            println!(
+                "{} installed: {} (MCU: {})",
+                res.model,
+                res.current_fw_label.as_deref().unwrap_or("unknown"),
+                res.current_mcu.map_or_else(|| "-".into(), |v| v.to_string()),
+            );
+            if res.up_to_date {
+                println!("firmware is up to date");
+            } else {
+                let latest = res.latest_fw.map(asusdisplay::firmware::format_fw_label);
+                println!("update available: {} ({})", latest.as_deref().unwrap_or("unknown"), res.download_url.as_deref().unwrap_or(""));
+                if let (Some(dir), Some(url)) = (download.as_deref(), res.download_url.as_deref()) {
+                    let saved = asusdisplay::firmware::download_update(url, dir)?;
+                    println!("downloaded firmware to {}", saved.display());
+                }
+            }
+        }
+        Command::ColorReport { out } => {
+            let report = fetch_monitor_color_report(m)?;
+            println!(
+                "{} ({}) · Date: {} · Meter: {}",
+                report.model, report.serial, report.date, report.color_meter
+            );
+            println!(
+                "sRGB coverage: {:.2}% ({}) · Avg dE: {:.2} · Max dE: {:.2} · Gamma: {:.2}",
+                report.srgb_coverage_pct,
+                if report.gamut_pass { "pass" } else { "fail" },
+                report.delta_e_avg,
+                report.delta_e_max,
+                report.srgb_gamma,
+            );
+            if let Some(path) = out.as_deref() {
+                asusdisplay::color_report::save_html_report(&report, path)?;
+                println!("saved HTML report to {}", path.display());
+            }
+        }
+        Command::Zenscreen => {
+            let (batt, pd_in, pd_out, host) = read_zenscreen_status(m);
+            println!("{} ({})", m.model, m.id);
+            println!("  monitor battery (0xD5): {}", batt.map_or_else(|| "-".into(), |v| format!("{v}%")));
+            println!("  USB-C PD-In (0xD8):     {}", pd_in.map_or_else(|| "-".into(), |v| format!("{v} W")));
+            println!("  USB-C PD-Out (0xD9):    {}", pd_out.map_or_else(|| "-".into(), |v| format!("{v} W")));
+            println!(
+                "  host power:             {} ({})",
+                if host.on_ac { "AC" } else { "Battery" },
+                host.battery_percent.map_or_else(|| "-".into(), |v| format!("{v}%")),
+            );
+        }
+        Command::Os { action } => match action {
+            OsAction::Hdr { state } => {
+                let on = parse_bool_arg(state)?;
+                asusdisplay::os_controls::set_hdr(&m.id, on)?;
+                println!("{} HDR {}", m.model, if on { "enabled" } else { "disabled" });
+            }
+            OsAction::Rotate { degrees } => {
+                if !matches!(degrees, 0 | 90 | 180 | 270) {
+                    return Err("degrees must be 0, 90, 180, or 270".into());
+                }
+                asusdisplay::os_controls::rotate_display(&m.id, m.connector.as_deref(), *degrees)?;
+                println!("rotated {} to {degrees}°", m.model);
+            }
+            OsAction::Info | OsAction::Theme { .. } | OsAction::TaskbarAutohide { .. } => {
+                unreachable!("handled before selecting monitors")
+            }
+        },
     }
     Ok(())
 }
 
-fn lightbar(action: &LightbarAction) -> Result<()> {
+fn parse_bool_arg(s: &str) -> Result<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "enable" | "enabled" => Ok(true),
+        "off" | "false" | "0" | "disable" | "disabled" => Ok(false),
+        _ => Err(format!("expected on/off, got '{s}'")),
+    }
+}
+
+fn fetch_monitor_color_report(m: &Monitor) -> Result<asusdisplay::color_report::FactoryColorReport> {
+    let serial = m
+        .edid
+        .as_ref()
+        .and_then(|e| e.serial.as_deref())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("monitor {} has no EDID serial number", m.model))?;
+    asusdisplay::color_report::fetch_factory_report(serial)
+}
+
+fn read_zenscreen_status(m: &mut Monitor) -> (Option<u16>, Option<u16>, Option<u16>, asusdisplay::zenscreen::HostPowerStatus) {
+    let batt = m.get_vcp(0xD5).ok().map(|v| v.current).filter(|&v| v <= 100);
+    let pd_in = m.get_vcp(0xD8).ok().map(|v| v.current);
+    let pd_out = m.get_vcp(0xD9).ok().map(|v| v.current);
+    let host = asusdisplay::zenscreen::host_power_status();
+    (batt, pd_in, pd_out, host)
+}
+
+fn icc_command(action: &IccAction, as_json: bool) -> Result<()> {
+    match action {
+        IccAction::List => {
+            let profiles = asusdisplay::icc::list_installed_profiles();
+            if as_json {
+                return print_json(&profiles);
+            }
+            if profiles.is_empty() {
+                println!("no installed .icc/.icm profiles found");
+            } else {
+                for p in profiles {
+                    println!("{}", p.display());
+                }
+            }
+            Ok(())
+        }
+        IccAction::Install { file } => {
+            let installed = asusdisplay::icc::install_icc_profile(file)?;
+            if as_json {
+                return print_json(&json!({ "installed": installed }));
+            }
+            println!("installed ICC profile to {}", installed.display());
+            Ok(())
+        }
+    }
+}
+
+fn dial_command(action: &DialAction, as_json: bool) -> Result<()> {
+    use asusdisplay::dial::{self, DialMode};
+
+    let mut devs = dial::find();
+    if devs.is_empty() {
+        if matches!(action, DialAction::Status) && as_json {
+            return print_json(&Vec::<dial::DialInfo>::new());
+        }
+        return Err("no CaliContrO MCA02 dial found (USB 0b05:1ce0)".into());
+    }
+    match action {
+        DialAction::Status => {
+            let mut infos = Vec::with_capacity(devs.len());
+            for dev in &mut devs {
+                infos.push(dev.info()?);
+            }
+            if as_json {
+                return print_json(&infos);
+            }
+            for info in infos {
+                println!(
+                    "{} · mode: {} · vibration: {} · FW: {} · UUID: {}",
+                    info.path,
+                    info.mode.label(),
+                    if info.vibration { "on" } else { "off" },
+                    info.firmware.as_deref().unwrap_or("-"),
+                    info.uuid.as_deref().unwrap_or("-"),
+                );
+            }
+            Ok(())
+        }
+        DialAction::Mode { mode } => {
+            let parsed = DialMode::parse(mode).ok_or("mode is ms, asus, osd (calicontrol), or calibration")?;
+            for dev in &mut devs {
+                dev.set_mode(parsed)?;
+            }
+            if as_json {
+                return print_json(&json!({ "mode": parsed }));
+            }
+            println!("dial mode set to {}", parsed.label());
+            Ok(())
+        }
+        DialAction::Vibration { state } => {
+            let on = parse_bool_arg(state)?;
+            for dev in &mut devs {
+                dev.set_vibration(on)?;
+            }
+            if as_json {
+                return print_json(&json!({ "vibration": on }));
+            }
+            println!("dial vibration {}", if on { "enabled" } else { "disabled" });
+            Ok(())
+        }
+    }
+}
+
+fn os_global_command(action: &OsAction, as_json: bool) -> Result<()> {
+    use asusdisplay::os_controls;
+
+    match action {
+        OsAction::Info => {
+            let displays = os_controls::query_displays();
+            let themes = os_controls::get_os_themes();
+            let taskbar_autohide = os_controls::get_taskbar_autohide().ok();
+            if as_json {
+                return print_json(&json!({
+                    "displays": displays,
+                    "themes": themes,
+                    "taskbar_autohide": taskbar_autohide,
+                }));
+            }
+            for (i, d) in displays.iter().enumerate() {
+                println!(
+                    "{i}: {} ({}) {}x{}@{}Hz rot={}° hdr={}/{} primary={}",
+                    d.name,
+                    d.id,
+                    d.width,
+                    d.height,
+                    d.refresh_hz,
+                    d.orientation_deg,
+                    if d.hdr_supported { "supported" } else { "no" },
+                    if d.hdr_enabled { "on" } else { "off" },
+                    d.primary,
+                );
+            }
+            println!(
+                "themes: system={}, app={}",
+                if themes.system_light { "light" } else { "dark" },
+                if themes.app_light { "light" } else { "dark" },
+            );
+            if let Some(tb) = taskbar_autohide {
+                println!("taskbar auto-hide: {}", if tb { "on" } else { "off" });
+            }
+            Ok(())
+        }
+        OsAction::Theme { target, mode } => {
+            let light = match mode.trim().to_ascii_lowercase().as_str() {
+                "light" => true,
+                "dark" => false,
+                _ => return Err("mode must be 'light' or 'dark'".into()),
+            };
+            match target.trim().to_ascii_lowercase().as_str() {
+                "system" => os_controls::set_system_light_theme(light)?,
+                "app" | "apps" => os_controls::set_app_light_theme(light)?,
+                "both" => {
+                    os_controls::set_system_light_theme(light)?;
+                    os_controls::set_app_light_theme(light)?;
+                }
+                _ => return Err("target must be 'system', 'app', or 'both'".into()),
+            }
+            if as_json {
+                return print_json(&os_controls::get_os_themes());
+            }
+            println!("theme updated");
+            Ok(())
+        }
+        OsAction::TaskbarAutohide { state } => {
+            let on = parse_bool_arg(state)?;
+            os_controls::set_taskbar_autohide(on)?;
+            if as_json {
+                return print_json(&json!({ "taskbar_autohide": on }));
+            }
+            println!("taskbar auto-hide {}", if on { "enabled" } else { "disabled" });
+            Ok(())
+        }
+        OsAction::Hdr { .. } | OsAction::Rotate { .. } => unreachable!(),
+    }
+}
+
+fn snap_command(layout: u8, zone: usize, screen: usize, as_json: bool) -> Result<()> {
+    if !(1..=13).contains(&layout) {
+        return Err("layout must be 1..=13".into());
+    }
+    let displays = asusdisplay::os_controls::query_displays();
+    let d = displays
+        .get(screen)
+        .ok_or_else(|| format!("no OS display at index {screen}"))?;
+    let target = asusdisplay::multiframe::snap_active_zone(d.work_area, layout, zone)?;
+    if as_json {
+        return print_json(&target);
+    }
+    println!(
+        "snapped active window to layout {layout} zone {zone} ({}x{}+{}+{})",
+        target.width, target.height, target.x, target.y
+    );
+    Ok(())
+}
+
+fn lightbar(action: &LightbarAction, as_json: bool) -> Result<()> {
     use asusdisplay::lightbar::{self, Effect};
 
     let mut bars = lightbar::find();
-    let bar = bars.first_mut().ok_or("no light bar found (USB 0b05:1ac8)")?;
-    match action {
-        LightbarAction::Off => bar.off(),
-        LightbarAction::White { brightness, kelvin } => bar.set_white(*brightness, *kelvin),
-        LightbarAction::Rgb { effect, r, g, b } => {
-            let effect = match effect.to_ascii_lowercase().as_str() {
-                "static" => Effect::Static,
-                "breath" => Effect::Breath,
-                "strobe" => Effect::Strobe,
-                "cycle" => Effect::Cycle,
-                "rainbow" => Effect::Rainbow,
-                _ => return Err("effect is static, breath, strobe, cycle or rainbow".into()),
-            };
-            bar.set_rgb(effect, *r, *g, *b)
+    if bars.is_empty() {
+        if matches!(action, LightbarAction::Status) && as_json {
+            return print_json(&Vec::<lightbar::LightBarHwState>::new());
         }
+        return Err("no light bar found (USB 0b05:1ac8)".into());
+    }
+    match action {
+        LightbarAction::Status => {
+            let states: Vec<_> = bars.iter_mut().map(|b| b.read_hw_state()).collect();
+            if as_json {
+                return print_json(&states);
+            }
+            for s in states {
+                println!(
+                    "{} ({}) FW={} serial={}",
+                    s.model.as_deref().unwrap_or("LightBar"),
+                    s.path,
+                    s.firmware.as_deref().unwrap_or("-"),
+                    s.serial.as_deref().unwrap_or("-"),
+                );
+                println!(
+                    "  front: {} ({}% / {}K) · back RGB: {} ({:?}, {},{},{}) · overpower={}",
+                    if s.front_on { "on" } else { "off" },
+                    s.brightness,
+                    s.kelvin,
+                    if s.rgb_on { "on" } else { "off" },
+                    s.effect,
+                    s.r,
+                    s.g,
+                    s.b,
+                    s.overpower,
+                );
+            }
+            Ok(())
+        }
+        LightbarAction::Off => {
+            for b in &mut bars {
+                b.off()?;
+            }
+            Ok(())
+        }
+        LightbarAction::FrontOff => {
+            for b in &mut bars {
+                b.set_front_off()?;
+            }
+            Ok(())
+        }
+        LightbarAction::RgbOff => {
+            for b in &mut bars {
+                b.set_rgb_off()?;
+            }
+            Ok(())
+        }
+        LightbarAction::White { brightness, kelvin } => {
+            for b in &mut bars {
+                b.set_white(*brightness, *kelvin)?;
+            }
+            Ok(())
+        }
+        LightbarAction::Rgb { effect, r, g, b } => {
+            let effect = Effect::parse(effect).ok_or("effect is static, breath, strobe, cycle or rainbow")?;
+            for bar in &mut bars {
+                bar.set_rgb(effect, *r, *g, *b)?;
+            }
+            Ok(())
+        }
+        LightbarAction::Preset { name } => {
+            let needle = name.trim();
+            let presets = lightbar::load_presets_for(bars[0].serial());
+            let preset = presets
+                .into_iter()
+                .find(|p| p.name.eq_ignore_ascii_case(needle))
+                .ok_or_else(|| format!("light bar preset '{name}' not found"))?;
+            for bar in &mut bars {
+                if preset.front_on && preset.brightness > 0 {
+                    bar.set_white(preset.brightness, preset.kelvin)?;
+                } else {
+                    bar.set_front_off()?;
+                }
+                if preset.rgb_on {
+                    bar.set_rgb(preset.effect, preset.r, preset.g, preset.b)?;
+                } else {
+                    bar.set_rgb_off()?;
+                }
+            }
+            if as_json {
+                return print_json(&preset);
+            }
+            println!("applied light bar preset '{}'", preset.name);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_new_subcommands() {
+        let cli = Cli::try_parse_from(["asusdisplay", "lightbar", "front", "80", "4500"]).unwrap();
+        assert!(matches!(cli.command, Command::Lightbar { action: LightbarAction::White { brightness: 80, kelvin: 4500 } }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "lightbar", "preset", "Night"]).unwrap();
+        assert!(matches!(cli.command, Command::Lightbar { action: LightbarAction::Preset { name } } if name == "Night"));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "firmware", "check", "--download", "."]).unwrap();
+        assert!(matches!(cli.command, Command::Firmware { action: FirmwareAction::Check { download: Some(_) } }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "color-report", "--out", "r.html"]).unwrap();
+        assert!(matches!(cli.command, Command::ColorReport { out: Some(_) }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "icc", "list"]).unwrap();
+        assert!(matches!(cli.command, Command::Icc { action: IccAction::List }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "dial", "mode", "osd"]).unwrap();
+        assert!(matches!(cli.command, Command::Dial { action: DialAction::Mode { mode } } if mode == "osd"));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "zenscreen"]).unwrap();
+        assert!(matches!(cli.command, Command::Zenscreen));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "os", "theme", "both", "dark"]).unwrap();
+        assert!(matches!(cli.command, Command::Os { action: OsAction::Theme { target, mode } } if target == "both" && mode == "dark"));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "snap", "7", "2", "--screen", "1"]).unwrap();
+        assert!(matches!(cli.command, Command::Snap { layout: 7, zone: 2, screen: 1 }));
+    }
+
+    #[test]
+    fn parses_bool_arguments() {
+        assert!(parse_bool_arg("on").unwrap());
+        assert!(parse_bool_arg("TRUE").unwrap());
+        assert!(!parse_bool_arg("off").unwrap());
+        assert!(!parse_bool_arg("0").unwrap());
+        assert!(parse_bool_arg("maybe").is_err());
     }
 }

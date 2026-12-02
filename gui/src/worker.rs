@@ -1,41 +1,48 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use asusdisplay::appsync::{self, AppSyncConfig};
+use asusdisplay::appsync::{self, AppSyncConfig, InstalledApp};
+use asusdisplay::color_report::{self, FactoryColorReport};
 use asusdisplay::daemon_ipc::{DaemonItem, DaemonReply, DaemonRequest};
-use asusdisplay::lightbar::{self, Effect};
+use asusdisplay::dial::{self, DialInfo, DialMode};
+use asusdisplay::firmware::{self, FirmwareCheckResult};
+use asusdisplay::hotkeys_config::HotkeyAction;
+use asusdisplay::icc;
+use asusdisplay::lightbar::{
+    self, Effect, LightBarAutoConfig, LightBarAutoMode, LightBarAutoOff, LightBarHwState,
+    LightBarPreset,
+};
+use asusdisplay::multiframe::{self, MultiFrameConfig};
+use asusdisplay::os_controls::{self, DisplayOsInfo, OsThemes};
 use asusdisplay::profiles::{self, MonitorProfile};
 use asusdisplay::schedule::{self, ScheduleConfig};
-use asusdisplay::{Choice, Feature, Kind, Monitor, Options, Reading};
+use asusdisplay::zenscreen::{self, ZenScreenAction, ZenScreenConfig, ZenScreenController};
+use asusdisplay::{Choice, Feature, Kind, Monitor, Options, ProductLine, Reading};
 
 pub type RgbEffect = Effect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorInfo {
+    pub id: String,
     pub model_name: String,
     pub connector: String,
+    pub serial: Option<String>,
+    pub product_line: ProductLine,
     pub is_oled: bool,
+    pub is_dock: bool,
+    pub is_self_calibration: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LightBarState {
-    pub on: bool,
-    pub brightness: u8,
-    pub cct_step: u8,
-    pub is_rgb: bool,
-    pub effect: RgbEffect,
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
-
-impl Default for LightBarState {
-    fn default() -> Self {
-        Self { on: false, brightness: 70, cct_step: 2, is_rgb: false, effect: RgbEffect::Static, r: 255, g: 255, b: 255 }
-    }
+#[derive(Debug, Clone)]
+pub struct LightBarSnapshot {
+    pub state: LightBarHwState,
+    pub count: usize,
+    pub presets: Vec<LightBarPreset>,
+    pub auto_config: LightBarAutoConfig,
+    pub active_preset: Option<String>,
 }
 
 /// One monitor setting as the GUI shows it: the library's `Feature` plus its current `Reading`.
@@ -46,17 +53,13 @@ pub struct FeatureState {
     pub group: &'static str,
     pub kind: Kind,
     pub note: Option<&'static str>,
-    /// Disruptive (power, reset, pixel cleaning): ask before writing.
     pub force: bool,
-    /// Only the choices this monitor advertises.
     pub choices: Vec<Choice>,
     pub current: u16,
     pub max: u16,
     pub text: String,
     pub on: bool,
-    /// `Choice::name` of the current value.
     pub selected: Option<String>,
-    /// Why it can't be changed right now.
     pub blocked: Option<String>,
     pub supported: bool,
 }
@@ -91,7 +94,6 @@ impl FeatureState {
                 s.selected = r.selected;
                 s.text = r.text;
             }
-            // Actions are write-only, so there's nothing to read.
             Err(_) if f.kind == Kind::Action => {}
             Err(reason) => {
                 s.supported = false;
@@ -107,8 +109,6 @@ fn capitalize(s: &str) -> String {
     c.next().map(|first| first.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// The choices the monitor lists in its capabilities string. 16-bit values are listed by their low
-/// byte (HDR, PIP) or high byte (ProArt presets). Falls back to all choices if none match.
 fn declared_choices(all: &[Choice], declared: Option<&[u16]>) -> Vec<Choice> {
     let Some(declared) = declared.filter(|d| !d.is_empty()) else {
         return all.to_vec();
@@ -119,36 +119,59 @@ fn declared_choices(all: &[Choice], declared: Option<&[u16]>) -> Vec<Choice> {
 }
 
 #[derive(Debug, Clone)]
-pub struct LightBarSnapshot {
-    pub state: LightBarState,
-}
-
-#[derive(Debug, Clone)]
 pub enum WorkerCommand {
     Discover { fresh: bool },
     LoadMonitor { index: usize },
-    /// `input` is what the CLI takes: a number, a choice name, or on/off.
     Write { index: usize, key: &'static str, input: String, force: bool },
     StepBrightness { index: usize, delta: i16 },
+    ExecuteHotkey { action: HotkeyAction, target_under_cursor: bool },
+    OsdOperate { index: usize, op: u16 },
+    CompareHold { index: usize, active: bool },
+    CommitCompareBaseline { index: usize },
+    SetModeSync { enabled: bool },
     SaveProfile { index: usize, name: String },
     ApplyProfile { index: usize, name: String },
     DeleteProfile { name: String },
-    ExportProfile { name: String, path: PathBuf },
+    ExportProfile { name: String, path: PathBuf, dwc_format: bool },
     ImportProfile { path: PathBuf },
     SaveAppSyncConfig { config: AppSyncConfig },
+    RefreshInstalledApps,
     SaveScheduleConfig { config: ScheduleConfig },
     SetSleepMultiplier { multiplier: f64 },
     SetIdleDim { minutes: u16, level: u16 },
+    SetAppSyncPollMs { poll_ms: u64 },
     DaemonCli { req: DaemonRequest, reply_tx: SyncSender<DaemonReply> },
     SetActiveMonitor { index: usize },
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SetAutoRotate { enabled: bool },
     GenerateReport { index: usize },
+    CheckFirmware { index: usize },
+    DownloadFirmware { url: String, dest_dir: PathBuf },
+    FetchColorReport { index: usize },
+    SaveColorReportHtml { report: FactoryColorReport, path: PathBuf },
+    RefreshIccProfiles,
+    InstallIccProfile { path: PathBuf },
+    LaunchProArtCalibration { index: usize },
+    RefreshDial,
+    SetDialMode { mode: DialMode },
+    SetDialVibration { on: bool },
+    RefreshOsInfo,
+    SetOsHdr { index: usize, enable: bool },
+    RotateDisplay { index: usize, degrees: u16 },
+    #[cfg_attr(not(windows), allow(dead_code))]
+    SetTaskbarAutoHide { enable: bool },
+    SetOsThemes { system_light: bool, app_light: bool },
+    SaveMultiFrameConfig { config: MultiFrameConfig },
+    SnapActiveZone { display_idx: usize, layout: u8, zone: usize },
+    SaveZenScreenConfig { config: ZenScreenConfig },
     RefreshLightBar,
     SetLightBarPower { on: bool },
     SetLightBarBrightness { level: u8 },
-    SetLightBarCct { step: u8 },
-    SetLightBarEffect { effect: RgbEffect, r: u8, g: u8, b: u8 },
+    SetLightBarFront { on: bool, brightness: u8, kelvin: u16 },
+    SetLightBarRgb { on: bool, effect: RgbEffect, r: u8, g: u8, b: u8 },
+    ApplyLightBarPreset { name: String },
+    SaveLightBarPreset { name: String },
+    ResetLightBarPreset { name: String },
+    SaveLightBarAutoConfig { config: LightBarAutoConfig },
     Shutdown,
 }
 
@@ -156,14 +179,22 @@ pub enum WorkerCommand {
 pub enum WorkerEvent {
     MonitorsDiscovered { monitors: Vec<MonitorInfo> },
     MonitorLoaded { index: usize, features: Vec<FeatureState> },
-    /// The monitor stopped answering, even after detecting monitors again.
     MonitorFailed { index: usize },
     FeatureUpdated { index: usize, feature: FeatureState },
     LightBarLoaded { snapshot: Option<LightBarSnapshot> },
     ProfilesUpdated { profiles: Vec<MonitorProfile> },
     AppSyncUpdated { config: AppSyncConfig, active_rule: Option<String> },
+    InstalledAppsUpdated { apps: Vec<InstalledApp> },
     ScheduleUpdated { config: ScheduleConfig, active_entry: Option<String> },
+    FirmwareChecked { index: usize, result: FirmwareCheckResult },
+    ColorReportLoaded { index: usize, report: FactoryColorReport },
+    IccProfilesUpdated { profiles: Vec<PathBuf> },
+    DialUpdated { info: Option<DialInfo> },
+    OsInfoUpdated { displays: Vec<DisplayOsInfo>, themes: OsThemes, taskbar_autohide: Option<bool> },
+    MultiFrameUpdated { config: MultiFrameConfig },
+    ZenScreenUpdated { config: ZenScreenConfig },
     ReportGenerated { markdown: String },
+    CompareStateChanged { index: usize, comparing: bool },
     StatusMessage { message: String, is_error: bool },
 }
 
@@ -180,26 +211,38 @@ impl WorkerHandle {
 
 fn monitor_info(m: &Monitor) -> MonitorInfo {
     MonitorInfo {
+        id: m.id.clone(),
         model_name: m.model.clone(),
         connector: m.connector.clone().unwrap_or_default(),
+        serial: m.edid.as_ref().and_then(|e| e.serial.clone()),
+        product_line: m.product_line(),
         is_oled: m.is_oled(),
+        is_dock: m.is_dock(),
+        is_self_calibration: m.is_self_calibration(),
     }
 }
 
-fn step_to_kelvin(step: u8) -> u16 {
-    [2700, 3650, 4600, 5550, 6500][usize::from(step.min(4))]
+fn is_syncable_picture_key(key: &str) -> bool {
+    matches!(
+        key,
+        "mode" | "brightness" | "contrast" | "sharpness" | "saturation" | "hue"
+            | "color-temp" | "red" | "green" | "blue" | "gamma" | "blue-light"
+            | "shadow-boost" | "dynamic-dimming" | "ascr" | "od"
+            | "offset-red" | "offset-green" | "offset-blue" | "signal"
+            | "backlight" | "input-range" | "rest-reminder" | "reset"
+    )
 }
 
 struct WorkerState {
     monitors: Vec<Monitor>,
-    /// Monitors whose features have been read at least once (the rest get pre-read when idle).
     loaded: HashSet<usize>,
-    /// Monitor ids that already got an automatic re-detect after going silent.
     retried: HashSet<String>,
     active_monitor: usize,
     sleep_multiplier: f64,
+    mode_sync: bool,
     show_unsupported: bool,
     appsync_config: AppSyncConfig,
+    appsync_poll_ms: u64,
     last_matched_rule: Option<String>,
     schedule_config: ScheduleConfig,
     last_schedule_entry: Option<String>,
@@ -207,8 +250,20 @@ struct WorkerState {
     idle_dim_level: u16,
     idle_saved_brightness: Option<Vec<(usize, u16)>>,
     auto_rotate_enabled: bool,
-    last_orientation: Option<u16>,
-    lightbar_state: LightBarState,
+    last_orientations: HashMap<usize, u16>,
+    compare_baselines: HashMap<usize, BTreeMap<u8, u16>>,
+    compare_live: HashMap<usize, BTreeMap<u8, u16>>,
+    last_pip_mode: u16,
+    ez_osd_idx: usize,
+    lightbar_state: LightBarHwState,
+    lightbar_count: usize,
+    lightbar_presets: Vec<LightBarPreset>,
+    lightbar_auto: LightBarAutoConfig,
+    lightbar_last_auto: Option<String>,
+    lightbar_screen_off: bool,
+    zenscreen_cfg: ZenScreenConfig,
+    zenscreen_ctrl: ZenScreenController,
+    multiframe_cfg: MultiFrameConfig,
     ev_tx: async_channel::Sender<WorkerEvent>,
 }
 
@@ -217,17 +272,23 @@ impl WorkerState {
         ev_tx: async_channel::Sender<WorkerEvent>,
         sleep_multiplier: f64,
         auto_rotate_enabled: bool,
+        mode_sync: bool,
         idle_dim_minutes: u16,
         idle_dim_level: u16,
+        appsync_poll_ms: u64,
     ) -> Self {
+        let lb_auto = lightbar::load_auto_config();
+        let lb_presets = lightbar::load_presets_for(None);
         Self {
             monitors: Vec::new(),
             loaded: HashSet::new(),
             retried: HashSet::new(),
             active_monitor: 0,
             sleep_multiplier: if sleep_multiplier.is_finite() && sleep_multiplier > 0.0 { sleep_multiplier } else { 1.0 },
+            mode_sync,
             show_unsupported: std::env::args().any(|a| a == "--all-vcp"),
             appsync_config: appsync::load_appsync_config(),
+            appsync_poll_ms: appsync_poll_ms.clamp(500, 60_000),
             last_matched_rule: None,
             schedule_config: schedule::load_schedule_config(),
             last_schedule_entry: None,
@@ -235,8 +296,20 @@ impl WorkerState {
             idle_dim_level: idle_dim_level.min(100),
             idle_saved_brightness: None,
             auto_rotate_enabled,
-            last_orientation: None,
-            lightbar_state: LightBarState::default(),
+            last_orientations: HashMap::new(),
+            compare_baselines: HashMap::new(),
+            compare_live: HashMap::new(),
+            last_pip_mode: 1,
+            ez_osd_idx: 0,
+            lightbar_state: LightBarHwState::default(),
+            lightbar_count: 0,
+            lightbar_presets: lb_presets,
+            lightbar_auto: lb_auto,
+            lightbar_last_auto: None,
+            lightbar_screen_off: false,
+            zenscreen_cfg: zenscreen::load_config(),
+            zenscreen_ctrl: ZenScreenController::default(),
+            multiframe_cfg: multiframe::load_config(),
             ev_tx,
         }
     }
@@ -266,9 +339,22 @@ impl WorkerState {
             config: self.schedule_config.clone(),
             active_entry: self.last_schedule_entry.clone(),
         });
+        self.emit(WorkerEvent::MultiFrameUpdated { config: self.multiframe_cfg.clone() });
+        self.emit(WorkerEvent::ZenScreenUpdated { config: self.zenscreen_cfg.clone() });
+        self.emit(WorkerEvent::IccProfilesUpdated { profiles: icc::list_installed_profiles() });
+        self.emit_os_info();
         self.refresh_lightbar();
+        self.refresh_dial();
         self.discover(false);
         self.poll_schedule();
+    }
+
+    fn emit_os_info(&self) {
+        self.emit(WorkerEvent::OsInfoUpdated {
+            displays: os_controls::query_displays(),
+            themes: os_controls::get_os_themes(),
+            taskbar_autohide: os_controls::get_taskbar_autohide().ok(),
+        });
     }
 
     fn discover(&mut self, fresh: bool) {
@@ -281,20 +367,18 @@ impl WorkerState {
     fn set_monitors(&mut self, monitors: Vec<Monitor>) {
         self.monitors = monitors;
         self.loaded.clear();
+        self.compare_baselines.clear();
+        self.compare_live.clear();
         let monitors = self.monitors.iter().map(monitor_info).collect();
         self.emit(WorkerEvent::MonitorsDiscovered { monitors });
     }
 
-    /// Picks up monitors that were plugged in or unplugged, or that came back after a graphics
-    /// driver reset. Enumerating costs no DDC/CI traffic (Windows asks the OS, Linux reads sysfs
-    /// and EDIDs), so this is cheap enough to run every few seconds.
     fn check_displays(&mut self) {
         let fresh = asusdisplay::enumerate(&self.options());
         let key = |m: &Monitor| (m.id.clone(), m.model.clone());
         if !fresh.iter().map(key).eq(self.monitors.iter().map(key)) {
             return self.set_monitors(fresh);
         }
-        // Same monitors. One that went silent gets its fresh handle as soon as it answers again.
         for (index, mut m) in fresh.into_iter().enumerate() {
             if self.retried.contains(&m.id) && m.get_vcp(0x10).is_ok() {
                 self.retried.remove(&m.id);
@@ -304,8 +388,6 @@ impl WorkerState {
         }
     }
 
-    /// Nothing on the monitor answers. A graphics driver reset leaves Windows' monitor handles dead,
-    /// so detect monitors again once; if that doesn't help, tell the GUI.
     fn recover(&mut self, index: usize) {
         let Some(id) = self.monitors.get(index).map(|m| m.id.clone()) else { return };
         if self.retried.insert(id) {
@@ -326,7 +408,6 @@ impl WorkerState {
         let Some(m) = self.monitors.get_mut(index) else { return };
         let defs = m.features(false);
         let readable = defs.iter().filter(|f| f.kind != Kind::Action).count();
-        // Settings that fail to read are left out; the monitor didn't really offer them.
         let mut features: Vec<FeatureState> = defs.iter().map(|f| Self::read_state(m, f)).filter(|s| s.supported).collect();
         let answered = features.iter().filter(|s| s.kind != Kind::Action).count();
         if show_unsupported {
@@ -340,6 +421,13 @@ impl WorkerState {
             return self.recover(index);
         }
         self.retried.remove(&id);
+        if let Some(pip) = features.iter().find(|f| f.key == "pip-mode" && f.current != 0) {
+            self.last_pip_mode = pip.current;
+        }
+        if !self.compare_baselines.contains_key(&index) {
+            let snap = self.monitors[index].capture_compare_snapshot();
+            self.compare_baselines.insert(index, snap);
+        }
         self.emit(WorkerEvent::MonitorLoaded { index, features });
     }
 
@@ -353,7 +441,6 @@ impl WorkerState {
         }
     }
 
-    /// Re-reads one setting; false if the monitor didn't answer.
     fn reload_feature(&mut self, index: usize, f: &Feature) -> bool {
         let Some(m) = self.monitors.get_mut(index) else { return false };
         let feature = Self::read_state(m, f);
@@ -364,9 +451,9 @@ impl WorkerState {
         ok
     }
 
-    fn write(&mut self, index: usize, key: &str, input: &str, force: bool) {
-        let Some(m) = self.monitors.get_mut(index) else { return };
-        let Some(f) = m.feature(key) else { return };
+    fn write_single(&mut self, index: usize, key: &str, input: &str, force: bool) -> bool {
+        let Some(m) = self.monitors.get_mut(index) else { return false };
+        let Some(f) = m.feature(key) else { return false };
         if let Err(e) = m.write(&f, input, force) {
             let model = m.model.clone();
             if self.reload_feature(index, &f) {
@@ -375,15 +462,34 @@ impl WorkerState {
                 self.emit_status(format!("Lost connection to {model}. Looking for monitors again…"), true);
                 self.recover(index);
             }
-            return;
+            return false;
+        }
+        if key == "pip-mode"
+            && let Some(val) = input.parse::<u16>().ok().filter(|&v| v != 0)
+        {
+            self.last_pip_mode = val;
         }
         match f.kind {
-            // A picture mode, colour temperature or reset change re-locks other controls.
             _ if matches!(key, "mode" | "color-temp" | "reset") => self.load_monitor(index),
-            // The GUI already shows the new value; re-reading mid-drag would make the slider jump.
             Kind::Continuous | Kind::Action => {}
             _ => {
                 self.reload_feature(index, &f);
+            }
+        }
+        true
+    }
+
+    fn write(&mut self, index: usize, key: &str, input: &str, force: bool) {
+        if !self.write_single(index, key, input, force) {
+            return;
+        }
+        if self.mode_sync && is_syncable_picture_key(key) && self.monitors.len() > 1 {
+            let model = self.monitors[index].model.clone();
+            let siblings: Vec<usize> = (0..self.monitors.len())
+                .filter(|&i| i != index && self.monitors[i].model.eq_ignore_ascii_case(&model))
+                .collect();
+            for sib in siblings {
+                let _ = self.write_single(sib, key, input, force);
             }
         }
     }
@@ -394,6 +500,172 @@ impl WorkerState {
         if let Some(f) = m.feature("brightness") {
             self.reload_feature(index, &f);
         }
+    }
+
+    fn step_feature(&mut self, index: usize, key: &'static str, delta: i16) {
+        self.write(index, key, &format!("{delta:+}"), false);
+        if let Some(m) = self.monitors.get_mut(index)
+            && let Some(f) = m.feature(key)
+        {
+            self.reload_feature(index, &f);
+        }
+    }
+
+    fn resolve_hotkey_monitor(&self, target_under_cursor: bool) -> usize {
+        if target_under_cursor && let Some(os_id) = os_controls::monitor_id_under_cursor() {
+            let base = os_id.split('#').next().unwrap_or(&os_id);
+            if let Some(idx) = self.monitors.iter().position(|m| m.id.split('#').next().unwrap_or(&m.id).eq_ignore_ascii_case(base)) {
+                return idx;
+            }
+        }
+        self.active_monitor.min(self.monitors.len().saturating_sub(1))
+    }
+
+    fn execute_hotkey(&mut self, action: HotkeyAction, target_under_cursor: bool) {
+        if self.monitors.is_empty() {
+            return;
+        }
+        let idx = self.resolve_hotkey_monitor(target_under_cursor);
+        match action {
+            HotkeyAction::EzOsdToggle => {
+                let prev_idx = self.ez_osd_idx.min(self.monitors.len() - 1);
+                if let Some(m) = self.monitors.get_mut(prev_idx) {
+                    let _ = m.set_vcp(0xEB, 0);
+                }
+                self.ez_osd_idx = (self.ez_osd_idx + 1) % self.monitors.len();
+                if let Some(m) = self.monitors.get_mut(idx) {
+                    let _ = m.set_vcp(0xEB, 1);
+                }
+            }
+            HotkeyAction::BrightnessUp => self.step_brightness(idx, 5),
+            HotkeyAction::BrightnessDown => self.step_brightness(idx, -5),
+            HotkeyAction::ContrastUp => self.step_feature(idx, "contrast", 5),
+            HotkeyAction::ContrastDown => self.step_feature(idx, "contrast", -5),
+            HotkeyAction::SaturationUp => self.step_feature(idx, "saturation", 5),
+            HotkeyAction::SaturationDown => self.step_feature(idx, "saturation", -5),
+            HotkeyAction::OverdriveUp => self.step_feature(idx, "od", 1),
+            HotkeyAction::OverdriveDown => self.step_feature(idx, "od", -1),
+            HotkeyAction::BlueLightUp => self.step_feature(idx, "blue-light", 1),
+            HotkeyAction::BlueLightDown => self.step_feature(idx, "blue-light", -1),
+            HotkeyAction::ShadowBoostUp | HotkeyAction::ShadowBoostDown => {
+                let delta = if matches!(action, HotkeyAction::ShadowBoostUp) { 1isize } else { -1 };
+                self.nudge_enum(idx, "shadow-boost", delta);
+            }
+            HotkeyAction::ToggleAscr => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Some(f) = m.feature("ascr")
+                    && let Ok(r) = m.read(&f)
+                {
+                    let next = if r.on.unwrap_or(r.current != 0) { "off" } else { "on" };
+                    self.write(idx, "ascr", next, false);
+                }
+            }
+            HotkeyAction::TogglePipPbp => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Some(f) = m.feature("pip-mode")
+                    && let Ok(r) = m.read(&f)
+                {
+                    let target = if r.current != 0 {
+                        self.last_pip_mode = r.current;
+                        0
+                    } else {
+                        self.last_pip_mode.max(1)
+                    };
+                    self.write(idx, "pip-mode", &target.to_string(), false);
+                }
+            }
+            HotkeyAction::ToggleKvm => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Ok(v) = m.get_vcp(0xF3)
+                {
+                    let next = if v.current == 1 { "2" } else { "1" };
+                    self.write(idx, "kvm", next, false);
+                }
+            }
+            HotkeyAction::SwitchKvmUsb => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Ok(v) = m.get_vcp(0xF3)
+                {
+                    let next = if v.current == 2 { "3" } else { "2" };
+                    self.write(idx, "kvm", next, false);
+                }
+            }
+            HotkeyAction::TogglePowerSaving => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Some(f) = m.feature("power-saving")
+                    && let Ok(r) = m.read(&f)
+                {
+                    let next = if r.current == 0 { "1" } else { "0" };
+                    self.write(idx, "power-saving", next, false);
+                }
+            }
+            HotkeyAction::ToggleCrosshair => {
+                if let Some(m) = self.monitors.get_mut(idx)
+                    && let Some(f) = m.feature("crosshair")
+                    && let Ok(r) = m.read(&f)
+                {
+                    let next = if r.current == 0 {
+                        f.choices.iter().find(|c| c.raw != 0).map_or_else(|| "1".into(), |c| c.name.clone())
+                    } else {
+                        "off".into()
+                    };
+                    self.write(idx, "crosshair", &next, false);
+                }
+            }
+            HotkeyAction::CycleFpsCounter => self.nudge_enum(idx, "fps-counter", 1),
+            HotkeyAction::CycleInput => self.nudge_enum(idx, "input", 1),
+        }
+    }
+
+    fn nudge_enum(&mut self, index: usize, key: &'static str, step: isize) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let Some(f) = m.feature(key) else { return };
+        if f.choices.is_empty() {
+            return;
+        }
+        let Ok(r) = m.read(&f) else { return };
+        let pos = r
+            .selected
+            .as_deref()
+            .and_then(|s| f.choices.iter().position(|c| c.name == s))
+            .unwrap_or(0) as isize;
+        let next = (pos + step).clamp(0, f.choices.len() as isize - 1) as usize;
+        let next = if step == 1 && next == pos as usize { (pos as usize + 1) % f.choices.len() } else { next };
+        let choice = f.choices[next].name.clone();
+        self.write(index, key, &choice, false);
+    }
+
+    fn osd_operate(&mut self, index: usize, op: u16) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        if let Err(e) = m.set_vcp(0xEB, op) {
+            self.emit_status(format!("OSD command failed: {e}"), true);
+        }
+    }
+
+    fn compare_hold(&mut self, index: usize, active: bool) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        if active {
+            let live = m.capture_compare_snapshot();
+            self.compare_live.insert(index, live);
+            if let Some(base) = self.compare_baselines.get(&index) {
+                let _ = m.restore_compare_snapshot(base);
+                self.load_monitor(index);
+            }
+            self.emit(WorkerEvent::CompareStateChanged { index, comparing: true });
+        } else if let Some(live) = self.compare_live.remove(&index) {
+            let _ = m.restore_compare_snapshot(&live);
+            self.load_monitor(index);
+            self.emit(WorkerEvent::CompareStateChanged { index, comparing: false });
+        }
+    }
+
+    fn commit_compare_baseline(&mut self, index: usize) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let snap = m.capture_compare_snapshot();
+        self.compare_baselines.insert(index, snap);
+        self.compare_live.remove(&index);
+        self.emit(WorkerEvent::CompareStateChanged { index, comparing: false });
+        self.emit_status("Saved Compare baseline", false);
     }
 
     fn save_profile(&mut self, index: usize, name: String) {
@@ -429,8 +701,16 @@ impl WorkerState {
         }
     }
 
-    fn export_profile(&mut self, name: &str, path: PathBuf) {
-        match profiles::load_profile(name).and_then(|p| profiles::export_profile(&p, &path)) {
+    fn export_profile(&mut self, name: &str, path: PathBuf, dwc_format: bool) {
+        let line = self.monitors.get(self.active_monitor).map_or(ProductLine::Unknown, Monitor::product_line);
+        let res = profiles::load_profile(name).and_then(|p| {
+            if dwc_format {
+                profiles::export_dwc_profile(&p, line, &path)
+            } else {
+                profiles::export_profile(&p, &path)
+            }
+        });
+        match res {
             Ok(()) => self.emit_status(format!("Exported \"{name}\" to {}", path.display()), false),
             Err(e) => self.emit_status(format!("Export failed: {e}"), true),
         }
@@ -483,11 +763,7 @@ impl WorkerState {
                     .filter(|(_, m)| m.model.eq_ignore_ascii_case(model))
                     .map(|(i, _)| i)
                     .collect();
-                if matched.is_empty() {
-                    (0..self.monitors.len()).collect()
-                } else {
-                    matched
-                }
+                if matched.is_empty() { (0..self.monitors.len()).collect() } else { matched }
             }
         }
     }
@@ -578,11 +854,7 @@ impl WorkerState {
             return Ok((0..self.monitors.len()).collect());
         }
         if let Ok(i) = s.parse::<usize>() {
-            return if i < self.monitors.len() {
-                Ok(vec![i])
-            } else {
-                Err(format!("no monitor {i}, see 'list'"))
-            };
+            return if i < self.monitors.len() { Ok(vec![i]) } else { Err(format!("no monitor {i}, see 'list'")) };
         }
         let s = s.to_lowercase();
         let found: Vec<usize> = (0..self.monitors.len())
@@ -595,11 +867,7 @@ impl WorkerState {
                         .any(|v| v.to_lowercase() == s)
             })
             .collect();
-        if found.is_empty() {
-            Err(format!("no monitor matches '{s}', see 'list'"))
-        } else {
-            Ok(found)
-        }
+        if found.is_empty() { Err(format!("no monitor matches '{s}', see 'list'")) } else { Ok(found) }
     }
 
     fn handle_daemon_cli(&mut self, req: DaemonRequest) -> DaemonReply {
@@ -703,37 +971,161 @@ impl WorkerState {
         self.emit(WorkerEvent::ReportGenerated { markdown });
     }
 
-    fn refresh_lightbar(&mut self) {
-        let snapshot = lightbar::find().into_iter().next().map(|_| LightBarSnapshot { state: self.lightbar_state.clone() });
+    fn check_firmware(&mut self, index: usize) {
+        let Some(monitor) = self.monitors.get_mut(index) else { return };
+        match firmware::check_monitor(monitor) {
+            Ok(result) => {
+                if result.up_to_date {
+                    self.emit_status(format!("{} firmware is up to date", result.model), false);
+                } else {
+                    self.emit_status(format!("Firmware update available for {}", result.model), false);
+                }
+                self.emit(WorkerEvent::FirmwareChecked { index, result });
+            }
+            Err(e) => self.emit_status(format!("Firmware check failed: {e}"), true),
+        }
+    }
+
+    fn fetch_color_report(&self, index: usize) {
+        let Some(m) = self.monitors.get(index) else { return };
+        let Some(serial) = m.edid.as_ref().and_then(|e| e.serial.as_deref()) else {
+            self.emit_status("Monitor serial number missing from EDID", true);
+            return;
+        };
+        match color_report::fetch_factory_report(serial) {
+            Ok(report) => {
+                self.emit_status(format!("Loaded factory report for {}", report.model), false);
+                self.emit(WorkerEvent::ColorReportLoaded { index, report });
+            }
+            Err(e) => self.emit_status(format!("Color report unavailable: {e}"), true),
+        }
+    }
+
+    fn refresh_dial(&mut self) {
+        let mut devs = dial::find();
+        let info = devs.first_mut().and_then(|d| d.info().ok());
+        self.emit(WorkerEvent::DialUpdated { info });
+    }
+
+    fn emit_lightbar_snapshot(&self, active_preset: Option<String>) {
+        let snapshot = (self.lightbar_count > 0).then(|| LightBarSnapshot {
+            state: self.lightbar_state.clone(),
+            count: self.lightbar_count,
+            presets: self.lightbar_presets.clone(),
+            auto_config: self.lightbar_auto.clone(),
+            active_preset,
+        });
         self.emit(WorkerEvent::LightBarLoaded { snapshot });
     }
 
-    fn apply_lightbar_state(&mut self) {
+    fn refresh_lightbar(&mut self) {
         let mut bars = lightbar::find();
-        let Some(bar) = bars.first_mut() else {
-            self.emit(WorkerEvent::LightBarLoaded { snapshot: None });
+        self.lightbar_count = bars.len();
+        if let Some(first) = bars.first_mut() {
+            self.lightbar_state = first.read_hw_state();
+            self.lightbar_presets = lightbar::load_presets_for(self.lightbar_state.serial.as_deref());
+        }
+        self.emit_lightbar_snapshot(None);
+    }
+
+    fn apply_lightbar_front(&mut self) {
+        let mut bars = lightbar::find();
+        self.lightbar_count = bars.len();
+        if bars.is_empty() {
+            self.emit_lightbar_snapshot(None);
             self.emit_status("Light bar not found", true);
             return;
-        };
+        }
         let s = &self.lightbar_state;
-        let res = if !s.on {
-            bar.off()
-        } else if s.is_rgb {
-            bar.set_rgb(s.effect, s.r, s.g, s.b)
+        let mut err = None;
+        for bar in &mut bars {
+            let res = if s.front_on && s.brightness > 0 {
+                bar.set_white(s.brightness, s.kelvin)
+            } else {
+                bar.set_front_off()
+            };
+            if let Err(e) = res {
+                err = Some(e);
+            }
+        }
+        if let Some(e) = err {
+            self.emit_status(format!("Light bar front update failed: {e}"), true);
         } else {
-            bar.set_white(s.brightness, step_to_kelvin(s.cct_step))
-        };
-        match res {
-            Ok(()) => self.emit(WorkerEvent::LightBarLoaded { snapshot: Some(LightBarSnapshot { state: s.clone() }) }),
-            Err(e) => self.emit_status(format!("Light bar update failed: {e}"), true),
+            self.emit_lightbar_snapshot(None);
         }
     }
 
-    fn appsync_targets(&self) -> Vec<usize> {
+    fn apply_lightbar_rgb(&mut self) {
+        let mut bars = lightbar::find();
+        self.lightbar_count = bars.len();
+        if bars.is_empty() {
+            self.emit_lightbar_snapshot(None);
+            self.emit_status("Light bar not found", true);
+            return;
+        }
+        let s = &self.lightbar_state;
+        let mut err = None;
+        for bar in &mut bars {
+            let res = if s.rgb_on {
+                bar.set_rgb(s.effect, s.r, s.g, s.b)
+            } else {
+                bar.set_rgb_off()
+            };
+            if let Err(e) = res {
+                err = Some(e);
+            }
+        }
+        if let Some(e) = err {
+            self.emit_status(format!("Light bar RGB update failed: {e}"), true);
+        } else {
+            self.emit_lightbar_snapshot(None);
+        }
+    }
+
+    fn apply_lightbar_both(&mut self, active_preset: Option<String>) {
+        let mut bars = lightbar::find();
+        self.lightbar_count = bars.len();
+        if bars.is_empty() {
+            self.emit_lightbar_snapshot(None);
+            return;
+        }
+        let s = &self.lightbar_state;
+        for bar in &mut bars {
+            let _ = if s.front_on && s.brightness > 0 {
+                bar.set_white(s.brightness, s.kelvin)
+            } else {
+                bar.set_front_off()
+            };
+            let _ = if s.rgb_on {
+                bar.set_rgb(s.effect, s.r, s.g, s.b)
+            } else {
+                bar.set_rgb_off()
+            };
+        }
+        self.emit_lightbar_snapshot(active_preset);
+    }
+
+    fn apply_lightbar_preset(&mut self, name: &str) {
+        let Some(p) = self.lightbar_presets.iter().find(|p| p.name.eq_ignore_ascii_case(name)).cloned() else {
+            return;
+        };
+        self.lightbar_state.front_on = p.front_on;
+        self.lightbar_state.brightness = p.brightness;
+        self.lightbar_state.kelvin = p.kelvin;
+        self.lightbar_state.rgb_on = p.rgb_on;
+        self.lightbar_state.effect = p.effect;
+        self.lightbar_state.r = p.r;
+        self.lightbar_state.g = p.g;
+        self.lightbar_state.b = p.b;
+        self.apply_lightbar_both(Some(p.name));
+    }
+
+    fn appsync_targets(&self, rule_monitor: Option<&str>) -> Vec<usize> {
         if self.monitors.is_empty() {
             return Vec::new();
         }
-        match self.appsync_config.target_monitor.as_deref() {
+        let selector = rule_monitor.or(self.appsync_config.target_monitor.as_deref());
+        match selector {
             Some("all") => (0..self.monitors.len()).collect(),
             Some(model) => {
                 let matched: Vec<usize> = self
@@ -757,7 +1149,7 @@ impl WorkerState {
         if !self.appsync_config.enabled || self.monitors.is_empty() {
             return;
         }
-        let (fg, procs) = appsync::running_apps();
+        let (fg, fg_mon, procs) = appsync::running_apps_with_monitor();
         let matched = appsync::match_active_rule_with_foreground(&self.appsync_config, fg.as_deref(), &procs).cloned();
         let matched_name = matched.as_ref().map(|r| r.name.clone());
         if matched_name == self.last_matched_rule {
@@ -765,7 +1157,19 @@ impl WorkerState {
         }
         self.last_matched_rule = matched_name.clone();
 
-        let targets = self.appsync_targets();
+        let rule_mon = matched.as_ref().and_then(|r| r.monitor.as_deref());
+        let mut targets = self.appsync_targets(rule_mon);
+        if self.appsync_config.only_when_on_monitor && let Some(fg_dev) = fg_mon {
+            let base_fg = fg_dev.split('#').next().unwrap_or(&fg_dev);
+            targets.retain(|&i| {
+                self.monitors[i]
+                    .id
+                    .split('#')
+                    .next()
+                    .unwrap_or(&self.monitors[i].id)
+                    .eq_ignore_ascii_case(base_fg)
+            });
+        }
         match matched {
             Some(rule) => {
                 for index in targets {
@@ -788,43 +1192,131 @@ impl WorkerState {
         self.emit(WorkerEvent::AppSyncUpdated { config: self.appsync_config.clone(), active_rule: matched_name });
     }
 
-    #[cfg(target_os = "linux")]
+    fn poll_lightbar_automation(&mut self) {
+        if self.lightbar_count == 0 {
+            return;
+        }
+        // Auto-Off following monitor screen standby (VCP 0xD6 == 4 or 5).
+        if self.lightbar_auto.auto_off == LightBarAutoOff::FollowScreenOff && !self.monitors.is_empty() {
+            let screen_off = self.monitors.iter_mut().all(|m| m.get_vcp(0xD6).is_ok_and(|v| matches!(v.current, 4 | 5)));
+            if screen_off != self.lightbar_screen_off {
+                self.lightbar_screen_off = screen_off;
+                if screen_off {
+                    for mut bar in lightbar::find() {
+                        let _ = bar.off();
+                    }
+                } else {
+                    self.apply_lightbar_both(None);
+                }
+            }
+        }
+        if self.lightbar_screen_off {
+            return;
+        }
+
+        match self.lightbar_auto.mode {
+            LightBarAutoMode::None => {}
+            LightBarAutoMode::Schedule => {
+                let (h, m) = schedule::local_time_hm();
+                if let Some(slot) = lightbar::active_schedule_preset(&self.lightbar_auto, h, m) {
+                    let preset = slot.preset_name.clone();
+                    if self.lightbar_last_auto.as_deref() != Some(&preset) {
+                        self.lightbar_last_auto = Some(preset.clone());
+                        self.apply_lightbar_preset(&preset);
+                    }
+                }
+            }
+            LightBarAutoMode::AppSync => {
+                let (fg, procs) = appsync::running_apps();
+                let mut hit = None;
+                for rule in self.lightbar_auto.app_rules.iter().filter(|r| r.enabled) {
+                    let needle = rule.process_match.trim().to_ascii_lowercase();
+                    if needle.is_empty() { continue; }
+                    if fg.as_deref().is_some_and(|p| p.contains(&needle)) || procs.iter().any(|p| p.contains(&needle)) {
+                        hit = Some(rule.preset_name.clone());
+                        break;
+                    }
+                }
+                if let Some(preset) = hit
+                    && self.lightbar_last_auto.as_deref() != Some(&preset)
+                {
+                    self.lightbar_last_auto = Some(preset.clone());
+                    self.apply_lightbar_preset(&preset);
+                }
+            }
+        }
+    }
+
+    fn poll_zenscreen(&mut self) {
+        let cfg = &self.zenscreen_cfg;
+        if !(cfg.battery_mode || cfg.optimized_charging || cfg.balanced_laptop_battery || cfg.stop_pd_out) {
+            return;
+        }
+        let host = zenscreen::host_power_status();
+        for idx in 0..self.monitors.len() {
+            if self.monitors[idx].product_line() != ProductLine::Portable {
+                continue;
+            }
+            let mon = &mut self.monitors[idx];
+            let batt = mon.get_vcp(0xD5).ok().map(|v| v.current).filter(|&v| v <= 100);
+            let pd_in = mon.get_vcp(0xD8).ok().map(|v| v.current);
+            let cur_b = mon.get_vcp(0x10).ok().map(|v| v.current);
+            let pd_in_caps = mon
+                .capabilities()
+                .ok()
+                .and_then(|c| c.vcp.get(&0xD8).cloned())
+                .unwrap_or_default();
+            let id = mon.id.clone();
+            let rt = self.zenscreen_ctrl.runtime_mut(&id);
+            let actions = zenscreen::evaluate_battery_step(cfg, rt, batt, pd_in, &pd_in_caps, cur_b, host);
+            for act in actions {
+                match act {
+                    ZenScreenAction::SetBrightness(v) => { let _ = self.monitors[idx].set_vcp(0x10, v); }
+                    ZenScreenAction::SetPdIn(v) => { let _ = self.monitors[idx].set_vcp(0xD8, v); }
+                    ZenScreenAction::SetPdOut(v) => { let _ = self.monitors[idx].set_vcp(0xD9, v); }
+                }
+            }
+        }
+    }
+
     fn poll_auto_rotate(&mut self) {
         if !self.auto_rotate_enabled {
             return;
         }
-        let Some(monitor) = self.monitors.get_mut(self.active_monitor) else { return };
-        let Ok(vcp) = monitor.get_vcp(0xAA) else { return };
-        let orient = vcp.current & 0xFF;
-        if !matches!(orient, 1..=4) || self.last_orientation == Some(orient) {
-            return;
-        }
-        self.last_orientation = Some(orient);
-
-        let Some(connector) = monitor.connector.clone() else { return };
-        let (xrandr_rot, kscreen_rot, hypr_transform, deg_label) = match orient {
-            1 => ("normal", "none", "0", "0°"),
-            2 => ("right", "right", "1", "90°"),
-            3 => ("inverted", "inverted", "2", "180°"),
-            _ => ("left", "left", "3", "270°"),
-        };
-        let run = |cmd: &str, args: &[&str]| {
-            std::process::Command::new(cmd).args(args).output().is_ok_and(|o| o.status.success())
-        };
-        let rotated = run("xrandr", &["--output", &connector, "--rotate", xrandr_rot])
-            || run("kscreen-doctor", &[&format!("output.{connector}.rotation.{kscreen_rot}")])
-            || run("hyprctl", &["keyword", "monitor", &format!("{connector},preferred,auto,1,transform,{hypr_transform}")]);
-        if rotated {
-            self.emit_status(format!("Rotated {connector} to {deg_label}"), false);
+        for idx in 0..self.monitors.len() {
+            let (id, conn, line) = {
+                let m = &self.monitors[idx];
+                (m.id.clone(), m.connector.clone(), m.product_line())
+            };
+            if !matches!(line, ProductLine::Portable | ProductLine::ProArt) {
+                continue;
+            }
+            let Ok(vcp) = self.monitors[idx].get_vcp(0xAA) else { continue };
+            let Some(deg) = os_controls::vcp_aa_to_degrees(vcp.current) else { continue };
+            if self.last_orientations.get(&idx) == Some(&deg) {
+                continue;
+            }
+            self.last_orientations.insert(idx, deg);
+            if os_controls::rotate_display(&id, conn.as_deref(), deg).is_ok() {
+                self.emit_status(format!("Auto-rotated display to {deg}°"), false);
+            }
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn poll_auto_rotate(&mut self) {}
+    fn poll_dial_linux(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            for mut dev in dial::find() {
+                for ev in dev.poll_events() {
+                    let dial::DialEvent::OsdOperate(op) = ev;
+                    let idx = self.active_monitor.min(self.monitors.len().saturating_sub(1));
+                    self.osd_operate(idx, op);
+                }
+            }
+        }
+    }
 }
 
-/// Pulls every queued command into `pending`, dropping writes that a later write to the same
-/// setting supersedes (slider drags send dozens).
 fn coalesce(rx: &mpsc::Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCommand>) {
     pending.extend(rx.try_iter());
     let mut out: VecDeque<WorkerCommand> = VecDeque::with_capacity(pending.len());
@@ -842,14 +1334,24 @@ fn coalesce(rx: &mpsc::Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCom
 pub fn spawn_worker(
     sleep_multiplier: f64,
     auto_rotate: bool,
+    mode_sync: bool,
     idle_dim_minutes: u16,
     idle_dim_level: u16,
+    appsync_poll_ms: u64,
 ) -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<WorkerEvent>();
 
     let _ = thread::Builder::new().name("asusdisplay-worker".into()).spawn(move || {
-        let mut state = WorkerState::new(ev_tx, sleep_multiplier, auto_rotate, idle_dim_minutes, idle_dim_level);
+        let mut state = WorkerState::new(
+            ev_tx,
+            sleep_multiplier,
+            auto_rotate,
+            mode_sync,
+            idle_dim_minutes,
+            idle_dim_level,
+            appsync_poll_ms,
+        );
         state.send_initial_state();
 
         let mut pending: VecDeque<WorkerCommand> = VecDeque::new();
@@ -858,13 +1360,14 @@ pub fn spawn_worker(
         let mut last_idle_check = Instant::now();
         let mut last_rotate = Instant::now();
         let mut last_display_check = Instant::now();
+        let mut last_peripheral_poll = Instant::now();
 
         loop {
             coalesce(&cmd_rx, &mut pending);
             let cmd = match pending.pop_front() {
                 Some(cmd) => Some(cmd),
                 None if state.prewarm_next() => None,
-                None => match cmd_rx.recv_timeout(Duration::from_millis(500)) {
+                None => match cmd_rx.recv_timeout(Duration::from_millis(250)) {
                     Ok(c) => {
                         pending.push_back(c);
                         continue;
@@ -877,11 +1380,9 @@ pub fn spawn_worker(
             if let Some(cmd) = cmd {
                 match cmd {
                     WorkerCommand::Discover { fresh } => {
-                        // A manual rescan gives every monitor a fresh chance.
                         state.retried.clear();
                         state.discover(fresh);
                     }
-                    // Only the first time; writes that change other settings reload on their own.
                     WorkerCommand::LoadMonitor { index } => {
                         if !state.loaded.contains(&index) {
                             state.load_monitor(index);
@@ -889,7 +1390,6 @@ pub fn spawn_worker(
                     }
                     WorkerCommand::Write { index, key, input, force } => state.write(index, key, &input, force),
                     WorkerCommand::StepBrightness { index, mut delta } => {
-                        // Merge queued scroll steps into one write.
                         pending.retain(|c| match c {
                             WorkerCommand::StepBrightness { index: i, delta: d } if *i == index => {
                                 delta = delta.saturating_add(*d);
@@ -899,12 +1399,22 @@ pub fn spawn_worker(
                         });
                         state.step_brightness(index, delta);
                     }
+                    WorkerCommand::ExecuteHotkey { action, target_under_cursor } => {
+                        state.execute_hotkey(action, target_under_cursor);
+                    }
+                    WorkerCommand::OsdOperate { index, op } => state.osd_operate(index, op),
+                    WorkerCommand::CompareHold { index, active } => state.compare_hold(index, active),
+                    WorkerCommand::CommitCompareBaseline { index } => state.commit_compare_baseline(index),
+                    WorkerCommand::SetModeSync { enabled } => state.mode_sync = enabled,
                     WorkerCommand::SaveProfile { index, name } => state.save_profile(index, name),
                     WorkerCommand::ApplyProfile { index, name } => state.apply_profile(index, &name),
                     WorkerCommand::DeleteProfile { name } => state.delete_profile(&name),
-                    WorkerCommand::ExportProfile { name, path } => state.export_profile(&name, path),
+                    WorkerCommand::ExportProfile { name, path, dwc_format } => state.export_profile(&name, path, dwc_format),
                     WorkerCommand::ImportProfile { path } => state.import_profile(path),
                     WorkerCommand::SaveAppSyncConfig { config } => state.save_appsync_config(config),
+                    WorkerCommand::RefreshInstalledApps => {
+                        state.emit(WorkerEvent::InstalledAppsUpdated { apps: appsync::discover_installed_apps() });
+                    }
                     WorkerCommand::SaveScheduleConfig { config } => state.save_schedule_config(config),
                     WorkerCommand::SetSleepMultiplier { multiplier } => {
                         state.sleep_multiplier = if multiplier.is_finite() && multiplier > 0.0 { multiplier } else { 1.0 };
@@ -917,6 +1427,9 @@ pub fn spawn_worker(
                             state.restore_idle_brightness();
                         }
                     }
+                    WorkerCommand::SetAppSyncPollMs { poll_ms } => {
+                        state.appsync_poll_ms = poll_ms.clamp(500, 60_000);
+                    }
                     WorkerCommand::DaemonCli { req, reply_tx } => {
                         let reply = state.handle_daemon_cli(req);
                         let _ = reply_tx.send(reply);
@@ -924,28 +1437,183 @@ pub fn spawn_worker(
                     WorkerCommand::SetActiveMonitor { index } => state.active_monitor = index,
                     WorkerCommand::SetAutoRotate { enabled } => {
                         state.auto_rotate_enabled = enabled;
-                        state.last_orientation = None;
+                        state.last_orientations.clear();
                     }
                     WorkerCommand::GenerateReport { index } => state.generate_report(index),
+                    WorkerCommand::CheckFirmware { index } => state.check_firmware(index),
+                    WorkerCommand::DownloadFirmware { url, dest_dir } => match firmware::download_update(&url, &dest_dir) {
+                        Ok(p) => state.emit_status(format!("Downloaded firmware to {}", p.display()), false),
+                        Err(e) => state.emit_status(format!("Firmware download failed: {e}"), true),
+                    },
+                    WorkerCommand::FetchColorReport { index } => state.fetch_color_report(index),
+                    WorkerCommand::SaveColorReportHtml { report, path } => match color_report::save_html_report(&report, &path) {
+                        Ok(()) => state.emit_status(format!("Saved color report to {}", path.display()), false),
+                        Err(e) => state.emit_status(format!("Failed to save report: {e}"), true),
+                    },
+                    WorkerCommand::RefreshIccProfiles => {
+                        state.emit(WorkerEvent::IccProfilesUpdated { profiles: icc::list_installed_profiles() });
+                    }
+                    WorkerCommand::InstallIccProfile { path } => match icc::install_icc_profile(&path) {
+                        Ok(dest) => {
+                            state.emit(WorkerEvent::IccProfilesUpdated { profiles: icc::list_installed_profiles() });
+                            state.emit_status(format!("Installed ICC profile {}", dest.display()), false);
+                        }
+                        Err(e) => state.emit_status(format!("ICC install failed: {e}"), true),
+                    },
+                    WorkerCommand::LaunchProArtCalibration { index } => {
+                        if let Some(m) = state.monitors.get(index) {
+                            let sn = m.edid.as_ref().and_then(|e| e.serial.as_deref());
+                            match icc::launch_proart_calibration(&m.model, sn, None) {
+                                Ok(msg) => state.emit_status(msg, false),
+                                Err(e) => state.emit_status(e, true),
+                            }
+                        }
+                    }
+                    WorkerCommand::RefreshDial => state.refresh_dial(),
+                    WorkerCommand::SetDialMode { mode } => {
+                        if let Some(mut d) = dial::find().into_iter().next() {
+                            if let Err(e) = d.set_mode(mode) {
+                                state.emit_status(format!("Dial mode change failed: {e}"), true);
+                            } else {
+                                if mode == DialMode::CaliContrO
+                                    && let Some(m) = state.monitors.get_mut(state.active_monitor)
+                                {
+                                    let _ = dial::claim_monitor_dial(m);
+                                }
+                                state.refresh_dial();
+                            }
+                        }
+                    }
+                    WorkerCommand::SetDialVibration { on } => {
+                        if let Some(mut d) = dial::find().into_iter().next() {
+                            if let Err(e) = d.set_vibration(on) {
+                                state.emit_status(format!("Dial haptic toggle failed: {e}"), true);
+                            } else {
+                                state.refresh_dial();
+                            }
+                        }
+                    }
+                    WorkerCommand::RefreshOsInfo => state.emit_os_info(),
+                    WorkerCommand::SetOsHdr { index, enable } => {
+                        if let Some(m) = state.monitors.get(index) {
+                            match os_controls::set_hdr(&m.id, enable) {
+                                Ok(()) => state.emit_os_info(),
+                                Err(e) => state.emit_status(e, true),
+                            }
+                        }
+                    }
+                    WorkerCommand::RotateDisplay { index, degrees } => {
+                        if let Some(m) = state.monitors.get(index) {
+                            match os_controls::rotate_display(&m.id, m.connector.as_deref(), degrees) {
+                                Ok(()) => state.emit_os_info(),
+                                Err(e) => state.emit_status(e, true),
+                            }
+                        }
+                    }
+                    WorkerCommand::SetTaskbarAutoHide { enable } => match os_controls::set_taskbar_autohide(enable) {
+                        Ok(()) => state.emit_os_info(),
+                        Err(e) => state.emit_status(e, true),
+                    },
+                    WorkerCommand::SetOsThemes { system_light, app_light } => {
+                        let r1 = os_controls::set_system_light_theme(system_light);
+                        let r2 = os_controls::set_app_light_theme(app_light);
+                        if let Err(e) = r1.and(r2) {
+                            state.emit_status(e, true);
+                        } else {
+                            state.emit_os_info();
+                        }
+                    }
+                    WorkerCommand::SaveMultiFrameConfig { config } => {
+                        match multiframe::save_config(&config) {
+                            Ok(()) => {
+                                state.multiframe_cfg = config.clone();
+                                state.emit(WorkerEvent::MultiFrameUpdated { config });
+                            }
+                            Err(e) => state.emit_status(format!("Couldn't save MultiFrame: {e}"), true),
+                        }
+                    }
+                    WorkerCommand::SnapActiveZone { display_idx, layout, zone } => {
+                        let displays = os_controls::query_displays();
+                        if let Some(d) = displays.get(display_idx) {
+                            match multiframe::snap_active_zone(d.work_area, layout, zone) {
+                                Ok(_) => state.emit_status(format!("Snapped window to {} zone {}", multiframe::layout_name(layout), zone + 1), false),
+                                Err(e) => state.emit_status(e, true),
+                            }
+                        }
+                    }
+                    WorkerCommand::SaveZenScreenConfig { config } => {
+                        match zenscreen::save_config(&config) {
+                            Ok(()) => {
+                                state.zenscreen_cfg = config.clone();
+                                state.emit(WorkerEvent::ZenScreenUpdated { config });
+                                state.poll_zenscreen();
+                            }
+                            Err(e) => state.emit_status(format!("Couldn't save ZenScreen settings: {e}"), true),
+                        }
+                    }
                     WorkerCommand::RefreshLightBar => state.refresh_lightbar(),
                     WorkerCommand::SetLightBarPower { on } => {
-                        state.lightbar_state.on = on;
-                        state.apply_lightbar_state();
+                        state.lightbar_state.front_on = on;
+                        state.lightbar_state.rgb_on = on && state.lightbar_state.rgb_on;
+                        state.apply_lightbar_both(None);
                     }
                     WorkerCommand::SetLightBarBrightness { level } => {
-                        let s = &mut state.lightbar_state;
-                        (s.on, s.brightness, s.is_rgb) = (level > 0, level.min(100), false);
-                        state.apply_lightbar_state();
+                        state.lightbar_state.front_on = level > 0;
+                        state.lightbar_state.brightness = level.min(100);
+                        state.apply_lightbar_front();
                     }
-                    WorkerCommand::SetLightBarCct { step } => {
-                        let s = &mut state.lightbar_state;
-                        (s.on, s.cct_step, s.is_rgb) = (true, step.min(4), false);
-                        state.apply_lightbar_state();
+                    WorkerCommand::SetLightBarFront { on, brightness, kelvin } => {
+                        state.lightbar_state.front_on = on && brightness > 0;
+                        state.lightbar_state.brightness = brightness.min(100);
+                        state.lightbar_state.kelvin = kelvin.clamp(2700, 6500);
+                        state.apply_lightbar_front();
                     }
-                    WorkerCommand::SetLightBarEffect { effect, r, g, b } => {
-                        let s = &mut state.lightbar_state;
-                        (s.on, s.is_rgb, s.effect, s.r, s.g, s.b) = (true, true, effect, r, g, b);
-                        state.apply_lightbar_state();
+                    WorkerCommand::SetLightBarRgb { on, effect, r, g, b } => {
+                        state.lightbar_state.rgb_on = on;
+                        state.lightbar_state.effect = effect;
+                        state.lightbar_state.r = r;
+                        state.lightbar_state.g = g;
+                        state.lightbar_state.b = b;
+                        state.apply_lightbar_rgb();
+                    }
+                    WorkerCommand::ApplyLightBarPreset { name } => state.apply_lightbar_preset(&name),
+                    WorkerCommand::SaveLightBarPreset { name } => {
+                        let s = &state.lightbar_state;
+                        if let Some(p) = state.lightbar_presets.iter_mut().find(|p| p.name.eq_ignore_ascii_case(&name)) {
+                            p.front_on = s.front_on;
+                            p.brightness = s.brightness;
+                            p.kelvin = s.kelvin;
+                            p.rgb_on = s.rgb_on;
+                            p.effect = s.effect;
+                            p.r = s.r;
+                            p.g = s.g;
+                            p.b = s.b;
+                        }
+                        if let Err(e) = lightbar::save_presets_for(s.serial.as_deref(), &state.lightbar_presets) {
+                            state.emit_status(format!("Couldn't save preset: {e}"), true);
+                        } else {
+                            state.emit_lightbar_snapshot(Some(name.clone()));
+                            state.emit_status(format!("Updated Light Bar preset \"{name}\""), false);
+                        }
+                    }
+                    WorkerCommand::ResetLightBarPreset { name } => {
+                        if let Some(def) = lightbar::default_presets().into_iter().find(|p| p.name.eq_ignore_ascii_case(&name))
+                            && let Some(p) = state.lightbar_presets.iter_mut().find(|p| p.name.eq_ignore_ascii_case(&name))
+                        {
+                            *p = def;
+                            let _ = lightbar::save_presets_for(state.lightbar_state.serial.as_deref(), &state.lightbar_presets);
+                            state.apply_lightbar_preset(&name);
+                        }
+                    }
+                    WorkerCommand::SaveLightBarAutoConfig { config } => {
+                        match lightbar::save_auto_config(&config) {
+                            Ok(()) => {
+                                state.lightbar_auto = config;
+                                state.lightbar_last_auto = None;
+                                state.emit_lightbar_snapshot(None);
+                            }
+                            Err(e) => state.emit_status(format!("Couldn't save Light Bar automation: {e}"), true),
+                        }
                     }
                     WorkerCommand::Shutdown => {
                         state.restore_idle_brightness();
@@ -954,7 +1622,7 @@ pub fn spawn_worker(
                 }
             }
 
-            let appsync_interval = Duration::from_millis(state.appsync_config.poll_interval_ms.clamp(500, 60_000));
+            let appsync_interval = Duration::from_millis(state.appsync_poll_ms.clamp(500, 60_000));
             if last_appsync.elapsed() >= appsync_interval {
                 last_appsync = Instant::now();
                 state.poll_appsync();
@@ -967,7 +1635,6 @@ pub fn spawn_worker(
                 last_idle_check = Instant::now();
                 state.poll_idle_dim();
             }
-            // Windows only: on Linux each pass would probe idle I2C buses for EDIDs every few seconds.
             if cfg!(windows) && pending.is_empty() && last_display_check.elapsed() >= Duration::from_secs(5) {
                 last_display_check = Instant::now();
                 state.check_displays();
@@ -976,6 +1643,12 @@ pub fn spawn_worker(
                 last_rotate = Instant::now();
                 state.poll_auto_rotate();
             }
+            if last_peripheral_poll.elapsed() >= Duration::from_secs(5) {
+                last_peripheral_poll = Instant::now();
+                state.poll_lightbar_automation();
+                state.poll_zenscreen();
+            }
+            state.poll_dial_linux();
         }
     });
 
@@ -995,10 +1668,8 @@ mod tests {
         let all = [choice(0, "off"), choice(1, "red-dot"), choice(7, "blue-dot"), choice(0x0F00, "dp1-b"), choice(0x05FF, "srgb")];
         let names = |d: &[u16]| declared_choices(&all, Some(d)).into_iter().map(|c| c.name).collect::<Vec<_>>();
         assert_eq!(names(&[1, 7]), ["red-dot", "blue-dot"]);
-        // 16-bit values match on either byte.
         assert_eq!(names(&[0x0F]), ["dp1-b"]);
         assert_eq!(names(&[0x05]), ["srgb"]);
-        // Nothing listed that we know: show everything rather than nothing.
         assert_eq!(declared_choices(&all, Some(&[0x42])).len(), all.len());
         assert_eq!(declared_choices(&all, None).len(), all.len());
     }

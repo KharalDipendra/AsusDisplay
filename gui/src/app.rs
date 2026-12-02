@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -8,19 +9,31 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px, rgb,
 };
 
-use asusdisplay::Kind;
-use asusdisplay::appsync::AppRule;
+use asusdisplay::{Kind, ProductLine};
+use asusdisplay::appsync::{AppRule, InstalledApp};
+use asusdisplay::color_report::FactoryColorReport;
+use asusdisplay::dial::DialInfo;
+use asusdisplay::firmware::FirmwareCheckResult;
+use asusdisplay::hotkeys_config::{self, HotkeyConfig};
+use asusdisplay::multiframe::MultiFrameConfig;
+use asusdisplay::os_controls::{DisplayOsInfo, OsThemes};
 use asusdisplay::profiles::MonitorProfile;
 use asusdisplay::schedule::{ScheduleConfig, ScheduleEntry, parse_time};
+use asusdisplay::zenscreen::ZenScreenConfig;
 
 use crate::assets::*;
 use crate::autostart;
 use crate::components::{Callback, TextInput, Variant, button, card, dropdown, row, segmented, slider, switch, toolbar_button};
+use crate::gamepad::GamepadManager;
 use crate::hotkeys::HotkeyManager;
+use crate::i18n::{self, UiLanguage};
+use crate::multiframe_ui::{MultiFrameHookManager, flash_monitor_numbers};
+use crate::pages;
 use crate::settings::{self, GuiSettings};
-use crate::theme;
+use crate::target_mode::TargetModeManager;
+use crate::theme::{self, AppTheme};
 use crate::tray::{SystemTrayHandle, TrayAction, TrayStateSnapshot};
-use crate::worker::{FeatureState, LightBarSnapshot, MonitorInfo, RgbEffect, WorkerCommand, WorkerEvent, WorkerHandle};
+use crate::worker::{FeatureState, LightBarSnapshot, MonitorInfo, WorkerCommand, WorkerEvent, WorkerHandle};
 
 const REPO_URL: &str = "https://github.com/KharalDipendra/AsusDisplay";
 
@@ -28,27 +41,37 @@ const REPO_URL: &str = "https://github.com/KharalDipendra/AsusDisplay";
 const HIDDEN: [&str; 2] = ["vcp-version", "osd"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(crate) enum Page {
     Picture,
     Color,
     Gaming,
     OledCare,
+    Spatial,
     Inputs,
+    MultiScreen,
+    HotKeys,
     System,
     LightBar,
+    ProArt,
+    ZenScreen,
     Profiles,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 14] = [
         Page::Picture,
         Page::Color,
         Page::Gaming,
         Page::OledCare,
+        Page::Spatial,
         Page::Inputs,
+        Page::MultiScreen,
+        Page::HotKeys,
         Page::System,
         Page::LightBar,
+        Page::ProArt,
+        Page::ZenScreen,
         Page::Profiles,
         Page::Settings,
     ];
@@ -59,27 +82,41 @@ impl Page {
             "color" | "colour" => Some(Page::Color),
             "gaming" => Some(Page::Gaming),
             "oled" | "oled-care" | "oledcare" => Some(Page::OledCare),
+            "spatial" | "glasses" | "airvision" => Some(Page::Spatial),
             "inputs" | "input" => Some(Page::Inputs),
+            "multiscreen" | "multiframe" | "multi-screen" => Some(Page::MultiScreen),
+            "hotkeys" | "hotkey" => Some(Page::HotKeys),
             "system" => Some(Page::System),
             "lightbar" | "light-bar" => Some(Page::LightBar),
+            "proart" | "calibration" | "dial" => Some(Page::ProArt),
+            "zenscreen" | "battery" => Some(Page::ZenScreen),
             "profiles" | "profile" => Some(Page::Profiles),
             "settings" | "setting" => Some(Page::Settings),
             _ => None,
         }
     }
 
-    fn label(self) -> &'static str {
+    fn i18n_key(self) -> &'static str {
         match self {
-            Page::Picture => "Picture",
-            Page::Color => "Color",
-            Page::Gaming => "Gaming",
-            Page::OledCare => "OLED Care",
-            Page::Inputs => "Inputs",
-            Page::System => "System",
-            Page::LightBar => "Light Bar",
-            Page::Profiles => "Profiles",
-            Page::Settings => "Settings",
+            Page::Picture => "picture",
+            Page::Color => "color",
+            Page::Gaming => "gaming",
+            Page::OledCare => "oled",
+            Page::Spatial => "spatial",
+            Page::Inputs => "inputs",
+            Page::MultiScreen => "multiscreen",
+            Page::HotKeys => "hotkeys",
+            Page::System => "system",
+            Page::LightBar => "lightbar",
+            Page::ProArt => "proart",
+            Page::ZenScreen => "zenscreen",
+            Page::Profiles => "profiles",
+            Page::Settings => "settings",
         }
+    }
+
+    fn label(self, lang: UiLanguage) -> &'static str {
+        i18n::tr(lang, self.i18n_key())
     }
 
     fn icon(self) -> &'static [u8] {
@@ -88,11 +125,11 @@ impl Page {
             Page::Color => ICON_DROP,
             Page::Gaming => ICON_CROSSHAIR,
             Page::OledCare => ICON_SHIELD,
-            Page::Inputs => ICON_PIP,
-            Page::System => ICON_MONITOR,
+            Page::Spatial | Page::System => ICON_MONITOR,
+            Page::Inputs | Page::MultiScreen => ICON_PIP,
+            Page::HotKeys | Page::Settings => ICON_SLIDERS,
             Page::LightBar => ICON_LIGHTBAR,
-            Page::Profiles => ICON_LAYERS,
-            Page::Settings => ICON_SLIDERS,
+            Page::ProArt | Page::ZenScreen | Page::Profiles => ICON_LAYERS,
         }
     }
 }
@@ -105,6 +142,7 @@ fn page_of(f: &FeatureState) -> Page {
         (_, "Color") => Page::Color,
         (_, "Gaming" | "GamePlus") => Page::Gaming,
         (_, "OLED Care") => Page::OledCare,
+        (_, "Spatial") => Page::Spatial,
         _ => Page::System,
     }
 }
@@ -124,31 +162,51 @@ pub struct DaemonState {
     pub worker: WorkerHandle,
     tray: Option<SystemTrayHandle>,
     hotkeys: HotkeyManager,
-    settings: GuiSettings,
+    pub(crate) hotkeys_cfg: HotkeyConfig,
+    gamepad: GamepadManager,
+    target_mode: TargetModeManager,
+    multiframe_hooks: MultiFrameHookManager,
+    pub(crate) settings: GuiSettings,
     window_visible: bool,
-    monitors: Vec<MonitorInfo>,
-    active: usize,
+    pub(crate) monitors: Vec<MonitorInfo>,
+    pub(crate) active: usize,
     scanning: bool,
-    /// Per monitor index, once read.
     features: HashMap<usize, Vec<FeatureState>>,
-    /// Monitors that stopped answering.
     failed: HashSet<usize>,
-    lightbar: Option<LightBarSnapshot>,
+    pub(crate) lightbar: Option<LightBarSnapshot>,
     profiles: Vec<MonitorProfile>,
     appsync: asusdisplay::appsync::AppSyncConfig,
     appsync_match: Option<String>,
+    installed_apps: Vec<InstalledApp>,
     schedule: ScheduleConfig,
     schedule_active: Option<String>,
+    pub(crate) multiframe: MultiFrameConfig,
+    pub(crate) zenscreen: ZenScreenConfig,
+    fw_checks: HashMap<usize, FirmwareCheckResult>,
+    pub(crate) color_reports: HashMap<usize, FactoryColorReport>,
+    pub(crate) icc_profiles: Vec<PathBuf>,
+    pub(crate) dial: Option<DialInfo>,
+    pub(crate) os_displays: Vec<DisplayOsInfo>,
+    pub(crate) os_themes: OsThemes,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) taskbar_autohide: Option<bool>,
+    comparing: HashMap<usize, bool>,
+    requested_page: Option<Page>,
     status: Option<(String, bool)>,
     status_seq: u64,
     autostart: bool,
 }
 
 impl DaemonState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         worker: WorkerHandle,
         tray: Option<SystemTrayHandle>,
         hotkeys: HotkeyManager,
+        hotkeys_cfg: HotkeyConfig,
+        gamepad: GamepadManager,
+        target_mode: TargetModeManager,
+        multiframe_hooks: MultiFrameHookManager,
         settings: GuiSettings,
         window_visible: bool,
         _cx: &mut Context<Self>,
@@ -162,6 +220,10 @@ impl DaemonState {
             worker,
             tray,
             hotkeys,
+            hotkeys_cfg,
+            gamepad,
+            target_mode,
+            multiframe_hooks,
             settings,
             window_visible,
             monitors: Vec::new(),
@@ -173,16 +235,88 @@ impl DaemonState {
             profiles: Vec::new(),
             appsync: Default::default(),
             appsync_match: None,
+            installed_apps: Vec::new(),
             schedule: Default::default(),
             schedule_active: None,
+            multiframe: Default::default(),
+            zenscreen: Default::default(),
+            fw_checks: HashMap::new(),
+            color_reports: HashMap::new(),
+            icc_profiles: Vec::new(),
+            dial: None,
+            os_displays: Vec::new(),
+            os_themes: OsThemes { system_light: false, app_light: false },
+            taskbar_autohide: None,
+            comparing: HashMap::new(),
+            requested_page: None,
             status: None,
             status_seq: 0,
             autostart: autostart::is_autostart_enabled(),
         }
     }
 
-    pub fn stop_hotkeys(&mut self) {
+    pub fn stop_background_managers(&mut self) {
         self.hotkeys.stop();
+        self.gamepad.stop();
+        self.target_mode.stop();
+        self.multiframe_hooks.stop();
+    }
+
+    pub fn request_page(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(p) = Page::parse(name) {
+            self.requested_page = Some(p);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn update_hotkey_config(&mut self, cfg: HotkeyConfig, cx: &mut Context<Self>) {
+        if let Err(e) = hotkeys_config::save_config(&cfg) {
+            self.set_status(format!("Couldn't save hotkeys: {e}"), true, cx);
+        }
+        self.hotkeys_cfg = cfg.clone();
+        self.settings.hotkeys_enabled = cfg.enabled;
+        let _ = settings::save(&self.settings);
+        self.hotkeys.reload(cfg.clone());
+        self.gamepad.set_enabled(cfg.gamepad_osd_enabled);
+        cx.notify();
+    }
+
+    pub(crate) fn update_multiframe(&mut self, cfg: MultiFrameConfig, cx: &mut Context<Self>) {
+        self.multiframe_hooks.reload(cfg.clone());
+        self.multiframe = cfg.clone();
+        self.worker.send(WorkerCommand::SaveMultiFrameConfig { config: cfg });
+        cx.notify();
+    }
+
+    pub(crate) fn update_zenscreen(&mut self, cfg: ZenScreenConfig, cx: &mut Context<Self>) {
+        self.zenscreen = cfg.clone();
+        self.worker.send(WorkerCommand::SaveZenScreenConfig { config: cfg });
+        cx.notify();
+    }
+
+    pub(crate) fn identify_monitors(&self) {
+        flash_monitor_numbers(self.os_displays.clone());
+    }
+
+    fn sync_target_mode_overlay(&mut self) {
+        let active_mon = self.monitors.get(self.active);
+        let oled_bounds = if self.settings.target_mode
+            && let Some(m) = active_mon
+            && m.is_oled
+        {
+            self.os_displays
+                .iter()
+                .find(|d| d.id.split('#').next().unwrap_or(&d.id).eq_ignore_ascii_case(m.id.split('#').next().unwrap_or(&m.id)))
+                .map(|d| d.work_area)
+        } else {
+            None
+        };
+        self.target_mode.sync(self.settings.target_mode, oled_bounds);
+    }
+
+    fn sync_theme(&self) {
+        let line = self.monitors.get(self.active).map_or(ProductLine::Unknown, |m| m.product_line);
+        theme::set_active_theme(self.settings.theme, line);
     }
 
     fn update_settings(&mut self, change: impl FnOnce(&mut GuiSettings), cx: &mut Context<Self>) {
@@ -204,7 +338,7 @@ impl DaemonState {
         self.features.get(&self.active).map_or(&[], Vec::as_slice)
     }
 
-    fn feature(&self, key: &str) -> Option<&FeatureState> {
+    pub(crate) fn feature(&self, key: &str) -> Option<&FeatureState> {
         self.active_features().iter().find(|f| f.key == key && f.supported)
     }
 
@@ -220,6 +354,8 @@ impl DaemonState {
             return;
         }
         self.active = index;
+        self.sync_theme();
+        self.sync_target_mode_overlay();
         self.worker.send(WorkerCommand::SetActiveMonitor { index });
         self.worker.send(WorkerCommand::LoadMonitor { index });
         self.sync_tray();
@@ -282,7 +418,7 @@ impl DaemonState {
         cx.notify();
     }
 
-    fn update_lightbar(&mut self, cmd: WorkerCommand, change: impl FnOnce(&mut crate::worker::LightBarState), cx: &mut Context<Self>) {
+    pub(crate) fn update_lightbar(&mut self, cmd: WorkerCommand, change: impl FnOnce(&mut asusdisplay::lightbar::LightBarHwState), cx: &mut Context<Self>) {
         if let Some(lb) = &mut self.lightbar {
             change(&mut lb.state);
         }
@@ -344,21 +480,24 @@ impl DaemonState {
         cx.notify();
     }
 
-    pub fn handle_worker_event(&mut self, event: WorkerEvent, cx: &mut Context<Self>) {
+    pub(crate) fn handle_worker_event(&mut self, event: WorkerEvent, cx: &mut Context<Self>) {
         match event {
             WorkerEvent::MonitorsDiscovered { monitors } => {
-                // Stay on the same monitor when the list changes under us.
                 let previous = self.monitors.get(self.active).map(|m| m.model_name.clone());
                 self.monitors = monitors;
                 self.scanning = false;
                 self.features.clear();
                 self.failed.clear();
+                self.fw_checks.clear();
+                self.comparing.clear();
                 if let Some(i) = previous.and_then(|p| self.monitors.iter().position(|m| m.model_name == p)) {
                     self.active = i;
                 }
                 if self.active >= self.monitors.len() {
                     self.active = 0;
                 }
+                self.sync_theme();
+                self.sync_target_mode_overlay();
                 if !self.monitors.is_empty() {
                     self.worker.send(WorkerCommand::SetActiveMonitor { index: self.active });
                     self.worker.send(WorkerCommand::LoadMonitor { index: self.active });
@@ -366,6 +505,13 @@ impl DaemonState {
             }
             WorkerEvent::MonitorLoaded { index, features } => {
                 self.failed.remove(&index);
+                if self.settings.sync_osd_language
+                    && index == self.active
+                    && let Some(lang_str) = features.iter().find(|f| f.key == "language").and_then(|f| f.selected.as_deref())
+                    && let Some(ui_lang) = UiLanguage::from_osd_choice_name(lang_str)
+                {
+                    self.settings.ui_language = ui_lang;
+                }
                 self.features.insert(index, features);
             }
             WorkerEvent::MonitorFailed { index } => {
@@ -382,13 +528,33 @@ impl DaemonState {
                 self.appsync = config;
                 self.appsync_match = active_rule;
             }
+            WorkerEvent::InstalledAppsUpdated { apps } => self.installed_apps = apps,
             WorkerEvent::ScheduleUpdated { config, active_entry } => {
                 self.schedule = config;
                 self.schedule_active = active_entry;
             }
+            WorkerEvent::FirmwareChecked { index, result } => {
+                self.fw_checks.insert(index, result);
+            }
+            WorkerEvent::ColorReportLoaded { index, report } => {
+                self.color_reports.insert(index, report);
+            }
+            WorkerEvent::IccProfilesUpdated { profiles } => self.icc_profiles = profiles,
+            WorkerEvent::DialUpdated { info } => self.dial = info,
+            WorkerEvent::OsInfoUpdated { displays, themes, taskbar_autohide } => {
+                self.os_displays = displays;
+                self.os_themes = themes;
+                self.taskbar_autohide = taskbar_autohide;
+                self.sync_target_mode_overlay();
+            }
+            WorkerEvent::MultiFrameUpdated { config } => self.multiframe = config,
+            WorkerEvent::ZenScreenUpdated { config } => self.zenscreen = config,
             WorkerEvent::ReportGenerated { markdown } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(markdown));
                 self.set_status("Support report copied to the clipboard", false, cx);
+            }
+            WorkerEvent::CompareStateChanged { index, comparing } => {
+                self.comparing.insert(index, comparing);
             }
             WorkerEvent::StatusMessage { message, is_error } => self.set_status(message, is_error, cx),
         }
@@ -409,11 +575,30 @@ impl DaemonState {
                     self.worker.send(WorkerCommand::StepBrightness { index: self.active, delta });
                 }
             }
+            TrayAction::HotkeyTriggered(action) => {
+                self.worker.send(WorkerCommand::ExecuteHotkey {
+                    action,
+                    target_under_cursor: self.hotkeys_cfg.target_under_cursor,
+                });
+            }
+            TrayAction::OsdOperate(op) => {
+                self.worker.send(WorkerCommand::OsdOperate { index: self.active, op });
+            }
             TrayAction::ApplyProfile(name) => self.worker.send(WorkerCommand::ApplyProfile { index: self.active, name }),
-            TrayAction::SetLightBarPower(on) => self.update_lightbar(WorkerCommand::SetLightBarPower { on }, |s| s.on = on, cx),
+            TrayAction::SetLightBarPower(on) => self.update_lightbar(
+                WorkerCommand::SetLightBarPower { on },
+                |s| {
+                    s.front_on = on;
+                    s.rgb_on = on && s.rgb_on;
+                },
+                cx,
+            ),
             TrayAction::SetLightBarBrightness(level) => self.update_lightbar(
                 WorkerCommand::SetLightBarBrightness { level },
-                |s| (s.on, s.brightness, s.is_rgb) = (level > 0, level, false),
+                |s| {
+                    s.front_on = level > 0;
+                    s.brightness = level;
+                },
                 cx,
             ),
             TrayAction::ToggleCrosshair => {
@@ -433,7 +618,7 @@ impl DaemonState {
             TrayAction::CycleInput => self.cycle_choice("input", cx),
             TrayAction::Standby => self.write("power", "standby".into(), true, cx),
             TrayAction::Refresh => self.discover(cx),
-            TrayAction::ToggleWindow | TrayAction::ShowWindow(_) | TrayAction::Quit => {}
+            TrayAction::ToggleWindow | TrayAction::ShowWindow { .. } | TrayAction::Quit => {}
         }
     }
 
@@ -467,7 +652,7 @@ impl DaemonState {
             available_inputs: choices("input"),
             profiles: self.profiles.iter().map(|p| p.name.clone()).collect(),
             lightbar_connected: self.lightbar.is_some(),
-            lightbar_on: self.lightbar.as_ref().is_some_and(|l| l.state.on),
+            lightbar_on: self.lightbar.as_ref().is_some_and(|l| l.state.front_on || l.state.rgb_on),
             window_visible: self.window_visible,
         });
     }
@@ -482,17 +667,21 @@ struct Confirm {
 }
 
 pub struct MainView {
-    daemon: Entity<DaemonState>,
+    pub(crate) daemon: Entity<DaemonState>,
     _sub: Subscription,
     page: Page,
     /// The dropdown that is open, by id.
-    open_menu: Option<SharedString>,
+    pub(crate) open_menu: Option<SharedString>,
     confirm: Option<Confirm>,
     profile_name: TextInput,
+    export_dwc: bool,
     rule_process: TextInput,
     rule_mode: Option<String>,
+    rule_monitor: Option<String>,
     schedule_time: TextInput,
     schedule_target: Option<String>,
+    pub(crate) lb_rule_process: TextInput,
+    pub(crate) lb_rule_preset: Option<String>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     move_pending: bool,
 }
@@ -504,17 +693,32 @@ impl MainView {
             .nth(1)
             .and_then(|v| Page::parse(&v))
             .unwrap_or(Page::Picture);
+        daemon.update(cx, |s, _| {
+            if s.installed_apps.is_empty() {
+                s.worker.send(WorkerCommand::RefreshInstalledApps);
+            }
+        });
         Self {
-            _sub: cx.observe(&daemon, |_, _, cx| cx.notify()),
+            _sub: cx.observe(&daemon, |this, d, cx| {
+                let req = d.update(cx, |s, _| s.requested_page.take());
+                if let Some(p) = req {
+                    this.page = p;
+                }
+                cx.notify();
+            }),
             daemon,
             page: initial_page,
             open_menu: None,
             confirm: None,
             profile_name: TextInput::new("Profile name, e.g. Night", cx),
+            export_dwc: false,
             rule_process: TextInput::new("App name, e.g. cs2 or mpv", cx),
             rule_mode: None,
+            rule_monitor: None,
             schedule_time: TextInput::new("Time (24h), e.g. 21:00", cx),
             schedule_target: Some("bright:40".into()),
+            lb_rule_process: TextInput::new("App name for Light Bar preset", cx),
+            lb_rule_preset: None,
             move_pending: false,
         }
     }
@@ -563,6 +767,7 @@ impl MainView {
             self.daemon.update(cx, |s, cx| s.set_status("Type an app name and pick a picture mode or profile", true, cx));
             return;
         };
+        let rule_mon = self.rule_monitor.clone();
         self.daemon.update(cx, |s, cx| {
             s.save_appsync(
                 |c| {
@@ -574,6 +779,7 @@ impl MainView {
                         process_match: process,
                         target_mode,
                         target_profile,
+                        monitor: rule_mon.clone(),
                         enabled: true,
                     });
                 },
@@ -622,7 +828,7 @@ impl MainView {
 }
 
 /// Wraps a view update as a click handler.
-fn on_view(view: &Entity<MainView>, f: impl Fn(&mut MainView, &mut Context<MainView>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+pub(crate) fn on_view(view: &Entity<MainView>, f: impl Fn(&mut MainView, &mut Context<MainView>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
     let view = view.clone();
     move |_, cx| {
         view.update(cx, |this, cx| {
@@ -632,12 +838,12 @@ fn on_view(view: &Entity<MainView>, f: impl Fn(&mut MainView, &mut Context<MainV
     }
 }
 
-fn on_daemon(daemon: &Entity<DaemonState>, f: impl Fn(&mut DaemonState, &mut Context<DaemonState>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+pub(crate) fn on_daemon(daemon: &Entity<DaemonState>, f: impl Fn(&mut DaemonState, &mut Context<DaemonState>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
     let daemon = daemon.clone();
     move |_, cx| daemon.update(cx, |s, cx| f(s, cx))
 }
 
-fn hint(text: impl Into<String>) -> Option<(String, gpui::Rgba)> {
+pub(crate) fn hint(text: impl Into<String>) -> Option<(String, gpui::Rgba)> {
     Some((text.into(), theme::subtle()))
 }
 
@@ -738,7 +944,7 @@ impl MainView {
         div().h_full().flex().children(buttons)
     }
 
-    fn sidebar(&self, pages: &[Page], view: &Entity<Self>) -> impl IntoElement {
+    fn sidebar(&self, pages: &[Page], lang: UiLanguage, view: &Entity<Self>) -> impl IntoElement {
         div()
             .w(px(200.))
             .flex_shrink_0()
@@ -752,8 +958,9 @@ impl MainView {
             .border_color(theme::border())
             .children(pages.iter().map(|&p| {
                 let active = p == self.page;
+                let lbl = p.label(lang);
                 div()
-                    .id(p.label())
+                    .id(SharedString::from(p.i18n_key()))
                     .h(px(36.))
                     .px(px(10.))
                     .rounded(px(6.))
@@ -771,7 +978,7 @@ impl MainView {
                     })
                     .pipe_click())
                     .child(icon(p.icon(), 16., if active { theme::accent() } else { theme::muted() }))
-                    .child(p.label())
+                    .child(lbl)
             }))
     }
 
@@ -852,32 +1059,139 @@ impl MainView {
         }
         // The page heading already names a section with the same title.
         let mut cards: Vec<AnyElement> =
-            sections.into_iter().map(|(title, rows)| card(if title == page.label() { "" } else { title }, rows).into_any_element()).collect();
+            sections.into_iter().map(|(title, rows)| card(if title == page.label(UiLanguage::En) { "" } else { title }, rows).into_any_element()).collect();
 
-        if page == Page::OledCare
-            && let Some(usage) = state.feature("usage-hours")
-            && usage.blocked.is_none()
-        {
-            let hours = format!("{} hours", usage.text);
-            let status_card = card(
-                "Panel Status",
-                vec![
+        if page == Page::Picture {
+            let active = state.active;
+            let comparing = state.comparing.get(&active).copied().unwrap_or(false);
+            let same_model_count = state
+                .monitors
+                .get(active)
+                .map_or(0, |cur| state.monitors.iter().filter(|m| m.model_name.eq_ignore_ascii_case(&cur.model_name)).count());
+            let mode_sync = state.settings.mode_sync;
+            let mut pic_rows = vec![
+                row(
+                    "Before / After Compare",
+                    hint("Temporarily previews your pre-edit baseline settings or saves the current state as baseline."),
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(button(
+                            "compare-toggle",
+                            if comparing { "Restore Edited" } else { "Preview Baseline" },
+                            if comparing { Variant::Primary } else { Variant::Normal },
+                            false,
+                            on_daemon(&self.daemon, move |s, _| {
+                                s.worker.send(WorkerCommand::CompareHold { index: active, active: !comparing });
+                            }),
+                        ))
+                        .child(button(
+                            "compare-commit",
+                            "Apply Baseline",
+                            Variant::Normal,
+                            false,
+                            on_daemon(&self.daemon, move |s, _| {
+                                s.worker.send(WorkerCommand::CommitCompareBaseline { index: active });
+                            }),
+                        )),
+                )
+                .into_any_element(),
+            ];
+            if same_model_count > 1 {
+                pic_rows.push(
                     row(
-                        "Panel usage time",
-                        hint("Reported directly by the monitor (VCP 0xC0)."),
-                        div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(hours),
+                        "Same-model Mode Sync",
+                        hint("Replicates Picture/Color changes and Reset across connected monitors of the same model."),
+                        switch("mode-sync", mode_sync, false, on_daemon(&self.daemon, move |s, cx| {
+                            let next = !mode_sync;
+                            s.worker.send(WorkerCommand::SetModeSync { enabled: next });
+                            s.update_settings(|cfg| cfg.mode_sync = next, cx);
+                        })),
                     )
                     .into_any_element(),
-                ],
-            )
-            .into_any_element();
-            cards.insert(0, status_card);
+                );
+            }
+            if let Some(os_disp) = state.os_displays.iter().find(|od| {
+                state.monitors.get(active).is_some_and(|m| {
+                    od.id.split('#').next().unwrap_or(&od.id).eq_ignore_ascii_case(m.id.split('#').next().unwrap_or(&m.id))
+                })
+            }) {
+                let hdr_en = os_disp.hdr_enabled;
+                let auto_hdr = state.settings.auto_sync_hdr;
+                pic_rows.push(
+                    row(
+                        "OS HDR",
+                        hint(if os_disp.hdr_supported { "Toggles Windows/KDE HDR output for this display." } else { "OS reports HDR unsupported on this output." }),
+                        switch("os-hdr", hdr_en, !os_disp.hdr_supported, on_daemon(&self.daemon, move |s, _| {
+                            s.worker.send(WorkerCommand::SetOsHdr { index: active, enable: !hdr_en });
+                        })),
+                    )
+                    .into_any_element(),
+                );
+                pic_rows.push(
+                    row(
+                        "Auto-Sync HDR UI state",
+                        hint("Keeps SDR/HDR locks aligned with OS HDR changes."),
+                        switch("auto-sync-hdr", auto_hdr, false, on_daemon(&self.daemon, move |s, cx| {
+                            s.update_settings(|cfg| cfg.auto_sync_hdr = !auto_hdr, cx);
+                        })),
+                    )
+                    .into_any_element(),
+                );
+            }
+            cards.push(card("Sync & Compare", pic_rows).into_any_element());
         }
 
-        if page == Page::System
-            && let Some(osd) = state.feature("osd")
-        {
-            cards.push(self.osd_remote_card(osd, view));
+        if page == Page::OledCare {
+            let target_on = state.settings.target_mode;
+            let tm_hint = if cfg!(windows) {
+                "Dims everything outside the active foreground window with a click-through black veil."
+            } else {
+                "Overlay dimmer requires Windows or an X11 compositor; Wayland compositors restrict global overlays."
+            };
+            cards.insert(
+                0,
+                card(
+                    "Target Mode",
+                    vec![row(
+                        "OLED Target Mode",
+                        hint(tm_hint),
+                        switch("oled-target-mode", target_on, !cfg!(windows), on_daemon(&self.daemon, move |s, cx| {
+                            let next = !target_on;
+                            s.update_settings(|cfg| cfg.target_mode = next, cx);
+                            s.sync_target_mode_overlay();
+                        })),
+                    )
+                    .into_any_element()],
+                )
+                .into_any_element(),
+            );
+            if let Some(usage) = state.feature("usage-hours")
+                && usage.blocked.is_none()
+            {
+                let hours = format!("{} hours", usage.text);
+                let status_card = card(
+                    "Panel Status",
+                    vec![
+                        row(
+                            "Panel usage time",
+                            hint("Reported directly by the monitor (VCP 0xC0)."),
+                            div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(hours),
+                        )
+                        .into_any_element(),
+                    ],
+                )
+                .into_any_element();
+                cards.insert(0, status_card);
+            }
+        }
+
+        if page == Page::System {
+            if let Some(osd) = state.feature("osd") {
+                cards.push(self.osd_remote_card(osd, view));
+            }
+            cards.push(self.device_info_and_fw_card(state));
+            cards.push(self.os_tweaks_card(state));
         }
 
         cards
@@ -918,93 +1232,194 @@ impl MainView {
             .child(key_btn("osd-back", "Back", "back", Variant::Normal))
             .child(key_btn("osd-close", "Close", "close", Variant::Normal));
 
+        let mut extras = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.))
+            .child(key_btn("osd-input", "Input", "input", Variant::Normal))
+            .child(key_btn("osd-quickfit", "QuickFit", "quickfit", Variant::Normal))
+            .child(key_btn("osd-s1", "Shortcut 1", "shortcut1", Variant::Normal))
+            .child(key_btn("osd-s2", "Shortcut 2", "shortcut2", Variant::Normal));
+        if has("self-calibration") {
+            extras = extras.child(key_btn("osd-cal", "Self Calibration", "self-calibration", Variant::Primary));
+        }
+
         card(
             "On-Screen Menu Remote",
             vec![
                 row("Menu", hint("Open or dismiss the monitor's own OSD menu."), nav).into_any_element(),
                 row("Navigation", hint("Move through the OSD without reaching behind the monitor."), dpad).into_any_element(),
+                row("Quick Keys", hint("Trigger monitor input, QuickFit, shortcut keys, or ProArt self-calibration."), extras).into_any_element(),
             ],
         )
         .into_any_element()
     }
 
-    fn lightbar_page(&self, state: &DaemonState) -> Vec<AnyElement> {
-        let Some(lb) = &state.lightbar else { return Vec::new() };
-        let s = lb.state.clone();
-        let d = &self.daemon;
+    fn device_info_and_fw_card(&self, state: &DaemonState) -> AnyElement {
+        let active = state.active;
+        let info = state.monitors.get(active);
+        let os_disp = info.and_then(|m| {
+            let base = m.id.split('#').next().unwrap_or(&m.id);
+            state.os_displays.iter().find(|d| d.id.split('#').next().unwrap_or(&d.id).eq_ignore_ascii_case(base))
+        });
+        let res_str = os_disp.map_or_else(|| "–".into(), |d| format!("{}×{} @ {}Hz ({}°)", d.width, d.height, d.refresh_hz, d.orientation_deg));
+        let sn_str = info.and_then(|m| m.serial.clone()).unwrap_or_else(|| "–".into());
+        let fw_check = state.fw_checks.get(&active);
 
-        let temps: Vec<(String, String)> =
-            ["Warm", "Soft", "Neutral", "Cool", "Daylight"].iter().enumerate().map(|(i, l)| (i.to_string(), l.to_string())).collect();
-        let set_temp: Callback<String> = {
-            let d = d.clone();
-            Rc::new(move |v: String, _, cx| {
-                let step: u8 = v.parse().unwrap_or(2);
-                d.update(cx, |s, cx| s.update_lightbar(WorkerCommand::SetLightBarCct { step }, |l| (l.on, l.cct_step, l.is_rgb) = (true, step, false), cx))
-            })
-        };
-        let set_level: Callback<u16> = {
-            let d = d.clone();
-            Rc::new(move |v: u16, _, cx| {
-                let level = v.min(100) as u8;
-                d.update(cx, |s, cx| {
-                    s.update_lightbar(WorkerCommand::SetLightBarBrightness { level }, |l| (l.on, l.brightness, l.is_rgb) = (level > 0, level, false), cx)
-                })
-            })
-        };
-        let on = s.on;
-        let white = vec![
-            row("Power", None, switch("lb-power", on, false, on_daemon(d, move |s, cx| {
-                s.update_lightbar(WorkerCommand::SetLightBarPower { on: !on }, |l| l.on = !on, cx)
-            })))
+        let mut rows = vec![
+            row("Resolution & Refresh", hint(format!("Serial: {sn_str}")), div().text_size(px(13.)).text_color(theme::text()).child(res_str)).into_any_element(),
+            row(
+                "Identify Displays",
+                hint("Shows monitor index overlays (1, 2, ...) on connected screens."),
+                button("sys-identify", "Identify Monitors", Variant::Normal, state.os_displays.is_empty(), on_daemon(&self.daemon, |s, _| {
+                    s.identify_monitors();
+                })),
+            )
             .into_any_element(),
-            row("Brightness", None, slider("lb-level", u16::from(s.brightness), 100, false, set_level)).into_any_element(),
-            row("Color temperature", None, segmented("lb-temp", &temps, (!s.is_rgb).then(|| s.cct_step.to_string()).as_deref(), false, set_temp))
-                .into_any_element(),
+            row(
+                "Monitor Firmware Update",
+                hint(match fw_check {
+                    Some(r) if r.up_to_date => format!("Up to date ({})", r.current_fw_label.as_deref().unwrap_or("?")),
+                    Some(r) => format!("Update available: MCM{}", r.latest_fw.unwrap_or(0)),
+                    None => "Checks public ASUS CDN for newer scalar/MCU firmware.".into(),
+                }),
+                {
+                    let mut box_el = div().flex().gap(px(6.)).child(button(
+                        "fw-check",
+                        "Check Update",
+                        Variant::Primary,
+                        info.is_none(),
+                        on_daemon(&self.daemon, move |s, _| s.worker.send(WorkerCommand::CheckFirmware { index: active })),
+                    ));
+                    if let Some(url) = fw_check.and_then(|r| r.download_url.clone()) {
+                        let worker = state.worker.clone();
+                        box_el = box_el.child(button("fw-dl", "Download ZIP…", Variant::Normal, false, move |_, cx| {
+                            let dir = std::env::home_dir().unwrap_or_default();
+                            let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+                            let (w, u) = (worker.clone(), url.clone());
+                            let _ = dir;
+                            cx.spawn(async move |_| {
+                                if let Ok(Ok(Some(paths))) = rx.await
+                                    && let Some(dest_dir) = paths.into_iter().next()
+                                {
+                                    w.send(WorkerCommand::DownloadFirmware { url: u, dest_dir });
+                                }
+                            })
+                            .detach();
+                        }));
+                    }
+                    box_el
+                },
+            )
+            .into_any_element(),
+        ];
+        let _ = &mut rows;
+        card("Device Info & Firmware", rows).into_any_element()
+    }
+
+    fn os_tweaks_card(&self, state: &DaemonState) -> AnyElement {
+        let active = state.active;
+        let auto_rot = state.settings.auto_rotate;
+        let cur_deg = state
+            .monitors
+            .get(active)
+            .and_then(|m| {
+                let base = m.id.split('#').next().unwrap_or(&m.id);
+                state.os_displays.iter().find(|d| d.id.split('#').next().unwrap_or(&d.id).eq_ignore_ascii_case(base))
+            })
+            .map(|d| d.orientation_deg.to_string());
+        let rot_opts: Vec<(String, String)> = [("0", "0°"), ("90", "90°"), ("180", "180°"), ("270", "270°")]
+            .into_iter()
+            .map(|(v, l)| (v.into(), l.into()))
+            .collect();
+        let d_rot = self.daemon.clone();
+
+        let mut rows = vec![
+            row(
+                "Display Orientation",
+                hint("Manually rotate the active monitor via OS display settings."),
+                segmented(
+                    "os-rotate",
+                    &rot_opts,
+                    cur_deg.as_deref(),
+                    state.monitors.is_empty(),
+                    Rc::new(move |v: String, _, cx| {
+                        if let Ok(deg) = v.parse::<u16>() {
+                            d_rot.update(cx, |s, _| s.worker.send(WorkerCommand::RotateDisplay { index: active, degrees: deg }));
+                        }
+                    }),
+                ),
+            )
+            .into_any_element(),
+            row(
+                "Auto-Rotate (Pivot VCP 0xAA)",
+                hint("Automatically rotates when pivoting supported ProArt/ZenScreen monitors."),
+                switch("sys-auto-rotate", auto_rot, false, on_daemon(&self.daemon, move |s, cx| {
+                    let next = !auto_rot;
+                    s.worker.send(WorkerCommand::SetAutoRotate { enabled: next });
+                    s.update_settings(|cfg| cfg.auto_rotate = next, cx);
+                })),
+            )
+            .into_any_element(),
         ];
 
-        const EFFECTS: [(&str, RgbEffect); 5] = [
-            ("Static", RgbEffect::Static),
-            ("Breathing", RgbEffect::Breath),
-            ("Strobe", RgbEffect::Strobe),
-            ("Color cycle", RgbEffect::Cycle),
-            ("Rainbow", RgbEffect::Rainbow),
-        ];
-        const SWATCHES: [(u8, u8, u8); 7] =
-            [(235, 111, 146), (246, 193, 119), (156, 207, 216), (49, 116, 143), (196, 167, 231), (235, 188, 186), (255, 255, 255)];
-        let effects: Vec<(String, String)> = EFFECTS.iter().enumerate().map(|(i, (l, _))| (i.to_string(), l.to_string())).collect();
-        let current_effect = EFFECTS.iter().position(|(_, e)| *e == s.effect).unwrap_or(0);
-        let (r, g, b) = (s.r, s.g, s.b);
-        let set_effect: Callback<String> = {
-            let d = d.clone();
-            Rc::new(move |v: String, _, cx| {
-                let effect = EFFECTS[v.parse::<usize>().unwrap_or(0).min(4)].1;
-                d.update(cx, |s, cx| {
-                    s.update_lightbar(WorkerCommand::SetLightBarEffect { effect, r, g, b }, |l| (l.on, l.is_rgb, l.effect) = (true, true, effect), cx)
-                })
-            })
-        };
-        let effect = s.effect;
-        let swatches = div().flex().gap(px(8.)).children(SWATCHES.iter().map(|&(r, g, b)| {
-            let active = s.is_rgb && (s.r, s.g, s.b) == (r, g, b);
-            div()
-                .id(SharedString::from(format!("swatch-{r}-{g}-{b}")))
-                .size(px(24.))
-                .rounded_full()
-                .bg(rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)))
-                .border_2()
-                .border_color(if active { theme::text() } else { theme::surface() })
-                .cursor_pointer()
-                .on_click(on_daemon(d, move |s, cx| {
-                    s.update_lightbar(WorkerCommand::SetLightBarEffect { effect, r, g, b }, |l| (l.on, l.is_rgb, l.r, l.g, l.b) = (true, true, r, g, b), cx)
-                })
-                .pipe_click())
-        }));
-        let rgb_rows = vec![
-            row("Effect", None, segmented("lb-effect", &effects, s.is_rgb.then(|| current_effect.to_string()).as_deref(), false, set_effect))
+        #[cfg(windows)]
+        {
+            let tb = state.taskbar_autohide.unwrap_or(false);
+            rows.push(
+                row(
+                    "Windows Taskbar Auto-Hide",
+                    hint("Reduces static taskbar burn-in risk on OLED monitors."),
+                    switch("os-taskbar-hide", tb, false, on_daemon(&self.daemon, move |s, _| {
+                        s.worker.send(WorkerCommand::SetTaskbarAutoHide { enable: !tb });
+                    })),
+                )
                 .into_any_element(),
-            row("Color", None, swatches).into_any_element(),
-        ];
-        vec![card("White Light", white).into_any_element(), card("RGB Lighting", rgb_rows).into_any_element()]
+            );
+        }
+
+        let sys_light = state.os_themes.system_light;
+        let app_light = state.os_themes.app_light;
+        rows.push(
+            row(
+                "OS Light / Dark Theme",
+                hint("Toggles Windows Personalize or GNOME/KDE dark mode."),
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(button(
+                        "os-sys-theme",
+                        if sys_light { "System: Light" } else { "System: Dark" },
+                        Variant::Normal,
+                        false,
+                        on_daemon(&self.daemon, move |s, _| {
+                            s.worker.send(WorkerCommand::SetOsThemes { system_light: !sys_light, app_light });
+                        }),
+                    ))
+                    .child(button(
+                        "os-app-theme",
+                        if app_light { "Apps: Light" } else { "Apps: Dark" },
+                        Variant::Normal,
+                        false,
+                        on_daemon(&self.daemon, move |s, _| {
+                            s.worker.send(WorkerCommand::SetOsThemes { system_light: sys_light, app_light: !app_light });
+                        }),
+                    ))
+                    .child(button(
+                        "os-refresh",
+                        "Refresh",
+                        Variant::Normal,
+                        false,
+                        on_daemon(&self.daemon, |s, _| {
+                            s.worker.send(WorkerCommand::RefreshOsInfo);
+                        }),
+                    )),
+            )
+            .into_any_element(),
+        );
+
+        card("OS Integration & Rotation", rows).into_any_element()
     }
 
     fn profiles_page(&self, state: &DaemonState, view: &Entity<Self>, window: &Window) -> Vec<AnyElement> {
@@ -1028,6 +1443,7 @@ impl MainView {
             }))
             .child(button("save-profile", "Save current settings", Variant::Primary, no_monitor, on_view(view, |this, cx| this.save_profile(cx))));
 
+        let export_dwc = self.export_dwc;
         let mut rows = vec![save.into_any_element()];
         for (i, p) in state.profiles.iter().enumerate() {
             let (apply, export, delete) = (p.name.clone(), p.name.clone(), p.name.clone());
@@ -1045,7 +1461,7 @@ impl MainView {
                     let (worker, name) = (worker.clone(), export.clone());
                     cx.spawn(async move |_| {
                         if let Ok(Ok(Some(path))) = rx.await {
-                            worker.send(WorkerCommand::ExportProfile { name, path });
+                            worker.send(WorkerCommand::ExportProfile { name, path, dwc_format: export_dwc });
                         }
                     })
                     .detach();
@@ -1058,8 +1474,16 @@ impl MainView {
         let worker = state.worker.clone();
         rows.push(
             row(
+                "Export in DisplayWidget Center format",
+                hint("Exports `{ModelName, ProductLine, vcp}` JSON compatible with official ASUS DWC 1.4.1.0."),
+                switch("export-dwc-fmt", export_dwc, false, on_view(view, |this, _| this.export_dwc = !this.export_dwc)),
+            )
+            .into_any_element(),
+        );
+        rows.push(
+            row(
                 "Import a profile",
-                hint("Load a .json profile exported from AsusDisplay"),
+                hint("Load an AsusDisplay or official DisplayWidget Center .json export"),
                 button("import", "Import…", Variant::Normal, false, move |_, cx| {
                     let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                     let worker = worker.clone();
@@ -1312,6 +1736,7 @@ impl MainView {
 
         for (i, rule) in cfg.rules.iter().enumerate() {
             let target = rule.target_profile.clone().map_or_else(|| rule.target_mode.map(mode_label).unwrap_or_default(), |p| format!("Profile {p}"));
+            let mon_tag = rule.monitor.as_deref().map_or_else(String::new, |m| format!(" [{m}]"));
             let rule_on = rule.enabled;
             let controls = div()
                 .flex()
@@ -1323,7 +1748,51 @@ impl MainView {
                 .child(button(("rule-del", i), "Remove", Variant::Danger, false, on_daemon(&self.daemon, move |s, cx| {
                     s.save_appsync(|c| { if i < c.rules.len() { c.rules.remove(i); } }, cx)
                 })));
-            rows.push(row(rule.name.clone(), hint(format!("{} → {target}", rule.process_match)), controls).into_any_element());
+            rows.push(row(rule.name.clone(), hint(format!("{}{mon_tag} → {target}", rule.process_match)), controls).into_any_element());
+        }
+
+        let only_on_mon = cfg.only_when_on_monitor;
+        rows.push(
+            row(
+                "Only trigger on active monitor",
+                hint("Requires foreground app window to live on that monitor."),
+                switch("appsync-on-mon", only_on_mon, false, on_daemon(&self.daemon, move |s, cx| {
+                    s.save_appsync(|c| c.only_when_on_monitor = !only_on_mon, cx)
+                })),
+            )
+            .into_any_element(),
+        );
+
+        if !state.installed_apps.is_empty() {
+            let app_opts: Vec<(String, String)> = state
+                .installed_apps
+                .iter()
+                .take(80)
+                .map(|a| (a.process_match.clone(), format!("{} ({})", a.name, a.process_match)))
+                .collect();
+            let (open, toggle) = menu("appsync-pick-app");
+            let view_app = view.clone();
+            rows.push(
+                row(
+                    "Pick installed app",
+                    hint("Select an installed/running app to prefill the rule below."),
+                    dropdown(
+                        "appsync-pick-app",
+                        &app_opts,
+                        None,
+                        open,
+                        false,
+                        toggle,
+                        Rc::new(move |v: String, _, cx| {
+                            view_app.update(cx, |this, cx| {
+                                this.rule_process.value = v;
+                                cx.notify();
+                            });
+                        }),
+                    ),
+                )
+                .into_any_element(),
+            );
         }
 
         let (open, toggle) = menu("appsync-new-mode");
@@ -1359,7 +1828,7 @@ impl MainView {
         rows
     }
 
-    fn settings_page(&self, state: &DaemonState) -> Vec<AnyElement> {
+    fn settings_page(&self, state: &DaemonState, view: &Entity<Self>) -> Vec<AnyElement> {
         let autostart = state.autostart;
         let sync_brightness = state.settings.sync_brightness;
         let mut general = vec![
@@ -1379,17 +1848,93 @@ impl MainView {
             .into_any_element(),
         ];
 
+        let theme_opts: Vec<(String, String)> = AppTheme::ALL.iter().map(|t| (t.id().into(), t.label().into())).collect();
+        let d_theme = self.daemon.clone();
+        general.push(
+            row(
+                "App Theme",
+                hint("Auto matches ROG, ProArt, or Standard to the active monitor."),
+                segmented(
+                    "app-theme",
+                    &theme_opts,
+                    Some(state.settings.theme.id()),
+                    false,
+                    Rc::new(move |v: String, _, cx| {
+                        let t = AppTheme::parse(&v);
+                        d_theme.update(cx, |s, cx| {
+                            s.update_settings(|cfg| cfg.theme = t, cx);
+                            s.sync_theme();
+                        });
+                    }),
+                ),
+            )
+            .into_any_element(),
+        );
+
+        let lang_opts: Vec<(String, String)> = UiLanguage::ALL.iter().map(|l| (l.id().into(), l.label().into())).collect();
+        let lang_id: SharedString = "ui-lang-menu".into();
+        let lang_open = self.open_menu.as_ref() == Some(&lang_id);
+        let lang_toggle: Callback<bool> = {
+            let (view, lang_id) = (view.clone(), lang_id.clone());
+            Rc::new(move |open, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.open_menu = open.then(|| lang_id.clone());
+                    cx.notify();
+                });
+            })
+        };
+        let d_lang = self.daemon.clone();
+        general.push(
+            row(
+                "Language",
+                hint("UI display language (can optionally sync with monitor OSD 0xCC)."),
+                dropdown(
+                    "ui-lang-menu",
+                    &lang_opts,
+                    Some(state.settings.ui_language.id()),
+                    lang_open,
+                    false,
+                    lang_toggle,
+                    Rc::new(move |v: String, _, cx| {
+                        let lang = UiLanguage::parse(&v);
+                        d_lang.update(cx, |s, cx| {
+                            s.update_settings(|cfg| cfg.ui_language = lang, cx);
+                            if s.settings.sync_osd_language {
+                                s.write("language", lang.osd_choice_name().into(), false, cx);
+                            }
+                        });
+                    }),
+                ),
+            )
+            .into_any_element(),
+        );
+
+        let sync_osd = state.settings.sync_osd_language;
+        general.push(
+            row(
+                "Sync Monitor OSD Language (0xCC)",
+                hint("Updates monitor OSD language when changing app language."),
+                switch("sync-osd-lang", sync_osd, false, on_daemon(&self.daemon, move |s, cx| {
+                    let next = !sync_osd;
+                    s.update_settings(|cfg| cfg.sync_osd_language = next, cx);
+                })),
+            )
+            .into_any_element(),
+        );
+
         let idle_opts: Vec<(String, String)> = [("0", "Off"), ("5", "5m"), ("10", "10m"), ("15", "15m"), ("30", "30m")]
             .into_iter()
             .map(|(v, l)| (v.to_string(), l.to_string()))
             .collect();
         let current_idle = state.settings.idle_dim_minutes.to_string();
         let idle_level = state.settings.idle_dim_level;
+        let idle_mins = state.settings.idle_dim_minutes;
         let d_idle = self.daemon.clone();
+        let d_idle_lvl = self.daemon.clone();
         general.push(
             row(
                 "Idle dimming (OLED)",
-                hint("Dims screens to 5% when away without triggering display sleep, then restores on input."),
+                hint("Dims screens when away without triggering display sleep, then restores on input."),
                 segmented(
                     "idle-dim",
                     &idle_opts,
@@ -1400,6 +1945,47 @@ impl MainView {
                             d_idle.update(cx, |s, cx| {
                                 s.update_settings(|cfg| cfg.idle_dim_minutes = minutes, cx);
                                 s.worker.send(WorkerCommand::SetIdleDim { minutes, level: idle_level });
+                            });
+                        }
+                    }),
+                ),
+            )
+            .into_any_element(),
+        );
+        general.push(
+            row(
+                format!("Idle dim target brightness ({idle_level}%)"),
+                None,
+                slider("idle-dim-level", idle_level, 50, false, Rc::new(move |v: u16, _, cx| {
+                    d_idle_lvl.update(cx, |s, cx| {
+                        s.update_settings(|cfg| cfg.idle_dim_level = v, cx);
+                        s.worker.send(WorkerCommand::SetIdleDim { minutes: idle_mins, level: v });
+                    });
+                })),
+            )
+            .into_any_element(),
+        );
+
+        let poll_opts: Vec<(String, String)> = [("1000", "1s"), ("2000", "2s"), ("3000", "3s"), ("5000", "5s")]
+            .into_iter()
+            .map(|(v, l)| (v.to_string(), l.to_string()))
+            .collect();
+        let cur_poll = state.settings.appsync_poll_ms.to_string();
+        let d_poll = self.daemon.clone();
+        general.push(
+            row(
+                "AppSync poll interval",
+                hint("How often active windows are checked for AppSync rules."),
+                segmented(
+                    "appsync-poll-ms",
+                    &poll_opts,
+                    Some(cur_poll.as_str()),
+                    false,
+                    Rc::new(move |v: String, _, cx| {
+                        if let Ok(ms) = v.parse::<u64>() {
+                            d_poll.update(cx, |s, cx| {
+                                s.update_settings(|cfg| cfg.appsync_poll_ms = ms, cx);
+                                s.worker.send(WorkerCommand::SetAppSyncPollMs { poll_ms: ms });
                             });
                         }
                     }),
@@ -1477,7 +2063,7 @@ impl MainView {
                 "Quit AsusDisplay",
                 hint("Closing the window keeps it running in the tray. This stops it."),
                 button("quit", "Quit", Variant::Normal, false, move |_, cx| {
-                    d_quit.update(cx, |s, _| s.stop_hotkeys());
+                    d_quit.update(cx, |s, _| s.stop_background_managers());
                     worker.send(WorkerCommand::Shutdown);
                     crate::ipc::cleanup_ipc_file();
                     cx.quit();
@@ -1625,12 +2211,17 @@ impl Render for MainView {
         let view = cx.entity();
         let daemon = self.daemon.clone();
         let state = daemon.read(cx);
+        let lang = state.settings.ui_language;
+        let active_mon = state.monitors.get(state.active);
 
         let pages: Vec<Page> = Page::ALL
             .into_iter()
             .filter(|&p| match p {
-                Page::Picture | Page::Profiles | Page::Settings => true,
+                Page::Picture | Page::MultiScreen | Page::HotKeys | Page::Profiles | Page::Settings => true,
                 Page::LightBar => state.lightbar.is_some(),
+                Page::Spatial => active_mon.is_some_and(|m| m.is_dock),
+                Page::ZenScreen => active_mon.is_some_and(|m| m.product_line == ProductLine::Portable),
+                Page::ProArt => active_mon.is_some_and(|m| m.product_line == ProductLine::ProArt || m.is_self_calibration) || state.dial.is_some(),
                 _ => state.active_features().iter().any(|f| page_of(f) == p && !HIDDEN.contains(&f.key)),
             })
             .collect();
@@ -1639,9 +2230,13 @@ impl Render for MainView {
         }
 
         let body = match self.page {
-            Page::LightBar => self.lightbar_page(state),
+            Page::LightBar => pages::lightbar_page::render(self, state, &view, window),
+            Page::MultiScreen => pages::multiframe_page::render(self, state),
+            Page::HotKeys => pages::hotkeys_page::render(self, state, &view),
+            Page::ProArt => pages::proart_page::render(self, state),
+            Page::ZenScreen => pages::zenscreen_page::render(self, state),
             Page::Profiles => self.profiles_page(state, &view, window),
-            Page::Settings => self.settings_page(state),
+            Page::Settings => self.settings_page(state, &view),
             page => match self.placeholder(state) {
                 Some(el) => vec![el],
                 None => self.feature_page(state, page, &view),
@@ -1651,14 +2246,14 @@ impl Render for MainView {
         let content = div().id("content").flex_1().h_full().overflow_y_scroll().child(
             div()
                 .w_full()
-                .max_w(px(820.))
+                .max_w(px(860.))
                 .mx_auto()
                 .px(px(28.))
                 .py(px(24.))
                 .flex()
                 .flex_col()
                 .gap(px(24.))
-                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(self.page.label()))
+                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(self.page.label(lang)))
                 .children(body),
         );
 
@@ -1686,7 +2281,7 @@ impl Render for MainView {
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
-                    .child(self.sidebar(&pages, &view))
+                    .child(self.sidebar(&pages, lang, &view))
                     .child(content),
             )
             .children(Self::toast(daemon.read(cx)))

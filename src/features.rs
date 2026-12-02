@@ -12,7 +12,7 @@ pub const ORIENTATION: u8 = 0xAA;
 pub const MCU_FIRMWARE: u8 = 0x79;
 
 /// Order of groups in `status` and the GUI.
-const GROUPS: [&str; 10] = ["Picture", "Color", "HDR", "Gaming", "GamePlus", "OLED Care", "System", "PIP", "OSD", "Info"];
+const GROUPS: [&str; 11] = ["Picture", "Color", "HDR", "Gaming", "GamePlus", "OLED Care", "Spatial", "System", "PIP", "OSD", "Info"];
 
 /// Port of `Utils.GetProductLine`: decides which picture-mode table applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,6 +51,19 @@ pub fn is_oled(model: &str) -> bool {
     }
     let gaming = matches!(m.get(..2), Some("vg" | "pg" | "xg"));
     gaming && matches!(m.as_bytes().get(6), Some(b'd' | b'w'))
+}
+
+/// Port of `DisplayVariables.IsDockDevice`: AirVision / ROG XREAL dock exposes `_D` suffix.
+pub fn is_dock(model: &str) -> bool {
+    model.trim().to_ascii_lowercase().contains("_d")
+}
+
+/// Port of `Utils.IsSelfCalibrationDevice`: ProArt monitors with a built-in motorised colorimeter & MCU FW.
+pub fn is_self_calibration(model: &str) -> bool {
+    matches!(
+        model.trim().to_ascii_lowercase().as_str(),
+        "pa32dc" | "pa24us" | "pa32ucxr" | "pa32uce" | "pa27ucge"
+    )
 }
 
 /// `VCPAPI.IsASUSVendor`: an ASUS monitor answers VCP 0xEF with a *current* value in this set.
@@ -130,7 +143,7 @@ pub struct Feature {
 }
 
 impl Feature {
-    fn new(key: &'static str, label: &'static str, code: u8, kind: Kind, group: &'static str) -> Feature {
+    pub(crate) fn new(key: &'static str, label: &'static str, code: u8, kind: Kind, group: &'static str) -> Feature {
         Feature {
             key, label, code, kind, group,
             choices: Vec::new(), mask: 0xFFFF, bit: 0, table: Table::Any,
@@ -138,15 +151,15 @@ impl Feature {
         }
     }
 
-    fn slider(key: &'static str, label: &'static str, code: u8, group: &'static str) -> Feature {
+    pub(crate) fn slider(key: &'static str, label: &'static str, code: u8, group: &'static str) -> Feature {
         Feature::new(key, label, code, Kind::Continuous, group)
     }
 
-    fn choose(key: &'static str, label: &'static str, code: u8, group: &'static str, choices: Vec<Choice>) -> Feature {
+    pub(crate) fn choose(key: &'static str, label: &'static str, code: u8, group: &'static str, choices: Vec<Choice>) -> Feature {
         Feature { choices, ..Feature::new(key, label, code, Kind::Enum, group) }
     }
 
-    fn toggle(key: &'static str, label: &'static str, bit: u16, group: &'static str) -> Feature {
+    pub(crate) fn toggle(key: &'static str, label: &'static str, bit: u16, group: &'static str) -> Feature {
         Feature { bit, table: Table::New, ..Feature::new(key, label, TOGGLES, Kind::Toggle, group) }
     }
 
@@ -195,15 +208,35 @@ impl Feature {
     }
 
     pub fn choice_for(&self, value: u16) -> Option<&Choice> {
-        self.choices.iter().find(|c| c.raw & self.mask == value & self.mask)
+        self.choices
+            .iter()
+            .find(|c| c.raw & self.mask == value & self.mask)
+            .or_else(|| {
+                // ProArt SDR presets may answer with either 0xXXFF or 0xXX00 while HDR sub-modes differ in the low byte.
+                (self.code == 0xE3 && self.key == "mode")
+                    .then(|| self.choices.iter().find(|c| (c.raw >> 8) == (value >> 8)))
+                    .flatten()
+            })
+    }
+
+    /// UI display multiplier matching DisplayWidget Center's per-line slider scaling.
+    pub fn display_scale(&self, line: ProductLine, new_table: bool, max: u16) -> u16 {
+        match (line, self.code) {
+            (ProductLine::MainStream, 0x59 | 0x5A | 0x5B | 0x5D) if max <= 10 => 10,
+            (ProductLine::ProArt, 0x87) if max <= 10 => 10,
+            (ProductLine::ProArt | ProductLine::MainStream, 0xE0) if max <= 5 => 20,
+            (_, 0xE0) if !new_table && max <= 5 => 20,
+            (ProductLine::ProArt, 0xF2) if max > 0 && max < 100 => 10,
+            _ => 1,
+        }
     }
 }
 
-fn c(raw: u16, name: &str, label: &str) -> Choice {
+pub(crate) fn c(raw: u16, name: &str, label: &str) -> Choice {
     Choice { raw, name: name.into(), label: label.into() }
 }
 
-fn choices(list: &[(u16, &str, &str)]) -> Vec<Choice> {
+pub(crate) fn choices(list: &[(u16, &str, &str)]) -> Vec<Choice> {
     list.iter().map(|&(raw, name, label)| c(raw, name, label)).collect()
 }
 
@@ -241,12 +274,23 @@ fn proart_presets() -> Vec<Choice> {
         (0x0A, "dci-p3", "DCI-P3"), (0x0B, "dicom", "DICOM"), (0x0E, "rec709", "Rec.709"),
         (0x16, "user1", "User 1"), (0x17, "user2", "User 2"), (0x1E, "user3", "User 3"),
         (0x1F, "display-p3", "Display P3"), (0x20, "m-model-p3", "M Model P3"),
+        (0x18, "dicom-0", "DICOM 0 cd/m²"), (0x19, "dicom-100", "DICOM 100 cd/m²"),
+        (0x1A, "dicom-300", "DICOM 300 cd/m²"), (0x1B, "dicom-500", "DICOM 500 cd/m²"),
+        (0x1C, "dicom-50", "DICOM 50 cd/m²"), (0x1D, "dicom-auto", "DICOM Auto"),
     ]
     .into_iter()
     .map(|(preset, name, label)| c(preset << 8 | 0xFF, name, label))
     .collect();
     v.extend(choices(&[
-        (0x0F00, "hdr-pq-dci", "HDR PQ DCI"), (0x1000, "hdr-pq-bt2020", "HDR PQ BT.2020"), (0x1400, "hdr-pq", "HDR PQ"),
+        (0x0F00, "hdr-pq-dci", "HDR PQ DCI Optimized"),
+        (0x0F01, "hdr-pq-dci-clip", "HDR PQ DCI Clip"),
+        (0x0F02, "hdr-pq-dci-basic", "HDR PQ DCI Basic"),
+        (0x1000, "hdr-pq-bt2020", "HDR PQ BT.2020 Optimized"),
+        (0x1001, "hdr-pq-bt2020-clip", "HDR PQ BT.2020 Clip"),
+        (0x1002, "hdr-pq-bt2020-basic", "HDR PQ BT.2020 Basic"),
+        (0x1400, "hdr-pq", "HDR PQ Optimized"),
+        (0x1401, "hdr-pq-clip", "HDR PQ Clip"),
+        (0x1402, "hdr-pq-basic", "HDR PQ Basic"),
         (0x1303, "dolby-dark", "Dolby Vision Dark"), (0x1304, "dolby-bright", "Dolby Vision Bright"),
         (0x11FF, "hdr-hlg-bt2100", "HDR HLG BT.2100"), (0x12FF, "hdr-hlg-dci", "HDR HLG DCI"),
     ]));
@@ -285,6 +329,7 @@ fn hdr_modes() -> Vec<Choice> {
         (0x0205, "dolby-bright", "Dolby Vision Bright"),
         (0x0206, "dolby-dark", "Dolby Vision Dark"),
         (0x0207, "dolby-gaming", "Dolby Vision Gaming"),
+        (0x0208, "dolby-software", "Dolby Vision Software"),
     ])
 }
 
@@ -317,6 +362,7 @@ fn inputs() -> &'static [(u16, &'static str, &'static str)] {
         (0x11, "hdmi1", "HDMI 1"), (0x12, "hdmi2", "HDMI 2"), (0x13, "hdmi3", "HDMI 3"), (0x14, "hdmi4", "HDMI 4"),
         (0x15, "tb1", "Thunderbolt 1"), (0x16, "tb2", "Thunderbolt 2"), (0x17, "tb3", "Thunderbolt 3"), (0x18, "tb4", "Thunderbolt 4"),
         (0x1A, "usbc1", "USB-C 1"), (0x1B, "usbc2", "USB-C 2"), (0x1C, "usbc3", "USB-C 3"), (0x1D, "usbc4", "USB-C 4"),
+        (0x1E, "sdi1", "SDI 1"), (0x1F, "sdi2", "SDI 2"),
     ]
 }
 
@@ -370,6 +416,7 @@ fn shortcut_fns(line: ProductLine) -> Vec<(u16, &'static str, &'static str)> {
             (8, "hdr", "HDR"), (9, "blue-light", "Blue Light Filter"), (10, "color-temp", "Color Temp"), (11, "volume", "Volume"),
             (12, "kvm", "KVM"), (13, "smart-kvm", "Smart KVM"), (14, "frame-boost", "Frame-rate Boost"),
             (15, "pixel-cleaning", "Pixel Cleaning"),
+            (16, "custom1", "Customized Settings 1"), (17, "custom2", "Customized Settings 2"),
         ],
     });
     v
@@ -428,12 +475,20 @@ pub fn all(model: &str) -> Vec<Feature> {
         Feature::choose("power", "Power", 0xD6, "System", choices(&[(1, "on", "On"), (4, "standby", "Standby"), (5, "off", "Off")]))
             .forced("The monitor may stop answering until you press its power button."),
         Feature::info("battery", "Battery (%)", 0xD5, "System"),
-        Feature::info("pd-in", "USB-C Power In", 0xD8, "System"),
-        Feature::info("pd-out", "USB-C Power Out", 0xD9, "System"),
+        if line == ProductLine::Portable {
+            Feature::slider("pd-in", "USB-C Power In", 0xD8, "System")
+        } else {
+            Feature::info("pd-in", "USB-C Power In", 0xD8, "System")
+        },
+        if line == ProductLine::Portable {
+            Feature::slider("pd-out", "USB-C Power Out", 0xD9, "System")
+        } else {
+            Feature::info("pd-out", "USB-C Power Out", 0xD9, "System")
+        },
 
         // ---- ASUS private (gated on the 0xEF vendor code) ----
         if proart {
-            Feature::choose("mode", "Preset", 0xE3, "Picture", proart_presets()).mask(0xFF00)
+            Feature::choose("mode", "Preset", 0xE3, "Picture", proart_presets())
         } else {
             Feature::choose("mode", if line == ProductLine::Gaming { "GameVisual" } else { "Splendid" }, MODE, "Picture", modes(line)).mask(0x00FF)
         },
@@ -447,20 +502,33 @@ pub fn all(model: &str) -> Vec<Feature> {
         Feature::choose("timer", "Timer", 0xE4, "GamePlus", choices(&[
             (0, "off", "Off"), (1, "30", "30 min"), (2, "40", "40 min"), (3, "50", "50 min"), (4, "60", "60 min"), (5, "90", "90 min"),
         ])),
-        Feature::choose("shadow-boost", "Shadow Boost", 0xE5, "Picture", choices(&[
-            (0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (4, "dynamic", "Dynamic Adjustment"),
-        ])),
+        if proart {
+            Feature::choose("dynamic-dimming", "Dynamic Dimming", 0xE5, "Picture", choices(&[
+                (0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"),
+                (3, "level3", "Level 3"), (4, "level4", "Level 4"), (5, "level5", "Level 5"),
+            ]))
+        } else {
+            Feature::choose("shadow-boost", "Shadow Boost", 0xE5, "Picture", choices(&[
+                (0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (4, "dynamic", "Dynamic Adjustment"),
+            ]))
+        },
         Feature::slider("blue-light", "Blue Light Filter", 0xE6, "Picture"),
         Feature::choose("display-alignment", "Display Alignment", 0xE7, "GamePlus", off_on()),
         Feature::action("gameplus-position", "GamePlus Position", 0xE8, "GamePlus", choices(&[
             (1, "up", "Up"), (2, "down", "Down"), (3, "right", "Right"), (4, "left", "Left"),
         ])).avoid(&[0xFE]),
         Feature::choose("fps-counter", "FPS Counter", 0xEA, "GamePlus", choices(&[(0, "off", "Off"), (1, "number", "Number"), (2, "graph", "Bar Graph")])),
-        Feature::action("osd", "OSD Keys", 0xEB, "OSD", choices(&[
-            (1, "show", "Show"), (0, "close", "Close"), (2, "up", "Up"), (3, "down", "Down"), (5, "left", "Left"),
-            (4, "right", "Right"), (6, "enter", "Enter"), (7, "back", "Back"), (8, "input", "Input"),
-            (9, "quickfit", "QuickFit"), (10, "shortcut1", "Shortcut 1"), (11, "shortcut2", "Shortcut 2"),
-        ])),
+        Feature::action("osd", "OSD Keys", 0xEB, "OSD", {
+            let mut v = choices(&[
+                (1, "show", "Show"), (0, "close", "Close"), (2, "up", "Up"), (3, "down", "Down"), (5, "left", "Left"),
+                (4, "right", "Right"), (6, "enter", "Enter"), (7, "back", "Back"), (8, "input", "Input"),
+                (9, "quickfit", "QuickFit"), (10, "shortcut1", "Shortcut 1"), (11, "shortcut2", "Shortcut 2"),
+            ]);
+            if proart {
+                v.push(c(12, "self-calibration", "Self Calibration"));
+            }
+            v
+        }),
         Feature::action("reset", "Reset Mode", 0xEC, "System", choices(&[(1, "reset", "Reset to defaults")]))
             .forced("Resets every setting of the current mode."),
         Feature::choose("rest-reminder", "Rest Reminder", 0xED, "System", rest_reminder()),
@@ -519,6 +587,10 @@ pub fn all(model: &str) -> Vec<Feature> {
         f.push(Feature::slider("offset-blue", "Blue Offset", 0x70, "Color"));
     }
 
+    if is_dock(&model) {
+        f.extend(crate::airvision::dock_features());
+    }
+
     f.into_iter()
         // ProArt reuses the GamePlus codes (0xE3-0xEA), so those features don't apply there.
         .filter(|f| !(proart && f.group == "GamePlus"))
@@ -573,8 +645,18 @@ mod tests {
         let preset = find("PA32UCXR", "mode");
         assert_eq!(preset.code, 0xE3);
         assert_eq!(name(&preset, 0x05FF).as_deref(), Some("srgb"));
+        assert_eq!(name(&preset, 0x0500).as_deref(), Some("srgb"));
+        assert_eq!(name(&preset, 0x1303).as_deref(), Some("dolby-dark"));
+        assert_eq!(name(&preset, 0x1304).as_deref(), Some("dolby-bright"));
+        assert_eq!(name(&preset, 0x0F01).as_deref(), Some("hdr-pq-dci-clip"));
+        assert_eq!(name(&preset, 0x1A00).as_deref(), Some("dicom-300"));
         assert!(!all("PA32UCXR").iter().any(|f| f.key == "crosshair"), "0xE3 is the preset on ProArt");
+        assert!(!all("PA32UCXR").iter().any(|f| f.key == "shadow-boost"), "0xE5 is Dynamic Dimming on ProArt");
+        assert!(all("PA32UCXR").iter().any(|f| f.key == "dynamic-dimming"));
         assert!(all("PA32UCXR").iter().any(|f| f.key == "input-range"), "E4 is input range on ProArt");
+        assert_eq!(find("PA32UCXR", "pd-in").kind, Kind::Info);
+        assert_eq!(find("MQ149CD", "pd-in").kind, Kind::Continuous);
+        assert!(all("R1_D").iter().any(|f| f.key == "3d-mode"));
     }
 
     #[test]

@@ -1,9 +1,11 @@
+use asusdisplay::hotkeys_config::HotkeyAction;
+
 use crate::worker::MonitorInfo;
 
 #[derive(Debug, Clone)]
 pub enum TrayAction {
     ToggleWindow,
-    ShowWindow(Option<usize>),
+    ShowWindow { monitor: Option<usize>, page: Option<String> },
     SelectMonitor(usize),
     /// `input` as the CLI takes it: a number or a choice name.
     Write { key: &'static str, input: String },
@@ -11,11 +13,13 @@ pub enum TrayAction {
     ApplyProfile(String),
     SetLightBarPower(bool),
     SetLightBarBrightness(u8),
-    #[cfg_attr(not(windows), allow(dead_code))]
+    HotkeyTriggered(HotkeyAction),
+    OsdOperate(u16),
+    #[allow(dead_code)]
     ToggleCrosshair,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[allow(dead_code)]
     CycleFpsCounter,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[allow(dead_code)]
     CycleInput,
     Standby,
     Refresh,

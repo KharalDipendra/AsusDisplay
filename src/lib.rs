@@ -3,15 +3,25 @@
 //! Settings are standard DDC/CI (VESA MCCS) plus ASUS's private VCP codes (0xDC, 0xE0-0xFF),
 //! reverse engineered from ASUS DisplayWidget Center. See `docs/PROTOCOL.md`.
 
+pub mod airvision;
 pub mod appsync;
 mod caps;
+pub mod color_report;
 pub mod daemon_ipc;
+pub mod dial;
 mod features;
+pub mod firmware;
+pub mod hotkeys_config;
+pub mod http;
+pub mod icc;
 pub mod lightbar;
 mod monitor;
+pub mod multiframe;
+pub mod os_controls;
 pub mod profiles;
 pub mod report;
 pub mod schedule;
+pub mod zenscreen;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -60,7 +70,7 @@ impl Default for Options {
     }
 }
 
-/// Every monitor that answers DDC/CI, ASUS first.
+/// Every monitor that answers DDC/CI, ASUS first (skipping ZenScreen Duo `MQ149CD` secondary clone).
 pub fn enumerate(options: &Options) -> Vec<Monitor> {
     #[cfg(target_os = "linux")]
     let mut monitors = linux::enumerate(options);
@@ -70,6 +80,24 @@ pub fn enumerate(options: &Options) -> Vec<Monitor> {
     for m in &mut monitors {
         m.set_use_cache(!options.no_cache);
     }
+    // DisplayManager.cs: MQ149CD ZenScreen Duo exposes two endpoints for one physical device when expanded.
+    let mut seen_mq149_primary = false;
+    monitors.retain_mut(|m| {
+        if !m.model.to_ascii_lowercase().contains("mq149cd") {
+            return true;
+        }
+        if let Ok(v) = m.get_vcp(0xF2)
+            && (v.current >> 8) == 2
+            && v.current != 0x0205
+            && v.current != 254
+        {
+            if seen_mq149_primary {
+                return false;
+            }
+            seen_mq149_primary = true;
+        }
+        true
+    });
     monitors.sort_by_key(|m| (!m.is_asus(), m.id.to_lowercase()));
     monitors
 }

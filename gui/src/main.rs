@@ -7,10 +7,15 @@ mod app;
 mod assets;
 mod autostart;
 mod components;
+mod gamepad;
 mod hotkeys;
+mod i18n;
 mod idle;
 mod ipc;
+mod multiframe_ui;
+mod pages;
 mod settings;
+mod target_mode;
 mod theme;
 mod tray;
 mod worker;
@@ -27,10 +32,9 @@ use crate::tray::{SystemTrayHandle, TrayAction};
 use crate::worker::WorkerCommand;
 
 fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) {
-    let bounds = Bounds::centered(None, size(px(1000.0), px(720.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1060.0), px(740.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        // We draw our own title bar (app::MainView::render_titlebar).
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from("AsusDisplay")),
             appears_transparent: true,
@@ -38,9 +42,8 @@ fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) {
         }),
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("asusdisplay".into()),
-        // Linux only; Windows takes the icon embedded by build.rs.
         icon: Some(Arc::new(assets::app_icon(128))),
-        window_min_size: Some(size(px(760.0), px(520.0))),
+        window_min_size: Some(size(px(820.0), px(540.0))),
         ..Default::default()
     };
     let daemon_for_sync = daemon.clone();
@@ -67,7 +70,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         println!(
-            "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  -p, --page <PAGE>       Open on a specific page (picture, color, gaming, oled-care, inputs, system, profiles, settings)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
+            "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  -p, --page <PAGE>       Open on a specific page (picture, color, gaming, oled-care, spatial, inputs, multiscreen, hotkeys, system, lightbar, proart, zenscreen, profiles, settings)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
             env!("CARGO_PKG_VERSION")
         );
         return;
@@ -85,24 +88,37 @@ fn main() {
         .skip_while(|a| a.as_str() != "--monitor" && a.as_str() != "-m")
         .nth(1)
         .and_then(|v| v.parse::<usize>().ok());
+    let initial_page = args
+        .iter()
+        .skip_while(|a| a.as_str() != "--page" && a.as_str() != "-p")
+        .nth(1)
+        .cloned();
 
-    if !start_in_tray && ipc::try_activate_existing(initial_monitor) {
+    // Always enforce single-instance IPC (even when started with --tray).
+    if ipc::try_activate_existing(initial_monitor, initial_page.as_deref(), !start_in_tray) {
         return;
     }
 
     let initial_settings = settings::load();
+    theme::set_active_theme(initial_settings.theme, asusdisplay::ProductLine::Unknown);
+
     let (worker_handle, worker_rx) = worker::spawn_worker(
         initial_settings.sleep_multiplier,
         initial_settings.auto_rotate,
+        initial_settings.mode_sync,
         initial_settings.idle_dim_minutes,
         initial_settings.idle_dim_level,
+        initial_settings.appsync_poll_ms,
     );
     let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
     let tray_handle = SystemTrayHandle::spawn(tray_tx.clone());
-    let hotkey_mgr = hotkeys::HotkeyManager::new(initial_settings.hotkeys_enabled, tray_tx.clone());
+    let hotkeys_cfg = asusdisplay::hotkeys_config::load_config(initial_settings.hotkeys_enabled);
+    let hotkey_mgr = hotkeys::HotkeyManager::new(hotkeys_cfg.clone(), tray_tx.clone());
+    let gamepad_mgr = gamepad::GamepadManager::new(hotkeys_cfg.gamepad_osd_enabled, tray_tx.clone());
+    let target_mode_mgr = target_mode::TargetModeManager::new();
+    let multiframe_mgr = multiframe_ui::MultiFrameHookManager::new(asusdisplay::multiframe::load_config());
     ipc::spawn_ipc_listener(tray_tx, worker_handle.clone());
 
-    // Bridge blocking mpsc tray/IPC events onto an async_channel for zero-polling GPUI wakeup.
     let (async_tray_tx, async_tray_rx) = async_channel::unbounded::<TrayAction>();
     let _ = std::thread::Builder::new()
         .name("asusdisplay-tray-bridge".into())
@@ -122,6 +138,10 @@ fn main() {
                     worker_handle.clone(),
                     tray_handle,
                     hotkey_mgr,
+                    hotkeys_cfg,
+                    gamepad_mgr,
+                    target_mode_mgr,
+                    multiframe_mgr,
                     initial_settings,
                     !start_in_tray,
                     cx,
@@ -132,7 +152,6 @@ fn main() {
                 open_main_window(cx, daemon.clone());
             }
 
-            // Event-driven worker listener (0ms wakeup latency, zero idle polling).
             let worker_daemon = daemon.clone();
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                 while let Ok(first_ev) = worker_rx.recv().await {
@@ -151,7 +170,6 @@ fn main() {
             })
             .detach();
 
-            // Event-driven tray / single-instance IPC listener.
             let tray_daemon = daemon.clone();
             let shutdown_worker = worker_handle.clone();
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
@@ -175,10 +193,15 @@ fn main() {
                                         open_main_window(cx, tray_daemon.clone());
                                     }
                                 }
-                                TrayAction::ShowWindow(monitor) => {
-                                    if let Some(idx) = monitor {
+                                TrayAction::ShowWindow { monitor, page } => {
+                                    if monitor.is_some() || page.is_some() {
                                         tray_daemon.update(cx, |state, cx| {
-                                            state.handle_tray_action(TrayAction::SelectMonitor(idx), cx);
+                                            if let Some(idx) = monitor {
+                                                state.handle_tray_action(TrayAction::SelectMonitor(idx), cx);
+                                            }
+                                            if let Some(p) = page {
+                                                state.request_page(&p, cx);
+                                            }
                                         });
                                     }
                                     if let Some(win) = cx.windows().first().copied() {
@@ -194,7 +217,7 @@ fn main() {
                                     }
                                 }
                                 TrayAction::Quit => {
-                                    tray_daemon.update(cx, |state, _| state.stop_hotkeys());
+                                    tray_daemon.update(cx, |state, _| state.stop_background_managers());
                                     shutdown_worker.send(WorkerCommand::Shutdown);
                                     ipc::cleanup_ipc_file();
                                     cx.quit();

@@ -28,33 +28,27 @@ It's free and open source, a few MB, with no account and no telemetry.
 
 ## What it can do
 
-- **Brightness and contrast** sliders that change instantly.
-- **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB and the rest, one click away.
-- **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Variable Overdrive, and the
-  GamePlus crosshair, timer and FPS counter.
-- **OLED care** for ROG OLED monitors: panel usage hours, idle dimming (dims without triggering
-  DisplayPort sleep), pixel cleaning, screen move, uniform brightness, logo and taskbar detection,
-  plus quick screen standby from the tray.
-- **Colour:** colour temperature, gamma, red/green/blue gain and saturation.
-- **Input switching** between HDMI, DisplayPort and USB-C, plus KVM, picture-in-picture and a
-  virtual OSD remote on monitors that have them.
-- **Profiles & automation:** save your settings, switch by app (AppSync), or schedule brightness
-  and profiles by time of day.
-- **Tray icon & shortcuts:** close the window and change brightness, GameVisual modes, HDR modes,
-  inputs or profiles from the system tray. Optional global hotkeys on Windows (`Ctrl+Alt+Up/Down`,
-  `C`, `F`, `K`) and scroll-to-dim on Linux.
-- **Several monitors** at once, each in its own tab, with relative brightness sync across displays
-  (keeps per-monitor offsets intact).
-- **ASUS monitor light bars** (Linux and Windows).
+- **Brightness, contrast & Picture Compare:** instant sliders, Same-Model Mode Sync across paired displays, hold-to-compare snapshots, and native OS HDR toggling.
+- **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB, Scenery, ProArt presets (including PQ/HLG & DICOM), and customizable shortcuts.
+- **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Dynamic Dimming, Variable Overdrive, and GamePlus crosshair, timer and FPS counter.
+- **OLED care:** panel usage hours, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil, pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
+- **Colour:** colour temperature, gamma, RGB gain, 6-axis hue/saturation, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
+- **Input switching & Spatial:** HDMI / DisplayPort / USB-C / SDI switching, KVM, picture-in-picture, full virtual OSD remote, plus **AirVision / XREAL R1 Dock** spatial controls.
+- **MultiScreen (MultiFrame):** 13 adaptive snap layouts (including ultrawide 21:9 / 32:9 templates), monitor number badges, and drag-to-snap on Windows.
+- **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (with cursor-monitor targeting and conflict detection), keyboard EZ-OSD navigation (`Windows`/`X11`), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
+- **Profiles & automation:** save, import and export DisplayWidget Center profiles, switch automatically per app (**AppSync** with foreground monitor filtering) or by **Day/Night Schedule**.
+- **Peripherals & portable displays:** dual-zone **ASUS Light Bar** (Front White + Back Aura RGB, 7 presets, AppSync/Schedule/standby auto-off), **ProArt CaliContrO MCA02** USB HID Dial (`0b05:1ce0`), and **ZenScreen** battery / USB-PD charging automation.
+- **Themes, languages & OS tweaks:** 5 UI themes (Rosé Pine, ROG, Standard, ProArt, Auto), 12 UI languages synced with the monitor OSD, OS rotation (including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle, and ASUS CDN **Firmware** update checks.
 
 ## Why AsusDisplay?
 
 | | AsusDisplay | ASUS DisplayWidget Center | Twinkle Tray / ddcutil |
 |---|---|---|---|
 | **OS** | Linux & Windows | Windows only | Windows or Linux |
-| **Footprint** | ~5 MB native Rust (GPUI) | ~600 MB (.NET + PyTorch) | Electron / CLI |
+| **Footprint** | ~8 MB native Rust (GPUI) | ~600 MB (.NET + PyTorch) | Electron / CLI |
 | **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
-| **AppSync, Day/Night Schedule & OLED Idle Dim** | Yes | AppSync only | Schedules / brightness only |
+| **MultiFrame, HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
+| **AppSync, Schedules, OLED Idle Dim & Target Mode** | Yes | No idle dim / schedule | Schedules / brightness only |
 | **Account / Telemetry** | None | Yes | None |
 
 The app asks your monitor what it supports and only shows those settings, so you won't see
@@ -62,20 +56,28 @@ controls your monitor doesn't have.
 
 <table>
   <tr>
-    <td><img src="docs/images/gui-oled.png" alt="OLED Care page showing panel usage hours and OLED protection toggles"></td>
-    <td><img src="docs/images/gui-gaming.png" alt="Gaming page showing Adaptive-Sync / VRR and GamePlus controls"></td>
+    <td><img src="docs/images/gui-oled.png" alt="OLED Care page showing panel usage hours, Target Mode, and OLED protection toggles"></td>
+    <td><img src="docs/images/gui-gaming.png" alt="Gaming page showing Adaptive-Sync / VRR, Overdrive, and GamePlus controls"></td>
   </tr>
   <tr>
-    <td align="center"><em>OLED Care &amp; panel usage hours</em></td>
+    <td align="center"><em>OLED Care &amp; Target Mode</em></td>
     <td align="center"><em>Adaptive-Sync / VRR &amp; GamePlus</em></td>
   </tr>
   <tr>
+    <td><img src="docs/images/gui-multiscreen.png" alt="MultiScreen page showing 13 MultiFrame snap layout templates and Monitor Identify"></td>
+    <td><img src="docs/images/gui-hotkeys.png" alt="HotKeys page showing 21 global shortcuts, conflict detection, and Gamepad EZ-OSD"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>MultiFrame Window Snapping</em></td>
+    <td align="center"><em>Global HotKeys &amp; EZ-OSD</em></td>
+  </tr>
+  <tr>
     <td><img src="docs/images/gui-profiles.png" alt="Profiles page showing Saved Profiles, Day/Night Schedule, and AppSync"></td>
-    <td><img src="docs/images/gui-settings.png" alt="Settings page showing brightness sync, global hotkeys, and DDC/CI timing"></td>
+    <td><img src="docs/images/gui-settings.png" alt="Settings page showing theme, language, brightness sync, idle dimming, and diagnostics"></td>
   </tr>
   <tr>
     <td align="center"><em>Profiles, Day / Night Schedule &amp; AppSync</em></td>
-    <td align="center"><em>Multi-monitor sync, hotkeys &amp; settings</em></td>
+    <td align="center"><em>Themes, Languages &amp; Settings</em></td>
   </tr>
 </table>
 
@@ -102,12 +104,22 @@ it just works. **Copy report** in the app's Settings page copies everything I ne
 
 ## Install
 
-Prebuilt binaries are on the [Releases](../../releases) page once tagged, or you can build from source.
+<!-- DOWNLOAD_LINKS_START -->
+Latest release: **[v0.3.0](https://github.com/KharalDipendra/AsusDisplay/releases/tag/v0.3.0)**
+
+| Platform | Download | Notes |
+|---|---|---|
+| **Windows (Installer)** | [`AsusDisplay-0.3.0-Setup-x86_64.exe`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.0/AsusDisplay-0.3.0-Setup-x86_64.exe) | Recommended for most Windows users |
+| **Windows (Portable)** | [`asusdisplay-v0.3.0-windows-x86_64.zip`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.0/asusdisplay-v0.3.0-windows-x86_64.zip) | GUI + CLI binaries |
+| **Debian / Ubuntu** | [`asusdisplay_0.3.0_amd64.deb`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.0/asusdisplay_0.3.0_amd64.deb) | Sets up `i2c-dev` + udev automatically |
+| **Linux (Tarball)** | [`asusdisplay-v0.3.0-linux-x86_64.tar.gz`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.0/asusdisplay-v0.3.0-linux-x86_64.tar.gz) | Extract & run `./install.sh` |
+<!-- DOWNLOAD_LINKS_END -->
+
+Or browse all releases on [Releases](../../releases), or build from source below.
 
 ### Windows
 
-1. Download `AsusDisplay-*-Setup-x86_64.exe` (installer) or `asusdisplay-*-windows-x86_64.zip`
-   (portable) from [Releases](../../releases).
+1. Download the Windows installer or portable zip above.
 2. Or build from source with [Rust](https://rustup.rs) and Visual Studio Build Tools (**Desktop
    development with C++**):
    ```powershell
@@ -121,15 +133,14 @@ You can keep DisplayWidget Center installed, just don't run both at the same tim
 
 ### Linux
 
-**Debian / Ubuntu:** download the `.deb` from [Releases](../../releases) and install it (sets up
-the `i2c-dev` module and udev permissions automatically):
+**Debian / Ubuntu:** download the `.deb` above and install it (sets up the `i2c-dev` module and
+udev permissions automatically):
 
 ```sh
-sudo apt install ./asusdisplay_*_amd64.deb
+sudo apt install ./asusdisplay_0.3.0_amd64.deb
 ```
 
-**Other distros (tarball):** download `asusdisplay-*-linux-x86_64.tar.gz` from
-[Releases](../../releases), extract it, and run `./install.sh`.
+**Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 
 **NixOS:** run directly with `nix run github:KharalDipendra/AsusDisplay` (enable
 `hardware.i2c.enable = true;` for DDC/CI permissions).

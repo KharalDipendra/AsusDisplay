@@ -67,6 +67,14 @@ pub fn idle_duration() -> Option<Duration> {
     {
         return Some(Duration::from_millis(ms));
     }
+    // Wayland systemd-logind IdleSinceHint fallback when session is marked idle.
+    if let Some(s) = run("loginctl", &["show-session", "self", "-p", "IdleHint", "-p", "IdleSinceHintMonotonic"])
+        && s.lines().any(|l| l.trim() == "IdleHint=yes")
+        && let Some(usec) = s.lines().find_map(|l| l.strip_prefix("IdleSinceHintMonotonic=")).and_then(|v| v.trim().parse::<u64>().ok())
+        && usec > 0
+    {
+        return Some(Duration::from_secs(3600));
+    }
     None
 }
 

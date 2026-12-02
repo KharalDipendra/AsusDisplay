@@ -2,7 +2,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ProductLine;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum CachedEntry {
+    Plain(String),
+    WithFw { raw: String, firmware: Option<u16> },
+}
 
 fn cache_path() -> PathBuf {
     crate::config_dir().join("caps_cache.json")
@@ -18,25 +27,42 @@ pub fn cache_key(model: &str, serial: Option<&str>) -> Option<String> {
     Some(format!("{model}::{serial}"))
 }
 
-pub fn load_cached(key: &str) -> Option<String> {
+/// Loads cached capabilities, invalidating the entry if the monitor's VCP `0xFF` firmware changed.
+pub fn load_cached_with_fw(key: &str, current_fw: Option<u16>) -> Option<String> {
     let text = fs::read_to_string(cache_path()).ok()?;
-    let map: BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
-    map.get(key).filter(|s| !s.trim().is_empty()).cloned()
+    let map: BTreeMap<String, CachedEntry> = serde_json::from_str(&text).ok()?;
+    match map.get(key)? {
+        CachedEntry::Plain(s) => (!s.trim().is_empty()).then(|| s.clone()),
+        CachedEntry::WithFw { raw, firmware } => {
+            if raw.trim().is_empty() {
+                return None;
+            }
+            if let (Some(cached_fw), Some(live_fw)) = (firmware, current_fw)
+                && *cached_fw != live_fw
+            {
+                return None;
+            }
+            Some(raw.clone())
+        }
+    }
 }
 
-pub fn save_cached(key: &str, raw: &str) {
+pub fn save_cached_with_fw(key: &str, raw: &str, firmware: Option<u16>) {
     if raw.trim().is_empty() {
         return;
     }
     let path = cache_path();
-    let mut map: BTreeMap<String, String> = fs::read_to_string(&path)
+    let mut map: BTreeMap<String, CachedEntry> = fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    if map.get(key).map(String::as_str) == Some(raw) {
+    if let Some(CachedEntry::WithFw { raw: existing, firmware: existing_fw }) = map.get(key)
+        && existing == raw
+        && *existing_fw == firmware
+    {
         return;
     }
-    map.insert(key.to_string(), raw.to_string());
+    map.insert(key.to_string(), CachedEntry::WithFw { raw: raw.to_string(), firmware });
     if let Ok(json) = serde_json::to_string_pretty(&map) {
         let _ = fs::write(path, json);
     }
@@ -73,6 +99,27 @@ impl Capabilities {
         }
 
         Capabilities { raw: raw.to_string(), vcp }
+    }
+
+    /// Parses ProArt `10(minHex divHex)` luminance mapping parameters if advertised.
+    pub fn brightness_nits_params(&self) -> Option<(u16, u16)> {
+        let vals = self.vcp.get(&0x10)?;
+        (vals.len() == 2).then_some((vals[0], vals[1]))
+    }
+}
+
+/// Converts a ProArt brightness step to display cd/m² nits (`GameVisualPage.StepToBrightnessInNits`).
+pub fn step_to_nits(step: u16, max_step: u16, min_nits: u16, div_nits: u16) -> String {
+    let min_step = 1u16;
+    let div_step = div_nits.saturating_sub(min_nits).saturating_add(1);
+    if step <= min_step {
+        format!("{min_nits} nits")
+    } else if step <= div_step {
+        format!("{} nits", min_nits + (step - 1))
+    } else if max_step > 0 && step == max_step {
+        "Max".to_string()
+    } else {
+        format!("{} nits", div_nits + (step - div_step) * 10)
     }
 }
 
@@ -141,5 +188,15 @@ mod tests {
         assert_eq!(fallback("PA32UCDM"), Some(PROART_WITHOUT_V));
         assert_eq!(fallback("PA279CV"), Some(PROART));
         assert_eq!(fallback("XG27ACDMS"), None);
+    }
+
+    #[test]
+    fn nits_conversion_and_fw_cache_entry() {
+        let caps = Capabilities::parse("(model(PA32UCXR)vcp(10(0A 15E)))");
+        assert_eq!(caps.brightness_nits_params(), Some((10, 350)));
+        assert_eq!(step_to_nits(1, 350, 10, 350), "10 nits");
+        assert_eq!(step_to_nits(10, 350, 10, 350), "19 nits");
+        assert_eq!(step_to_nits(342, 350, 10, 350), "360 nits");
+        assert_eq!(step_to_nits(350, 350, 10, 350), "Max");
     }
 }

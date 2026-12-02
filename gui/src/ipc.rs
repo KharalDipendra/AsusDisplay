@@ -15,9 +15,10 @@ fn daemon_addr_path() -> PathBuf {
     asusdisplay::daemon_ipc::addr_path()
 }
 
-/// Attempts to contact a running instance via `daemon.addr` and ask it to show its window,
-/// optionally switching to a specific monitor tab. Returns `true` if an existing instance answered `OK`.
-pub fn try_activate_existing(monitor: Option<usize>) -> bool {
+/// Attempts to contact a running instance via `daemon.addr` and ask it to show its window
+/// (or keep it hidden if `show` is false, returning `true` to enforce single-instance `--tray`),
+/// optionally switching to a specific monitor tab or page.
+pub fn try_activate_existing(monitor: Option<usize>, page: Option<&str>, show: bool) -> bool {
     let path = daemon_addr_path();
     let Ok(contents) = fs::read_to_string(&path) else {
         return false;
@@ -31,9 +32,18 @@ pub fn try_activate_existing(monitor: Option<usize>) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
 
-    let cmd = match monitor {
-        Some(idx) => format!("SHOW {idx}\n"),
-        None => "SHOW\n".to_string(),
+    let cmd = if !show {
+        "PING\n".to_string()
+    } else {
+        let mut s = "SHOW".to_string();
+        if let Some(idx) = monitor {
+            s.push_str(&format!(" m={idx}"));
+        }
+        if let Some(p) = page.filter(|p| !p.trim().is_empty()) {
+            s.push_str(&format!(" p={}", p.trim()));
+        }
+        s.push('\n');
+        s
     };
     if stream.write_all(cmd.as_bytes()).is_err() {
         return false;
@@ -50,11 +60,27 @@ pub fn try_activate_existing(monitor: Option<usize>) -> bool {
 fn parse_command(line: &str) -> Option<TrayAction> {
     let trimmed = line.trim();
     if trimmed == "SHOW" {
-        return Some(TrayAction::ShowWindow(None));
+        return Some(TrayAction::ShowWindow { monitor: None, page: None });
     }
     if let Some(rest) = trimmed.strip_prefix("SHOW ") {
-        let idx = rest.trim().parse::<usize>().ok()?;
-        return Some(TrayAction::ShowWindow(Some(idx)));
+        let rest = rest.trim();
+        if let Ok(idx) = rest.parse::<usize>() {
+            return Some(TrayAction::ShowWindow { monitor: Some(idx), page: None });
+        }
+        let mut monitor = None;
+        let mut page = None;
+        for tok in rest.split_whitespace() {
+            if let Some(v) = tok.strip_prefix("m=") {
+                monitor = Some(v.parse::<usize>().ok()?);
+            } else if let Some(v) = tok.strip_prefix("p=") {
+                page = Some(v.to_string());
+            } else {
+                return None;
+            }
+        }
+        if monitor.is_some() || page.is_some() {
+            return Some(TrayAction::ShowWindow { monitor, page });
+        }
     }
     None
 }
@@ -111,6 +137,12 @@ pub fn spawn_ipc_listener(action_tx: Sender<TrayAction>, worker: WorkerHandle) {
                     }
                     continue;
                 }
+                if line.trim() == "PING" {
+                    let mut stream = reader.into_inner();
+                    let _ = stream.write_all(b"OK\n");
+                    let _ = stream.flush();
+                    continue;
+                }
                 if let Some(action) = parse_command(&line) {
                     let mut stream = reader.into_inner();
                     let _ = stream.write_all(b"OK\n");
@@ -134,8 +166,20 @@ mod tests {
 
     #[test]
     fn parses_show_commands() {
-        assert!(matches!(parse_command("SHOW\n"), Some(TrayAction::ShowWindow(None))));
-        assert!(matches!(parse_command("SHOW 2\n"), Some(TrayAction::ShowWindow(Some(2)))));
+        assert!(matches!(parse_command("SHOW\n"), Some(TrayAction::ShowWindow { monitor: None, page: None })));
+        assert!(matches!(parse_command("SHOW 2\n"), Some(TrayAction::ShowWindow { monitor: Some(2), page: None })));
+        assert!(matches!(
+            parse_command("SHOW m=1 p=hotkeys\n"),
+            Some(TrayAction::ShowWindow { monitor: Some(1), page: Some(ref p) }) if p == "hotkeys"
+        ));
+        assert!(matches!(
+            parse_command("SHOW m=0 p=multiframe\n"),
+            Some(TrayAction::ShowWindow { monitor: Some(0), page: Some(ref p) }) if p == "multiframe"
+        ));
+        assert!(matches!(
+            parse_command("SHOW p=proart\n"),
+            Some(TrayAction::ShowWindow { monitor: None, page: Some(ref p) }) if p == "proart"
+        ));
         assert!(parse_command("SHOW nope\n").is_none());
         assert!(parse_command("QUIT\n").is_none());
     }

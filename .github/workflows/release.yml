@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.3.0); leave empty to use Cargo.toml version"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -13,8 +18,49 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  meta:
+    name: Resolve release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      should_publish: ${{ steps.resolve.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag and version
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_PUBLISH="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT_TAG="${{ github.event.inputs.tag }}"
+            if [ -n "${INPUT_TAG}" ]; then
+              TAG="${INPUT_TAG}"
+            else
+              CARGO_VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+              TAG="v${CARGO_VER}"
+            fi
+            SHOULD_PUBLISH="true"
+          else
+            CARGO_VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+            TAG="v${CARGO_VER}"
+            SHOULD_PUBLISH="false"
+          fi
+          case "${TAG}" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+          esac
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
+
   build-windows:
     name: Build Windows (x86_64)
+    needs: meta
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +72,23 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Package Windows zip and installer
+      - name: Ensure Inno Setup is installed
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.0.0-dev" }
-          $ver = $tag.TrimStart('v')
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Package Windows zip and installer
+        shell: pwsh
+        env:
+          REL_TAG: ${{ needs.meta.outputs.tag }}
+          REL_VER: ${{ needs.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:REL_TAG
+          $ver = $env:REL_VER
           $stage = "dist\asusdisplay-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target\release\asusdisplay.exe $stage\
@@ -39,9 +97,17 @@ jobs:
           Compress-Archive -Path "$stage\*" -DestinationPath "dist\asusdisplay-$tag-windows-x86_64.zip" -Force
 
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          $isccPath = if ($iscc) { $iscc.Source } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" } else { $null }
-          if ($isccPath) {
-            & $isccPath "/DAppVersion=$ver" packaging\windows\installer.iss
+          $isccPath = if ($iscc) {
+            $iscc.Source
+          } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            throw "Inno Setup compiler (ISCC.exe) not found"
+          }
+          & $isccPath "/DAppVersion=$ver" packaging\windows\installer.iss
+          $installer = "dist\AsusDisplay-$ver-Setup-x86_64.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Expected installer was not produced: $installer"
           }
 
       - uses: actions/upload-artifact@v4
@@ -53,6 +119,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x86_64)
+    needs: meta
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,10 +145,13 @@ jobs:
         run: cargo build --release --workspace
 
       - name: Package Linux tarball and .deb
+        env:
+          REL_TAG: ${{ needs.meta.outputs.tag }}
+          REL_VER: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-v0.0.0-dev}"
-          VER="${TAG#v}"
+          TAG="${REL_TAG}"
+          VER="${REL_VER}"
           mkdir -p dist
 
           # Tarball
@@ -144,8 +214,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, build-windows, build-linux]
+    if: needs.meta.outputs.should_publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -160,5 +230,78 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.meta.outputs.tag }}
           generate_release_notes: true
           files: artifacts/*
+
+      - name: Checkout main for download link update
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: repo
+
+      - name: Update download links in README and packaging
+        working-directory: repo
+        env:
+          REL_TAG: ${{ needs.meta.outputs.tag }}
+          REL_VER: ${{ needs.meta.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          tag = os.environ["REL_TAG"]
+          ver = os.environ["REL_VER"]
+          base = f"https://github.com/KharalDipendra/AsusDisplay/releases/download/{tag}"
+
+          block = "\n".join([
+              "<!-- DOWNLOAD_LINKS_START -->",
+              f"Latest release: **[{tag}](https://github.com/KharalDipendra/AsusDisplay/releases/tag/{tag})**",
+              "",
+              "| Platform | Download | Notes |",
+              "|---|---|---|",
+              f"| **Windows (Installer)** | [`AsusDisplay-{ver}-Setup-x86_64.exe`]({base}/AsusDisplay-{ver}-Setup-x86_64.exe) | Recommended for most Windows users |",
+              f"| **Windows (Portable)** | [`asusdisplay-{tag}-windows-x86_64.zip`]({base}/asusdisplay-{tag}-windows-x86_64.zip) | GUI + CLI binaries |",
+              f"| **Debian / Ubuntu** | [`asusdisplay_{ver}_amd64.deb`]({base}/asusdisplay_{ver}_amd64.deb) | Sets up `i2c-dev` + udev automatically |",
+              f"| **Linux (Tarball)** | [`asusdisplay-{tag}-linux-x86_64.tar.gz`]({base}/asusdisplay-{tag}-linux-x86_64.tar.gz) | Extract & run `./install.sh` |",
+              "<!-- DOWNLOAD_LINKS_END -->",
+          ])
+
+          readme_path = pathlib.Path("README.md")
+          readme = readme_path.read_text(encoding="utf-8")
+          readme, count = re.subn(
+              r"<!-- DOWNLOAD_LINKS_START -->.*?<!-- DOWNLOAD_LINKS_END -->",
+              block,
+              readme,
+              flags=re.S,
+          )
+          if count == 0:
+              raise SystemExit("Missing DOWNLOAD_LINKS markers in README.md")
+          readme = re.sub(r"asusdisplay_[0-9A-Za-z._-]+_amd64\.deb", f"asusdisplay_{ver}_amd64.deb", readme)
+          readme_path.write_text(readme, encoding="utf-8")
+
+          pkgbuild_path = pathlib.Path("packaging/aur/PKGBUILD")
+          pkgbuild = pkgbuild_path.read_text(encoding="utf-8")
+          pkgbuild = re.sub(r"(?m)^pkgver=.*$", f"pkgver={ver}", pkgbuild)
+          pkgbuild_path.write_text(pkgbuild, encoding="utf-8")
+
+          flake_path = pathlib.Path("flake.nix")
+          flake = flake_path.read_text(encoding="utf-8")
+          flake = re.sub(r'(?m)^(\s*version\s*=\s*)"[^"]*";', rf'\1"{ver}";', flake, count=1)
+          flake_path.write_text(flake, encoding="utf-8")
+
+          iss_path = pathlib.Path("packaging/windows/installer.iss")
+          iss = iss_path.read_text(encoding="utf-8")
+          iss = re.sub(r'(?m)^(\s*#define\s+AppVersion\s+)"[^"]*"', rf'\1"{ver}"', iss)
+          iss_path.write_text(iss, encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add README.md packaging/aur/PKGBUILD flake.nix packaging/windows/installer.iss
+            git commit -m "Update download links for ${REL_TAG} [skip ci]"
+            git push origin HEAD:main
+          fi

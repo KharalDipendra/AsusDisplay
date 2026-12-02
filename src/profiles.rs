@@ -109,11 +109,45 @@ pub fn delete_profile(name: &str) -> Result<()> {
     fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Official DisplayWidget Center 1.4.1.0 export JSON schema (`ImportExportJsonData`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DwcExportJson {
+    #[serde(rename = "ModelName", default)]
+    pub model_name: String,
+    #[serde(rename = "ProductLine", default)]
+    pub product_line: String,
+    #[serde(rename = "DisplayMode", default)]
+    pub display_mode: String,
+    #[serde(default)]
+    pub vcp: BTreeMap<String, String>,
+}
+
 pub fn export_profile(profile: &MonitorProfile, path: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let json = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Exports a profile using DisplayWidget Center 1.4.1.0's native JSON format.
+pub fn export_dwc_profile(profile: &MonitorProfile, product_line: crate::ProductLine, path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut vcp = BTreeMap::new();
+    for (k, v) in &profile.vcp_values {
+        if let Some(code) = parse_vcp_code(k) {
+            vcp.insert(format!("{code:02X}"), v.to_string());
+        }
+    }
+    let doc = DwcExportJson {
+        model_name: profile.model.clone(),
+        product_line: format!("{product_line:?}"),
+        display_mode: profile.name.clone(),
+        vcp,
+    };
+    let json = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
     fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -131,6 +165,16 @@ pub fn import_profile(path: &Path) -> Result<MonitorProfile> {
     Ok(profile)
 }
 
+fn json_val_to_i64(value: &serde_json::Value) -> Option<i64> {
+    if let Some(n) = value.as_i64() {
+        return Some(n);
+    }
+    if let Some(s) = value.as_str() {
+        return crate::parse_number(s);
+    }
+    None
+}
+
 fn parse_imported_profile(text: &str, fallback_name: &str) -> Result<MonitorProfile> {
     if let Ok(mut profile) = serde_json::from_str::<MonitorProfile>(text) {
         if profile.name.trim().is_empty() {
@@ -145,18 +189,26 @@ fn parse_imported_profile(text: &str, fallback_name: &str) -> Result<MonitorProf
     let mut vcp_values = BTreeMap::new();
     let mut asus_compat = BTreeMap::new();
     let mut model = String::from("ASUS");
+    let mut name = fallback_name.to_string();
 
-    for (key, value) in &map {
-        if key.eq_ignore_ascii_case("model") {
-            if let Some(s) = value.as_str().filter(|s| !s.trim().is_empty()) {
-                model = s.trim().to_string();
-            }
-            continue;
-        }
+    if let Some(m) = map.get("ModelName").or_else(|| map.get("model")).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        model = m.trim().to_string();
+    }
+    if let Some(dm) = map.get("DisplayMode").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        name = sanitize_profile_name(dm);
+    }
+
+    // DWC 1.4.1.0 nested `{ "ModelName": ..., "vcp": { "DC": "4", "10": "80" } }`
+    let source_map: BTreeMap<String, serde_json::Value> = match map.get("vcp").and_then(|v| v.as_object()) {
+        Some(obj) => obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        None => map,
+    };
+
+    for (key, value) in &source_map {
         let Some(code) = parse_vcp_code(key) else {
             continue;
         };
-        let Some(num) = value.as_i64() else {
+        let Some(num) = json_val_to_i64(value) else {
             continue;
         };
         let hex = format!("0x{code:02X}");
@@ -172,12 +224,7 @@ fn parse_imported_profile(text: &str, fallback_name: &str) -> Result<MonitorProf
         return Err("no VCP values found in profile JSON".into());
     }
 
-    Ok(MonitorProfile {
-        name: fallback_name.to_string(),
-        model,
-        vcp_values,
-        asus_compat,
-    })
+    Ok(MonitorProfile { name, model, vcp_values, asus_compat })
 }
 
 pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> {
@@ -257,8 +304,19 @@ pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usiz
 
     let mut applied = 0usize;
 
-    // ASUS firmware resets brightness/contrast/RGB registers on picture-mode changes (0xDC).
-    if let Some(mode) = parsed.remove(&0xDC) {
+    // ASUS firmware resets brightness/contrast/RGB registers on picture-mode changes (0xDC, or 0xE3 on ProArt).
+    if mon.product_line() == crate::ProductLine::ProArt {
+        if let Some(preset) = parsed.remove(&0xE3) {
+            let changed = mon.get_vcp(0xE3).ok().map(|v| v.current) != Some(preset);
+            if matches!(preset, 0x11FF | 0x12FF) {
+                mon.set_vcp(0xE3, preset & 0xFF00)?;
+                sleep(Duration::from_millis(100));
+            }
+            mon.set_vcp(0xE3, preset)?;
+            applied += 1;
+            sleep(Duration::from_millis(if changed { 1000 } else { 150 }));
+        }
+    } else if let Some(mode) = parsed.remove(&0xDC) {
         let changed = mon.get_vcp(0xDC).ok().map(|v| v.current) != Some(mode);
         mon.set_vcp(0xDC, mode)?;
         applied += 1;
@@ -271,6 +329,10 @@ pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usiz
         applied += 1;
     }
 
+    let saved_brightness = parsed.get(&0x10).copied();
+    let saved_blue = parsed.get(&0x1A).copied();
+    let wrote_blf = parsed.contains_key(&0xE6);
+
     for (code, value) in parsed {
         let safe_val = if code == 0xFD {
             value & !PIXEL_CLEANING_BIT
@@ -279,6 +341,20 @@ pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usiz
         };
         mon.set_vcp(code, safe_val)?;
         applied += 1;
+    }
+
+    // DWC `ReImportBLFInteractiveSettingsFromDictionary`: BLF adjusts Brightness/Blue Gain,
+    // so re-apply those two values after 0xE6 settles.
+    if wrote_blf && (saved_brightness.is_some() || saved_blue.is_some()) {
+        sleep(Duration::from_millis(150));
+        if let Some(b) = saved_brightness {
+            mon.set_vcp(0x10, b)?;
+            applied += 1;
+        }
+        if let Some(blue) = saved_blue {
+            mon.set_vcp(0x1A, blue)?;
+            applied += 1;
+        }
     }
 
     Ok(applied)
@@ -431,5 +507,22 @@ mod tests {
         assert!(!recorded.iter().any(|&(c, _)| matches!(c, 0x04 | 0xD6 | 0xE2 | 0xEC)));
         let fd_write = recorded.iter().find(|&&(c, _)| c == 0xFD).unwrap();
         assert_eq!(fd_write.1 & PIXEL_CLEANING_BIT, 0, "pixel cleaning bit must be masked off");
+    }
+
+    #[test]
+    fn import_dwc_nested_json() {
+        let dwc = r#"{
+            "ModelName": "PA32UCXR",
+            "ProductLine": "ProArt",
+            "DisplayMode": "sRGB",
+            "vcp": { "E3": "1535", "10": "40", "E6": "2", "1A": "48" }
+        }"#;
+        let profile = parse_imported_profile(dwc, "fallback").unwrap();
+        assert_eq!(profile.model, "PA32UCXR");
+        assert_eq!(profile.name, "sRGB");
+        assert_eq!(profile.vcp_values.get("0xE3"), Some(&1535));
+        assert_eq!(profile.vcp_values.get("0x10"), Some(&40));
+        assert_eq!(profile.vcp_values.get("0xE6"), Some(&2));
+        assert_eq!(profile.vcp_values.get("0x1A"), Some(&48));
     }
 }
