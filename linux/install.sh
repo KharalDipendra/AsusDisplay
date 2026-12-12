@@ -34,7 +34,16 @@ echo "Configuring i2c-dev module and udev rules..."
 $SUDO install -Dm644 "$ROOT/linux/i2c-dev.conf" /etc/modules-load.d/i2c-dev.conf
 $SUDO install -Dm644 "$ROOT/linux/60-asusdisplay-i2c.rules" /etc/udev/rules.d/60-asusdisplay-i2c.rules
 $SUDO modprobe i2c-dev 2>/dev/null || true
-$SUDO udevadm control --reload 2>/dev/null || true
-$SUDO udevadm trigger 2>/dev/null || true
+if command -v udevadm >/dev/null 2>&1; then
+    $SUDO udevadm control --reload-rules 2>/dev/null || true
+    $SUDO udevadm trigger --subsystem-match=i2c-dev --action=change 2>/dev/null || true
+    $SUDO udevadm trigger --subsystem-match=hidraw --action=change 2>/dev/null || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    $SUDO update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    $SUDO gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+fi
 
 echo "Done. Launch AsusDisplay from your app menu or run 'asusdisplay-gui'."

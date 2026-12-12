@@ -20,6 +20,7 @@ mod theme;
 mod tray;
 mod worker;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use gpui::{
@@ -31,7 +32,7 @@ use crate::app::{DaemonState, MainView};
 use crate::tray::{SystemTrayHandle, TrayAction};
 use crate::worker::WorkerCommand;
 
-fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) {
+fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) -> bool {
     let bounds = Bounds::centered(None, size(px(1060.0), px(740.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -47,23 +48,34 @@ fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) {
         ..Default::default()
     };
     let daemon_for_sync = daemon.clone();
-    if let Ok(win) = cx.open_window(options, |window, cx| {
+    match cx.open_window(options, |window, cx| {
         cx.new(|cx| MainView::new(daemon, window, cx))
     }) {
-        daemon_for_sync.update(cx, |state, _| {
-            state.sync_window_visible(true);
-        });
-        let daemon_on_close = daemon_for_sync.clone();
-        let _ = win.update(cx, |_, window, cx| {
-            window.on_window_should_close(cx, move |_, cx| {
-                daemon_on_close.update(cx, |state, _| {
-                    state.sync_window_visible(false);
-                });
-                true
+        Ok(win) => {
+            daemon_for_sync.update(cx, |state, _| {
+                state.sync_window_visible(true);
             });
-        });
+            let daemon_on_close = daemon_for_sync.clone();
+            let _ = win.update(cx, |_, window, cx| {
+                window.on_window_should_close(cx, move |_, cx| {
+                    daemon_on_close.update(cx, |state, _| {
+                        state.sync_window_visible(false);
+                    });
+                    true
+                });
+            });
+            cx.activate(true);
+            true
+        }
+        Err(err) => {
+            eprintln!("asusdisplay-gui: failed to open window: {err:#}");
+            #[cfg(target_os = "linux")]
+            eprintln!(
+                "hint: check Vulkan/OpenGL drivers (e.g. mesa-vulkan-drivers). On Wayland issues try 'WAYLAND_DISPLAY= asusdisplay-gui', or in a VM try 'ZED_ALLOW_EMULATED_GPU=1'."
+            );
+            false
+        }
     }
-    cx.activate(true);
 }
 
 fn main() {
@@ -130,6 +142,9 @@ fn main() {
             }
         });
 
+    let startup_failed = Arc::new(AtomicBool::new(false));
+    let startup_failed_inner = Arc::clone(&startup_failed);
+
     gpui_platform::application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -148,8 +163,13 @@ fn main() {
                 )
             });
 
-            if !start_in_tray {
-                open_main_window(cx, daemon.clone());
+            if !start_in_tray && !open_main_window(cx, daemon.clone()) {
+                startup_failed_inner.store(true, Ordering::Release);
+                daemon.update(cx, |state, _| state.stop_background_managers());
+                worker_handle.send(WorkerCommand::Shutdown);
+                ipc::cleanup_ipc_file();
+                cx.quit();
+                return;
             }
 
             let worker_daemon = daemon.clone();
@@ -240,4 +260,8 @@ fn main() {
             })
             .detach();
         });
+
+    if startup_failed.load(Ordering::Acquire) {
+        std::process::exit(1);
+    }
 }

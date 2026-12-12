@@ -171,6 +171,7 @@ pub struct DaemonState {
     pub(crate) monitors: Vec<MonitorInfo>,
     pub(crate) active: usize,
     scanning: bool,
+    discovery_hint: Option<String>,
     features: HashMap<usize, Vec<FeatureState>>,
     failed: HashSet<usize>,
     pub(crate) lightbar: Option<LightBarSnapshot>,
@@ -229,6 +230,7 @@ impl DaemonState {
             monitors: Vec::new(),
             active,
             scanning: true,
+            discovery_hint: None,
             features: HashMap::new(),
             failed: HashSet::new(),
             lightbar: None,
@@ -482,10 +484,11 @@ impl DaemonState {
 
     pub(crate) fn handle_worker_event(&mut self, event: WorkerEvent, cx: &mut Context<Self>) {
         match event {
-            WorkerEvent::MonitorsDiscovered { monitors } => {
+            WorkerEvent::MonitorsDiscovered { monitors, hint } => {
                 let previous = self.monitors.get(self.active).map(|m| m.model_name.clone());
                 self.monitors = monitors;
                 self.scanning = false;
+                self.discovery_hint = hint;
                 self.features.clear();
                 self.failed.clear();
                 self.fw_checks.clear();
@@ -505,6 +508,7 @@ impl DaemonState {
             }
             WorkerEvent::MonitorLoaded { index, features } => {
                 self.failed.remove(&index);
+                self.discovery_hint = None;
                 if self.settings.sync_osd_language
                     && index == self.active
                     && let Some(lang_str) = features.iter().find(|f| f.key == "language").and_then(|f| f.selected.as_deref())
@@ -514,8 +518,11 @@ impl DaemonState {
                 }
                 self.features.insert(index, features);
             }
-            WorkerEvent::MonitorFailed { index } => {
+            WorkerEvent::MonitorFailed { index, hint } => {
                 self.failed.insert(index);
+                if hint.is_some() {
+                    self.discovery_hint = hint;
+                }
             }
             WorkerEvent::FeatureUpdated { index, feature } => {
                 if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == feature.key)) {
@@ -2111,21 +2118,21 @@ impl MainView {
             let el = if state.scanning {
                 message("Looking for monitors…".into(), "This takes a few seconds.")
             } else {
-                message(
-                    "No monitors found".into(),
+                let body = state.discovery_hint.as_deref().unwrap_or(
                     "Make sure DDC/CI is turned on in your monitor's menu (usually under System Setup), then rescan.",
-                )
-                .child(div().pt(px(8.)).child(rescan()))
+                );
+                message("No monitors found".into(), body)
+                    .child(div().pt(px(8.)).child(rescan()))
             };
             return Some(el.into_any_element());
         }
         if state.failed.contains(&state.active) {
             let model = &state.monitors[state.active].model_name;
-            let el = message(
-                format!("Can't reach {model}"),
+            let body = state.discovery_hint.as_deref().unwrap_or(
                 "It stopped answering, which can happen after a graphics driver restart or a cable change. Check that DDC/CI is on in the monitor's menu, then rescan.",
-            )
-            .child(div().pt(px(8.)).child(rescan()));
+            );
+            let el = message(format!("Can't reach {model}"), body)
+                .child(div().pt(px(8.)).child(rescan()));
             return Some(el.into_any_element());
         }
         if !state.features.contains_key(&state.active) {

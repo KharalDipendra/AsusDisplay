@@ -108,8 +108,18 @@ Waybar custom module example:
 - **Linux, nothing found with the NVIDIA proprietary driver:** add
   `options nvidia NVreg_RegistryDwords=RMUseSwI2c=0x01;RMI2cSpeed=100` to
   `/etc/modprobe.d/nvidia-i2c.conf` and reboot.
-- **Linux, permission denied:** the udev rule in the README grants the logged-in user access to GPU
-  I2C buses only. If you already run `ddcutil`, its rule does the same.
+- **Linux, permission denied:** the udev rule in `linux/60-asusdisplay-i2c.rules` grants the
+  logged-in user access to GPU I2C buses and ASUS USB HID accessories (Light Bar / ProArt Dial).
+  The `.deb` and `./install.sh` install it automatically; AppImage users can run
+  `./AsusDisplay-*.AppImage --setup-udev` once. If you already run `ddcutil`, its rule covers I2C
+  as well.
+- **Linux, `EBUSY` / bus busy:** another DDC tool or the `ddcci` kernel module (`ddcci-dkms`) is
+  holding the monitor's I2C address. Close other DDC apps or unload `ddcci` (`sudo modprobe -r ddcci`).
+- **Linux, window won't open / graphics errors:** AsusDisplay renders with Vulkan (falling back to
+  OpenGL). Make sure Vulkan drivers are installed (`mesa-vulkan-drivers` on AMD/Intel, or your
+  NVIDIA driver). On Wayland issues try `WAYLAND_DISPLAY= asusdisplay-gui` (X11 fallback); on
+  hybrid-GPU laptops try `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json`; inside a VM
+  try `ZED_ALLOW_EMULATED_GPU=1`.
 - **Reads fail now and then:** some monitors need more time between commands. Try `--sleep-mult 2`.
 
 ## Adding your device

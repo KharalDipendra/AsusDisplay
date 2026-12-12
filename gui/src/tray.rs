@@ -96,19 +96,23 @@ fn format_tooltip(snapshot: &TrayStateSnapshot) -> String {
 }
 
 /// The 32x32 tray icon in RGBA byte order.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn generate_icon_rgba() -> (u32, u32, Vec<u8>) {
     (32, 32, crate::assets::app_icon(32).into_raw())
 }
 
 /// The tray icon in ARGB32 network byte order (`[a, r, g, b]`) for `ksni`.
 #[cfg(target_os = "linux")]
-fn generate_icon_argb32() -> (i32, i32, Vec<u8>) {
-    let (w, h, mut data) = generate_icon_rgba();
+fn generate_icon_argb32(size: u32) -> ksni::Icon {
+    let mut data = crate::assets::app_icon(size).into_raw();
     for px in data.as_chunks_mut::<4>().0 {
         px.rotate_right(1);
     }
-    (w as i32, h as i32, data)
+    ksni::Icon {
+        width: size as i32,
+        height: size as i32,
+        data,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -141,16 +145,14 @@ mod platform {
         }
 
         fn icon_name(&self) -> String {
-            "asusdisplay".into()
+            // Leave empty so StatusNotifier hosts (Cinnamon XApp, GNOME AppIndicator, KDE, Waybar)
+            // render `icon_pixmap` directly instead of showing a missing-icon placeholder when run
+            // from an AppImage or tarball without a host icon theme entry.
+            String::new()
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let (width, height, data) = generate_icon_argb32();
-            vec![ksni::Icon {
-                width,
-                height,
-                data,
-            }]
+            vec![generate_icon_argb32(32), generate_icon_argb32(64)]
         }
 
         fn tool_tip(&self) -> ksni::ToolTip {

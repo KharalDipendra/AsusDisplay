@@ -70,6 +70,19 @@ impl Default for Options {
     }
 }
 
+/// Returns a platform-specific diagnostic hint when monitors cannot be discovered or reached
+/// (e.g. `i2c-dev` not loaded or `/dev/i2c-*` permission denied on Linux).
+pub fn discovery_hint() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::discovery_hint()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Every monitor that answers DDC/CI, ASUS first (skipping ZenScreen Duo `MQ149CD` secondary clone).
 pub fn enumerate(options: &Options) -> Vec<Monitor> {
     #[cfg(target_os = "linux")]

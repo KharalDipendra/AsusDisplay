@@ -1,0 +1,73 @@
+#!/bin/sh
+set -eu
+
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export PATH="$HERE/usr/bin:$PATH"
+
+# Only load bundled fallback libs when the host doesn't provide them, so we never
+# shadow the host's glibc, Vulkan, Wayland, X11, or fontconfig libraries.
+ensure_fallback_libs() {
+    if [ -d "$HERE/usr/lib/fallback" ]; then
+        if command -v ldd >/dev/null 2>&1; then
+            if ldd "$HERE/usr/bin/asusdisplay-gui" 2>/dev/null | grep -q 'not found'; then
+                export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            fi
+        elif command -v ldconfig >/dev/null 2>&1; then
+            if ! ldconfig -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0'; then
+                export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            fi
+        fi
+    fi
+}
+
+case "${1:-}" in
+    --setup-udev|--setup-permissions)
+        SUDO=""
+        if [ "$(id -u)" -ne 0 ]; then
+            if command -v sudo >/dev/null 2>&1; then
+                SUDO="sudo"
+            elif command -v pkexec >/dev/null 2>&1; then
+                SUDO="pkexec"
+            else
+                echo "error: run as root to install udev rules (neither sudo nor pkexec found)" >&2
+                exit 1
+            fi
+        fi
+
+        # Copy rules out of the FUSE AppImage mount first, since root cannot read
+        # user-mounted FUSE paths without allow_other.
+        TMP_RULES="$(mktemp -d)"
+        trap 'rm -rf "$TMP_RULES"' EXIT
+        cp "$HERE/usr/share/asusdisplay/i2c-dev.conf" "$TMP_RULES/i2c-dev.conf"
+        cp "$HERE/usr/share/asusdisplay/60-asusdisplay-i2c.rules" "$TMP_RULES/60-asusdisplay-i2c.rules"
+        chmod 755 "$TMP_RULES"
+        chmod 644 "$TMP_RULES/i2c-dev.conf" "$TMP_RULES/60-asusdisplay-i2c.rules"
+
+        echo "Installing i2c-dev config and udev rules..."
+        $SUDO sh -eu -c '
+            install -Dm644 "$1" /etc/modules-load.d/i2c-dev.conf
+            install -Dm644 "$2" /etc/udev/rules.d/60-asusdisplay-i2c.rules
+            modprobe i2c-dev 2>/dev/null || true
+            if command -v udevadm >/dev/null 2>&1; then
+                udevadm control --reload-rules 2>/dev/null || true
+                udevadm trigger --subsystem-match=i2c-dev --action=change 2>/dev/null || true
+                udevadm trigger --subsystem-match=hidraw --action=change 2>/dev/null || true
+            fi
+        ' _ "$TMP_RULES/i2c-dev.conf" "$TMP_RULES/60-asusdisplay-i2c.rules"
+        echo "Done. You can now launch AsusDisplay normally."
+        exit 0
+        ;;
+    --cli)
+        shift
+        exec "$HERE/usr/bin/asusdisplay" "$@"
+        ;;
+esac
+
+case "$(basename -- "${ARGV0:-$0}")" in
+    asusdisplay)
+        exec "$HERE/usr/bin/asusdisplay" "$@"
+        ;;
+esac
+
+ensure_fallback_libs
+exec "$HERE/usr/bin/asusdisplay-gui" "$@"

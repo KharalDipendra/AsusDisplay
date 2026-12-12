@@ -37,12 +37,20 @@ pub fn enumerate(options: &Options) -> Vec<Monitor> {
             if read_text(&conn.join("status")) != "connected" {
                 continue;
             }
+            let connector = name_of(&conn).split_once('-').map(|(_, c)| c.to_string());
+            if connector.as_deref().is_some_and(is_internal_connector) {
+                // Built-in laptop panels (eDP/LVDS/DSI) do not speak DDC/CI; claim their buses
+                // so the i2c-dev fallback scan doesn't probe them either.
+                claimed.extend(connector_bus(&conn));
+                claimed.extend(ddc_link_bus(&conn));
+                log(format!("{}: internal panel, skipping", name_of(&conn)));
+                continue;
+            }
             let Some(bus) = connector_bus(&conn) else {
                 log(format!("{}: connected, but no I2C bus", name_of(&conn)));
                 continue;
             };
             let edid = fs::read(conn.join("edid")).ok().and_then(|data| Edid::parse(&data));
-            let connector = name_of(&conn).split_once('-').map(|(_, c)| c.to_string());
             log(format!("{}: i2c-{bus}", name_of(&conn)));
             claimed.extend(ddc_link_bus(&conn));
             buses.insert(bus, (connector, edid));
@@ -99,10 +107,74 @@ fn connector_bus(conn: &Path) -> Option<u32> {
     children(&conn.to_string_lossy()).find_map(|child| parse_bus(&name_of(&child))).or_else(|| ddc_link_bus(conn))
 }
 
+/// Diagnoses common Linux DDC/CI setup issues (missing `i2c-dev` module or `/dev/i2c-*` permissions).
+pub fn discovery_hint() -> Option<String> {
+    let is_appimage = std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+    let i2c_entries: Vec<_> = children("/sys/class/i2c-dev").collect();
+    if i2c_entries.is_empty() {
+        return Some(if is_appimage {
+            "The i2c-dev kernel module isn't loaded. Run the AppImage once with '--setup-udev' (or 'sudo modprobe i2c-dev'), then rescan.".into()
+        } else {
+            "The i2c-dev kernel module isn't loaded. Run 'sudo modprobe i2c-dev' (or install the .deb / run ./install.sh), then rescan.".into()
+        });
+    }
+
+    let mut candidate_buses = Vec::new();
+    for conn in children("/sys/class/drm").filter(|p| name_of(p).starts_with("card") && name_of(p).contains('-')) {
+        if read_text(&conn.join("status")) != "connected" {
+            continue;
+        }
+        let connector = name_of(&conn).split_once('-').map(|(_, c)| c.to_string());
+        if connector.as_deref().is_some_and(is_internal_connector) {
+            continue;
+        }
+        if let Some(bus) = connector_bus(&conn) {
+            candidate_buses.push(bus);
+        }
+    }
+    for dir in &i2c_entries {
+        if let Some(bus) = parse_bus(&name_of(dir))
+            && !candidate_buses.contains(&bus)
+            && is_gpu_adapter(&read_text(&dir.join("name")))
+        {
+            candidate_buses.push(bus);
+        }
+    }
+
+    let mut opened_any = false;
+    let mut permission_denied = false;
+    let mut missing_dev = false;
+    for bus in candidate_buses {
+        match OpenOptions::new().read(true).write(true).open(format!("/dev/i2c-{bus}")) {
+            Ok(_) => opened_any = true,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => permission_denied = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_dev = true,
+            Err(_) => {}
+        }
+    }
+
+    if !opened_any && permission_denied {
+        return Some(if is_appimage {
+            "Permission denied opening /dev/i2c-*. Run the AppImage once in a terminal with '--setup-udev' to install the udev rule, then rescan.".into()
+        } else {
+            "Permission denied opening /dev/i2c-*. Install the udev rule (reinstall the .deb or run ./install.sh), then rescan.".into()
+        });
+    }
+    if !opened_any && missing_dev {
+        return Some("The i2c-dev device nodes (/dev/i2c-*) are missing. Run 'sudo modprobe i2c-dev', then rescan.".into());
+    }
+    None
+}
+
+fn is_internal_connector(connector: &str) -> bool {
+    let lower = connector.to_ascii_lowercase();
+    lower.starts_with("edp") || lower.starts_with("lvds") || lower.starts_with("dsi")
+}
+
 fn is_gpu_adapter(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     let deny = ["smbus", "i801", "piix4", "designware", "synopsys", "spd"];
-    let allow = ["nvidia", "amdgpu", "radeon", "i915", "gmbus", "nouveau", "aux", "dpmst"];
+    let allow = ["nvidia", "amdgpu", "radeon", "i915", "gmbus", "nouveau", "aux", "dpmst", "dpddc"];
     !deny.iter().any(|d| n.contains(d)) && allow.iter().any(|a| n.contains(a))
 }
 
@@ -138,7 +210,13 @@ impl I2c {
         if self.address != Some(address) {
             // SAFETY: plain ioctl on an open fd; I2C_SLAVE takes the address by value.
             if unsafe { libc::ioctl(file.as_raw_fd(), I2C_SLAVE as _, libc::c_ulong::from(address)) } < 0 {
-                return Err(format!("{path}: select 0x{address:02X}: {}", std::io::Error::last_os_error()));
+                let err = std::io::Error::last_os_error();
+                let hint = if err.raw_os_error() == Some(libc::EBUSY) {
+                    " (bus busy: another DDC tool or the ddcci kernel driver is using it)"
+                } else {
+                    ""
+                };
+                return Err(format!("{path}: select 0x{address:02X}: {err}{hint}"));
             }
             self.address = Some(address);
         }
@@ -282,7 +360,17 @@ mod tests {
     fn gpu_adapters_only() {
         assert!(is_gpu_adapter("NVIDIA i2c adapter 1 at 1:00.0"));
         assert!(is_gpu_adapter("AMDGPU DM aux hw bus 2"));
+        assert!(is_gpu_adapter("DPDDC-B"));
         assert!(!is_gpu_adapter("SMBus I801 adapter at efa0"));
         assert!(!is_gpu_adapter("Synopsys DesignWare I2C adapter"));
+    }
+
+    #[test]
+    fn internal_connectors_skipped() {
+        assert!(is_internal_connector("eDP-1"));
+        assert!(is_internal_connector("LVDS-1"));
+        assert!(is_internal_connector("DSI-1"));
+        assert!(!is_internal_connector("DP-1"));
+        assert!(!is_internal_connector("HDMI-A-1"));
     }
 }

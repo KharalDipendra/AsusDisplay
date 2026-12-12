@@ -121,14 +121,27 @@ jobs:
     name: Build Linux (x86_64)
     needs: meta
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            git \
+            build-essential \
             pkg-config \
+            dpkg-dev \
+            binutils \
+            file \
+            xz-utils \
+            zstd \
+            python3 \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
             libwayland-dev \
@@ -137,14 +150,39 @@ jobs:
             libfontconfig1-dev \
             libdbus-1-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust stable toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ubuntu-22.04
 
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Package Linux tarball and .deb
+      - name: Verify glibc compatibility (<= 2.35)
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          max_allowed = (2, 35)
+          for binary in ("target/release/asusdisplay", "target/release/asusdisplay-gui"):
+              out = subprocess.check_output(["readelf", "--version-info", binary], text=True)
+              versions = [tuple(map(int, m)) for m in re.findall(r"GLIBC_(\d+)\.(\d+)", out)]
+              highest = max(versions) if versions else (0, 0)
+              print(f"{binary}: highest GLIBC = {highest[0]}.{highest[1]}")
+              if highest > max_allowed:
+                  sys.exit(
+                      f"ERROR: {binary} requires GLIBC_{highest[0]}.{highest[1]}, "
+                      f"exceeding max {max_allowed[0]}.{max_allowed[1]}"
+                  )
+          PY
+
+      - name: Package Linux tarball, .deb, and AppImage
         env:
           REL_TAG: ${{ needs.meta.outputs.tag }}
           REL_VER: ${{ needs.meta.outputs.version }}
@@ -170,6 +208,7 @@ jobs:
 
           # Debian/Ubuntu .deb package
           DEB="dist/deb"
+          rm -rf "$DEB"
           mkdir -p "$DEB/DEBIAN"
           install -Dm755 target/release/asusdisplay "$DEB/usr/bin/asusdisplay"
           install -Dm755 target/release/asusdisplay-gui "$DEB/usr/bin/asusdisplay-gui"
@@ -178,13 +217,30 @@ jobs:
           install -Dm644 linux/i2c-dev.conf "$DEB/etc/modules-load.d/i2c-dev.conf"
           install -Dm644 linux/60-asusdisplay-i2c.rules "$DEB/usr/lib/udev/rules.d/60-asusdisplay-i2c.rules"
 
+          # Resolve exact shared library dependencies (including libc6 >= version)
+          WORKSPACE="$(pwd)"
+          SHLIBS_TMP="$(mktemp -d)"
+          mkdir -p "$SHLIBS_TMP/debian"
+          cat > "$SHLIBS_TMP/debian/control" <<EOF
+          Source: asusdisplay
+
+          Package: asusdisplay
+          Architecture: amd64
+          EOF
+          SHLIBS_DEPS="$(cd "$SHLIBS_TMP" && dpkg-shlibdeps -O "$WORKSPACE/target/release/asusdisplay" "$WORKSPACE/target/release/asusdisplay-gui")"
+          rm -rf "$SHLIBS_TMP"
+          SHLIBS_DEPS="${SHLIBS_DEPS#shlibs:Depends=}"
+          INSTALLED_SIZE="$(du -sk "$DEB/usr" "$DEB/etc" | awk '{s+=$1} END {print s}')"
+
           cat > "$DEB/DEBIAN/control" <<EOF
           Package: asusdisplay
           Version: ${VER}
           Section: utils
           Priority: optional
           Architecture: amd64
-          Depends: libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1
+          Installed-Size: ${INSTALLED_SIZE}
+          Depends: ${SHLIBS_DEPS}, libvulkan1, libegl1, libwayland-client0, libwayland-egl1
+          Recommends: mesa-vulkan-drivers, curl
           Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
           Homepage: https://github.com/KharalDipendra/AsusDisplay
           Description: Free ASUS DisplayWidget Center alternative for Linux
@@ -197,13 +253,68 @@ jobs:
           set -e
           modprobe i2c-dev 2>/dev/null || true
           if command -v udevadm >/dev/null 2>&1; then
-            udevadm control --reload 2>/dev/null || true
-            udevadm trigger 2>/dev/null || true
+            udevadm control --reload-rules 2>/dev/null || true
+            udevadm trigger --subsystem-match=i2c-dev --action=change 2>/dev/null || true
+            udevadm trigger --subsystem-match=hidraw --action=change 2>/dev/null || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications 2>/dev/null || true
+          fi
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
           fi
           EOF
           chmod 755 "$DEB/DEBIAN/postinst"
 
-          dpkg-deb --build "$DEB" "dist/asusdisplay_${VER}_amd64.deb"
+          cat > "$DEB/DEBIAN/postrm" <<'EOF'
+          #!/bin/sh
+          set -e
+          if command -v udevadm >/dev/null 2>&1; then
+            udevadm control --reload-rules 2>/dev/null || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications 2>/dev/null || true
+          fi
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+          fi
+          EOF
+          chmod 755 "$DEB/DEBIAN/postrm"
+
+          dpkg-deb -Zxz --root-owner-group --build "$DEB" "dist/asusdisplay_${VER}_amd64.deb"
+          dpkg-deb -I "dist/asusdisplay_${VER}_amd64.deb"
+
+          # Portable AppImage (uses static type2-runtime so libfuse2 is not required)
+          APPDIR="dist/AsusDisplay.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/fallback" "$APPDIR/usr/share/asusdisplay"
+          install -Dm755 linux/AppRun "$APPDIR/AppRun"
+          install -Dm644 linux/asusdisplay.desktop "$APPDIR/asusdisplay.desktop"
+          install -Dm644 gui/assets/icon.png "$APPDIR/asusdisplay.png"
+          ln -sf asusdisplay.png "$APPDIR/.DirIcon"
+          install -Dm755 target/release/asusdisplay "$APPDIR/usr/bin/asusdisplay"
+          install -Dm755 target/release/asusdisplay-gui "$APPDIR/usr/bin/asusdisplay-gui"
+          install -Dm644 linux/asusdisplay.desktop "$APPDIR/usr/share/applications/asusdisplay.desktop"
+          install -Dm644 gui/assets/icon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
+          install -Dm644 linux/i2c-dev.conf "$APPDIR/usr/share/asusdisplay/i2c-dev.conf"
+          install -Dm644 linux/60-asusdisplay-i2c.rules "$APPDIR/usr/share/asusdisplay/60-asusdisplay-i2c.rules"
+
+          # Fallback copies of libxkbcommon-x11 + libxcb-xkb for distros that don't preinstall them.
+          # Loaded by AppRun only when missing on the host; host graphics/display libs are never shadowed.
+          cp -L /usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0 "$APPDIR/usr/lib/fallback/libxkbcommon-x11.so.0"
+          cp -L /usr/lib/x86_64-linux-gnu/libxcb-xkb.so.1 "$APPDIR/usr/lib/fallback/libxcb-xkb.so.1"
+
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/runtime-x86_64 \
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool \
+            --runtime-file /tmp/runtime-x86_64 \
+            "$APPDIR" \
+            "dist/AsusDisplay-${VER}-x86_64.AppImage"
+          chmod +x "dist/AsusDisplay-${VER}-x86_64.AppImage"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -211,6 +322,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.deb
+            dist/*.AppImage
 
   publish:
     name: Publish GitHub Release
@@ -265,6 +377,7 @@ jobs:
               f"| **Windows (Installer)** | [`AsusDisplay-{ver}-Setup-x86_64.exe`]({base}/AsusDisplay-{ver}-Setup-x86_64.exe) | Recommended for most Windows users |",
               f"| **Windows (Portable)** | [`asusdisplay-{tag}-windows-x86_64.zip`]({base}/asusdisplay-{tag}-windows-x86_64.zip) | GUI + CLI binaries |",
               f"| **Debian / Ubuntu** | [`asusdisplay_{ver}_amd64.deb`]({base}/asusdisplay_{ver}_amd64.deb) | Sets up `i2c-dev` + udev automatically |",
+              f"| **Linux (AppImage)** | [`AsusDisplay-{ver}-x86_64.AppImage`]({base}/AsusDisplay-{ver}-x86_64.AppImage) | Portable (glibc 2.35+, no `libfuse2` needed) |",
               f"| **Linux (Tarball)** | [`asusdisplay-{tag}-linux-x86_64.tar.gz`]({base}/asusdisplay-{tag}-linux-x86_64.tar.gz) | Extract & run `./install.sh` |",
               "<!-- DOWNLOAD_LINKS_END -->",
           ])
@@ -280,6 +393,7 @@ jobs:
           if count == 0:
               raise SystemExit("Missing DOWNLOAD_LINKS markers in README.md")
           readme = re.sub(r"asusdisplay_[0-9A-Za-z._-]+_amd64\.deb", f"asusdisplay_{ver}_amd64.deb", readme)
+          readme = re.sub(r"AsusDisplay-[0-9A-Za-z._-]+-x86_64\.AppImage", f"AsusDisplay-{ver}-x86_64.AppImage", readme)
           readme_path.write_text(readme, encoding="utf-8")
 
           pkgbuild_path = pathlib.Path("packaging/aur/PKGBUILD")

@@ -11,6 +11,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
       runtimeLibs = with pkgs; [
         vulkan-loader
+        libglvnd
         libxkbcommon
         wayland
         xorg.libxcb
@@ -20,7 +21,7 @@
     {
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "asusdisplay";
-        version = "0.3.0";
+        version = "0.3.1";
         src = ./.;
         cargoLock.lockFile = ./Cargo.lock;
 

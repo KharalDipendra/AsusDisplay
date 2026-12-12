@@ -177,9 +177,9 @@ pub enum WorkerCommand {
 
 #[derive(Debug, Clone)]
 pub enum WorkerEvent {
-    MonitorsDiscovered { monitors: Vec<MonitorInfo> },
+    MonitorsDiscovered { monitors: Vec<MonitorInfo>, hint: Option<String> },
     MonitorLoaded { index: usize, features: Vec<FeatureState> },
-    MonitorFailed { index: usize },
+    MonitorFailed { index: usize, hint: Option<String> },
     FeatureUpdated { index: usize, feature: FeatureState },
     LightBarLoaded { snapshot: Option<LightBarSnapshot> },
     ProfilesUpdated { profiles: Vec<MonitorProfile> },
@@ -369,8 +369,9 @@ impl WorkerState {
         self.loaded.clear();
         self.compare_baselines.clear();
         self.compare_live.clear();
-        let monitors = self.monitors.iter().map(monitor_info).collect();
-        self.emit(WorkerEvent::MonitorsDiscovered { monitors });
+        let monitors: Vec<MonitorInfo> = self.monitors.iter().map(monitor_info).collect();
+        let hint = monitors.is_empty().then(asusdisplay::discovery_hint).flatten();
+        self.emit(WorkerEvent::MonitorsDiscovered { monitors, hint });
     }
 
     fn check_displays(&mut self) {
@@ -393,7 +394,8 @@ impl WorkerState {
         if self.retried.insert(id) {
             self.discover(false);
         } else {
-            self.emit(WorkerEvent::MonitorFailed { index });
+            let hint = asusdisplay::discovery_hint();
+            self.emit(WorkerEvent::MonitorFailed { index, hint });
         }
     }
 

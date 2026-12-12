@@ -1,5 +1,10 @@
 # Let the logged-in user open I2C buses that belong to a graphics card
-# (needed for DDC/CI). Same match as ddcutil's rule: display controller PCI classes only,
+# (needed for DDC/CI). Matches display controller PCI classes only (0x03xxxx:
+# VGA, 3D controller on hybrid/Optimus laptops, display controller),
 # so SMBus / RAM SPD buses stay root-only.
-SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x030000", TAG+="uaccess"
-SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x038000", TAG+="uaccess"
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03*", TAG+="uaccess"
+
+# Let the logged-in user access ASUS USB HID monitor accessories:
+# Monitor Light Bar (0b05:1ac8) and ProArt CaliContrO MCA02 Dial (0b05:1ce0).
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1ac8", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1ce0", TAG+="uaccess"

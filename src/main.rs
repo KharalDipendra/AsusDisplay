@@ -282,7 +282,13 @@ fn run(cli: &Cli) -> Result<()> {
     };
     let mut monitors = asusdisplay::enumerate(&options);
     if monitors.is_empty() {
-        let hint = if cfg!(target_os = "linux") { "Load i2c-dev and install the udev rule (see README), or retry with -v" } else { "check the monitor supports DDC/CI and it's enabled in the OSD" };
+        let hint = asusdisplay::discovery_hint().unwrap_or_else(|| {
+            if cfg!(target_os = "linux") {
+                "Load i2c-dev and install the udev rule (see README), or retry with -v".into()
+            } else {
+                "check the monitor supports DDC/CI and it's enabled in the OSD".into()
+            }
+        });
         return Err(format!("no DDC/CI monitors found. {hint}"));
     }
 
