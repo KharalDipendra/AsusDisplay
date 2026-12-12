@@ -123,6 +123,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
