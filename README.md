@@ -5,7 +5,8 @@
 <h1 align="center">AsusDisplay</h1>
 
 <p align="center">
-  <a href="https://github.com/KharalDipendra/AsusDisplay/releases"><img src="https://img.shields.io/github/v/release/KharalDipendra/AsusDisplay?label=download" alt="Latest release"></a>
+  <a href="https://github.com/KharalDipendra/AsusDisplay/releases"><img src="https://img.shields.io/github/v/release/KharalDipendra/AsusDisplay?label=release" alt="Latest release"></a>
+  <a href="https://github.com/KharalDipendra/AsusDisplay/releases"><img src="https://img.shields.io/github/downloads/KharalDipendra/AsusDisplay/total" alt="Total downloads"></a>
   <a href="https://github.com/KharalDipendra/AsusDisplay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KharalDipendra/AsusDisplay/ci.yml?label=CI" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/KharalDipendra/AsusDisplay" alt="License"></a>
 </p>
