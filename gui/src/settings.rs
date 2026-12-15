@@ -17,6 +17,10 @@ fn default_appsync_poll_ms() -> u64 {
     2000
 }
 
+fn default_auto_check_updates() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GuiSettings {
     #[serde(default)]
@@ -46,6 +50,8 @@ pub struct GuiSettings {
     pub sync_osd_language: bool,
     #[serde(default = "default_appsync_poll_ms")]
     pub appsync_poll_ms: u64,
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for GuiSettings {
@@ -64,6 +70,7 @@ impl Default for GuiSettings {
             ui_language: UiLanguage::default(),
             sync_osd_language: false,
             appsync_poll_ms: default_appsync_poll_ms(),
+            auto_check_updates: default_auto_check_updates(),
         }
     }
 }
@@ -107,6 +114,7 @@ mod tests {
             ui_language: UiLanguage::Ja,
             sync_osd_language: true,
             appsync_poll_ms: 1500,
+            auto_check_updates: false,
         };
         let json = serde_json::to_string(&cfg).unwrap();
         let parsed: GuiSettings = serde_json::from_str(&json).unwrap();

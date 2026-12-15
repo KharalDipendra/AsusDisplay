@@ -40,6 +40,7 @@ asusdisplay profile apply gaming       # restore a saved profile
 asusdisplay profile list               # list saved profiles
 asusdisplay profile export gaming g.json # export profile JSON (compatible with DWC import)
 asusdisplay firmware check             # check ASUS CDN for scalar/MCU updates (--download <dir>)
+asusdisplay update                     # check, verify (SHA-256), and install the latest release (`--check` to only check)
 asusdisplay color-report --out r.html  # fetch ProArt factory calibration report & export HTML/SVG
 asusdisplay icc list                   # list installed .icc / .icm profiles (or `icc install <file>`)
 asusdisplay dial status                # read ProArt CaliContrO MCA02 dial (`dial mode osd`, `dial vibration on`)

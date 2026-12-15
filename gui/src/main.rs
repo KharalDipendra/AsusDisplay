@@ -121,6 +121,7 @@ fn main() {
         initial_settings.idle_dim_minutes,
         initial_settings.idle_dim_level,
         initial_settings.appsync_poll_ms,
+        initial_settings.auto_check_updates,
     );
     let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
     let tray_handle = SystemTrayHandle::spawn(tray_tx.clone());

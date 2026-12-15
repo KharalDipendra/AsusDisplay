@@ -19,6 +19,7 @@ use asusdisplay::multiframe::{self, MultiFrameConfig};
 use asusdisplay::os_controls::{self, DisplayOsInfo, OsThemes};
 use asusdisplay::profiles::{self, MonitorProfile};
 use asusdisplay::schedule::{self, ScheduleConfig};
+use asusdisplay::updater::{self, ApplyOutcome, UpdateInfo};
 use asusdisplay::zenscreen::{self, ZenScreenAction, ZenScreenConfig, ZenScreenController};
 use asusdisplay::{Choice, Feature, Kind, Monitor, Options, ProductLine, Reading};
 
@@ -172,6 +173,9 @@ pub enum WorkerCommand {
     SaveLightBarPreset { name: String },
     ResetLightBarPreset { name: String },
     SaveLightBarAutoConfig { config: LightBarAutoConfig },
+    CheckForUpdate { manual: bool },
+    ApplyUpdate { info: UpdateInfo },
+    SetAutoCheckUpdates { enabled: bool },
     Shutdown,
 }
 
@@ -196,6 +200,11 @@ pub enum WorkerEvent {
     ZenScreenUpdated { config: ZenScreenConfig },
     ReportGenerated { markdown: String },
     CompareStateChanged { index: usize, comparing: bool },
+    UpdateChecked { info: UpdateInfo, manual: bool },
+    UpdateApplying { status: String },
+    UpdateApplyFailed { error: String },
+    UpdateManualRequired { message: String, url: String },
+    UpdateRestarting { message: String },
     StatusMessage { message: String, is_error: bool },
 }
 
@@ -265,10 +274,12 @@ struct WorkerState {
     zenscreen_cfg: ZenScreenConfig,
     zenscreen_ctrl: ZenScreenController,
     multiframe_cfg: MultiFrameConfig,
+    auto_check_updates: bool,
     ev_tx: async_channel::Sender<WorkerEvent>,
 }
 
 impl WorkerState {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         ev_tx: async_channel::Sender<WorkerEvent>,
         sleep_multiplier: f64,
@@ -277,6 +288,7 @@ impl WorkerState {
         idle_dim_minutes: u16,
         idle_dim_level: u16,
         appsync_poll_ms: u64,
+        auto_check_updates: bool,
     ) -> Self {
         let lb_auto = lightbar::load_auto_config();
         let lb_presets = lightbar::load_presets_for(None);
@@ -311,6 +323,7 @@ impl WorkerState {
             zenscreen_cfg: zenscreen::load_config(),
             zenscreen_ctrl: ZenScreenController::default(),
             multiframe_cfg: multiframe::load_config(),
+            auto_check_updates,
             ev_tx,
         }
     }
@@ -348,6 +361,56 @@ impl WorkerState {
         self.refresh_dial();
         self.discover(false);
         self.poll_schedule();
+        if self.auto_check_updates {
+            self.spawn_update_check(false, Some(Duration::from_secs(3)));
+        }
+    }
+
+    fn spawn_update_check(&self, manual: bool, delay: Option<Duration>) {
+        let ev_tx = self.ev_tx.clone();
+        let res = thread::Builder::new().name("asusdisplay-updater".into()).spawn(move || {
+            if let Some(d) = delay {
+                thread::sleep(d);
+            }
+            match updater::check_for_update() {
+                Ok(info) => {
+                    let _ = ev_tx.try_send(WorkerEvent::UpdateChecked { info, manual });
+                }
+                Err(e) if manual => {
+                    let _ = ev_tx.try_send(WorkerEvent::StatusMessage {
+                        message: format!("Update check failed: {e}"),
+                        is_error: true,
+                    });
+                }
+                Err(_) => {}
+            }
+        });
+        if let Err(e) = res
+            && manual
+        {
+            self.emit_status(format!("Update check failed: {e}"), true);
+        }
+    }
+
+    fn spawn_update_apply(&self, info: UpdateInfo) {
+        let ev_tx = self.ev_tx.clone();
+        self.emit(WorkerEvent::UpdateApplying { status: format!("Downloading {}…", info.tag) });
+        let res = thread::Builder::new().name("asusdisplay-updater".into()).spawn(move || {
+            match updater::download_and_apply(&info, true, false) {
+                Ok(ApplyOutcome::Restarting(message)) => {
+                    let _ = ev_tx.try_send(WorkerEvent::UpdateRestarting { message });
+                }
+                Ok(ApplyOutcome::ManualRequired { message, url }) => {
+                    let _ = ev_tx.try_send(WorkerEvent::UpdateManualRequired { message, url });
+                }
+                Err(error) => {
+                    let _ = ev_tx.try_send(WorkerEvent::UpdateApplyFailed { error });
+                }
+            }
+        });
+        if let Err(e) = res {
+            self.emit(WorkerEvent::UpdateApplyFailed { error: e.to_string() });
+        }
     }
 
     fn emit_os_info(&self) {
@@ -1532,6 +1595,7 @@ pub fn spawn_worker(
     idle_dim_minutes: u16,
     idle_dim_level: u16,
     appsync_poll_ms: u64,
+    auto_check_updates: bool,
 ) -> (WorkerHandle, async_channel::Receiver<WorkerEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<WorkerEvent>();
@@ -1545,6 +1609,7 @@ pub fn spawn_worker(
             idle_dim_minutes,
             idle_dim_level,
             appsync_poll_ms,
+            auto_check_updates,
         );
         state.send_initial_state();
 
@@ -1555,6 +1620,7 @@ pub fn spawn_worker(
         let mut last_rotate = Instant::now();
         let mut last_display_check = Instant::now();
         let mut last_peripheral_poll = Instant::now();
+        let mut last_update_check = Instant::now();
 
         loop {
             coalesce(&cmd_rx, &mut pending);
@@ -1811,6 +1877,12 @@ pub fn spawn_worker(
                             Err(e) => state.emit_status(format!("Couldn't save Light Bar automation: {e}"), true),
                         }
                     }
+                    WorkerCommand::CheckForUpdate { manual } => {
+                        last_update_check = Instant::now();
+                        state.spawn_update_check(manual, None);
+                    }
+                    WorkerCommand::ApplyUpdate { info } => state.spawn_update_apply(info),
+                    WorkerCommand::SetAutoCheckUpdates { enabled } => state.auto_check_updates = enabled,
                     WorkerCommand::Shutdown => {
                         state.restore_idle_brightness();
                         break;
@@ -1843,6 +1915,10 @@ pub fn spawn_worker(
                 last_peripheral_poll = Instant::now();
                 state.poll_lightbar_automation();
                 state.poll_zenscreen();
+            }
+            if state.auto_check_updates && last_update_check.elapsed() >= Duration::from_secs(6 * 3600) {
+                last_update_check = Instant::now();
+                state.spawn_update_check(false, None);
             }
             state.poll_dial_linux();
         }

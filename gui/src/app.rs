@@ -19,6 +19,7 @@ use asusdisplay::multiframe::MultiFrameConfig;
 use asusdisplay::os_controls::{DisplayOsInfo, OsThemes};
 use asusdisplay::profiles::MonitorProfile;
 use asusdisplay::schedule::{ScheduleConfig, ScheduleEntry, parse_time};
+use asusdisplay::updater::UpdateInfo;
 use asusdisplay::zenscreen::ZenScreenConfig;
 
 use crate::assets::*;
@@ -196,6 +197,10 @@ pub struct DaemonState {
     status: Option<(String, bool)>,
     status_seq: u64,
     autostart: bool,
+    update_info: Option<UpdateInfo>,
+    update_checking: bool,
+    update_applying: Option<String>,
+    update_dismissed: Option<String>,
 }
 
 impl DaemonState {
@@ -254,6 +259,10 @@ impl DaemonState {
             status: None,
             status_seq: 0,
             autostart: autostart::is_autostart_enabled(),
+            update_info: None,
+            update_checking: false,
+            update_applying: None,
+            update_dismissed: None,
         }
     }
 
@@ -502,6 +511,22 @@ impl DaemonState {
         cx.notify();
     }
 
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if !self.update_checking && self.update_applying.is_none() {
+            self.update_checking = true;
+            self.worker.send(WorkerCommand::CheckForUpdate { manual: true });
+            cx.notify();
+        }
+    }
+
+    fn start_update_apply(&mut self, info: UpdateInfo, cx: &mut Context<Self>) {
+        if self.update_applying.is_none() {
+            self.update_applying = Some(format!("Downloading {}…", info.tag));
+            self.worker.send(WorkerCommand::ApplyUpdate { info });
+            cx.notify();
+        }
+    }
+
     pub(crate) fn handle_worker_event(&mut self, event: WorkerEvent, cx: &mut Context<Self>) {
         match event {
             WorkerEvent::MonitorsDiscovered { monitors, hint } => {
@@ -592,7 +617,44 @@ impl DaemonState {
             WorkerEvent::CompareStateChanged { index, comparing } => {
                 self.comparing.insert(index, comparing);
             }
-            WorkerEvent::StatusMessage { message, is_error } => self.set_status(message, is_error, cx),
+            WorkerEvent::UpdateChecked { info, manual } => {
+                self.update_checking = false;
+                let up_to_date = !info.update_available;
+                let current = info.current_version.clone();
+                if manual && info.update_available {
+                    self.update_dismissed = None;
+                }
+                self.update_info = Some(info);
+                if manual && up_to_date {
+                    self.set_status(format!("AsusDisplay {current} is up to date"), false, cx);
+                }
+            }
+            WorkerEvent::UpdateApplying { status } => {
+                self.update_applying = Some(status);
+            }
+            WorkerEvent::UpdateApplyFailed { error } => {
+                self.update_applying = None;
+                self.set_status(format!("Update failed: {error}"), true, cx);
+            }
+            WorkerEvent::UpdateManualRequired { message, url } => {
+                self.update_applying = None;
+                self.set_status(message, false, cx);
+                cx.open_url(&url);
+            }
+            WorkerEvent::UpdateRestarting { message } => {
+                self.update_applying = Some(message);
+                self.stop_background_managers();
+                self.worker.send(WorkerCommand::Shutdown);
+                crate::ipc::cleanup_ipc_file();
+                cx.quit();
+                return;
+            }
+            WorkerEvent::StatusMessage { message, is_error } => {
+                if is_error && message.starts_with("Update check failed:") {
+                    self.update_checking = false;
+                }
+                self.set_status(message, is_error, cx);
+            }
         }
         self.sync_tray();
         cx.notify();
@@ -2108,6 +2170,50 @@ impl MainView {
             .into_any_element(),
         );
 
+        let auto_updates = state.settings.auto_check_updates;
+        let applying = state.update_applying.is_some();
+        let update_hint = if let Some(status) = &state.update_applying {
+            status.clone()
+        } else if state.update_checking {
+            "Checking…".to_string()
+        } else {
+            match &state.update_info {
+                Some(info) if info.update_available => {
+                    format!("v{} available ({})", info.latest_version.trim_start_matches('v'), info.install_kind.label())
+                }
+                Some(info) => format!("Up to date (v{})", info.current_version.trim_start_matches('v')),
+                None => format!("Current version v{}", env!("CARGO_PKG_VERSION")),
+            }
+        };
+        let mut update_actions = div().flex().flex_shrink_0().items_center().gap(px(6.)).child(button(
+            "update-check-now",
+            "Check now",
+            Variant::Normal,
+            state.update_checking || applying,
+            on_daemon(&self.daemon, |s, cx| s.start_update_check(cx)),
+        ));
+        if let Some(info) = state.update_info.as_ref().filter(|u| u.update_available) {
+            if info.install_kind.can_self_update() && info.asset_url.is_some() {
+                let info_clone = info.clone();
+                update_actions = update_actions.child(button(
+                    "update-settings-apply",
+                    format!("Update to {}", info.tag),
+                    Variant::Primary,
+                    applying,
+                    on_daemon(&self.daemon, move |s, cx| s.start_update_apply(info_clone.clone(), cx)),
+                ));
+            } else {
+                let url = info.release_url.clone();
+                update_actions = update_actions.child(button(
+                    "update-settings-open",
+                    "Open release",
+                    Variant::Primary,
+                    false,
+                    move |_, cx| cx.open_url(&url),
+                ));
+            }
+        }
+
         let help = vec![
             row(
                 "Support report",
@@ -2117,6 +2223,17 @@ impl MainView {
                 })),
             )
             .into_any_element(),
+            row(
+                "Check for updates automatically",
+                hint("Checks GitHub Releases in the background on startup and every 6 hours."),
+                switch("auto-check-updates", auto_updates, false, on_daemon(&self.daemon, move |s, cx| {
+                    let next = !auto_updates;
+                    s.worker.send(WorkerCommand::SetAutoCheckUpdates { enabled: next });
+                    s.update_settings(|cfg| cfg.auto_check_updates = next, cx);
+                })),
+            )
+            .into_any_element(),
+            row("App updates", hint(update_hint), update_actions).into_any_element(),
             row(
                 format!("AsusDisplay {}", env!("CARGO_PKG_VERSION")),
                 hint("Free and open source. A star on GitHub helps other people find it."),
@@ -2169,6 +2286,100 @@ impl MainView {
             return Some(message(format!("Reading settings from {model}…"), "This takes a few seconds the first time.").into_any_element());
         }
         None
+    }
+
+    fn update_banner(&self, state: &DaemonState) -> Option<impl IntoElement> {
+        let info = state.update_info.as_ref().filter(|u| u.update_available)?;
+        if state.update_dismissed.as_deref() == Some(info.tag.as_str()) {
+            return None;
+        }
+        let applying = state.update_applying.is_some();
+        let title = match &state.update_applying {
+            Some(status) => status.clone(),
+            None => format!(
+                "Update available: {} (current v{})",
+                info.tag,
+                info.current_version.trim_start_matches('v')
+            ),
+        };
+        let subtitle = format!("{} installation", info.install_kind.label());
+
+        let primary_btn = if info.install_kind.can_self_update() && info.asset_url.is_some() {
+            let info_clone = info.clone();
+            button(
+                "update-banner-apply",
+                "Update now",
+                Variant::Primary,
+                applying,
+                on_daemon(&self.daemon, move |s, cx| s.start_update_apply(info_clone.clone(), cx)),
+            )
+            .into_any_element()
+        } else {
+            let url = info.release_url.clone();
+            button("update-banner-dl", "Download", Variant::Primary, false, move |_, cx| cx.open_url(&url))
+                .into_any_element()
+        };
+
+        let notes_url = info.release_url.clone();
+        let dismiss_tag = info.tag.clone();
+        let actions = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .child(primary_btn)
+            .child(button("update-banner-notes", "Notes", Variant::Normal, false, move |_, cx| {
+                cx.open_url(&notes_url);
+            }))
+            .child(button(
+                "update-banner-dismiss",
+                "Dismiss",
+                Variant::Normal,
+                applying,
+                on_daemon(&self.daemon, move |s, cx| {
+                    s.update_dismissed = Some(dismiss_tag.clone());
+                    cx.notify();
+                }),
+            ));
+
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .px(px(16.))
+                .py(px(12.))
+                .rounded(px(10.))
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::accent())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(140.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(theme::accent()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text())
+                                        .child(title),
+                                )
+                                .child(div().text_size(px(12.5)).text_color(theme::subtle()).child(subtitle)),
+                        ),
+                )
+                .child(actions),
+        )
     }
 
     fn toast(state: &DaemonState) -> Option<impl IntoElement> {
@@ -2289,6 +2500,7 @@ impl Render for MainView {
                 .flex()
                 .flex_col()
                 .gap(px(24.))
+                .children(self.update_banner(state))
                 .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(self.page.label(lang)))
                 .children(body),
         );

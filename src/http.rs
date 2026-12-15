@@ -5,6 +5,9 @@ use std::path::Path;
 
 use crate::Result;
 
+#[cfg(any(windows, target_os = "linux"))]
+const USER_AGENT: &str = concat!("AsusDisplay/", env!("CARGO_PKG_VERSION"));
+
 #[cfg(any(windows, test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedUrl {
@@ -53,7 +56,11 @@ pub fn head_ok(url: &str, timeout_secs: u32) -> bool {
 }
 
 pub fn get_text(url: &str, timeout_secs: u32) -> Result<String> {
-    let (status, bytes) = platform::request("GET", url, None, &[], timeout_secs)?;
+    get_text_with_headers(url, &[], timeout_secs)
+}
+
+pub fn get_text_with_headers(url: &str, headers: &[(&str, &str)], timeout_secs: u32) -> Result<String> {
+    let (status, bytes) = platform::request("GET", url, None, headers, timeout_secs)?;
     if !(200..300).contains(&status) {
         return Err(format!("HTTP {status} for {url}"));
     }
@@ -89,7 +96,7 @@ mod platform {
 
     use windows_sys::Win32::Networking::WinHttp::*;
 
-    use super::parse_url;
+    use super::{USER_AGENT, parse_url};
     use crate::Result;
 
     fn wide(s: &str) -> Vec<u16> {
@@ -118,7 +125,7 @@ mod platform {
 
         // SAFETY: WinHTTP calls use null-terminated UTF-16 strings and properly checked handles.
         unsafe {
-            let ua = wide("AsusDisplay/0.2");
+            let ua = wide(USER_AGENT);
             let session = Handle(WinHttpOpen(ua.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0));
             if session.0.is_null() {
                 return Err(format!("WinHttpOpen failed: {}", std::io::Error::last_os_error()));
@@ -142,12 +149,13 @@ mod platform {
             let hdr_text: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
             let hdr_w = (!hdr_text.is_empty()).then(|| wide(&hdr_text));
             let hdr_ptr = hdr_w.as_ref().map_or(null(), |w| w.as_ptr());
+            let hdr_len = if hdr_ptr.is_null() { 0 } else { u32::MAX };
             let (body_ptr, body_len) = match body {
                 Some(b) => (b.as_ptr().cast::<c_void>(), b.len() as u32),
                 None => (null(), 0),
             };
 
-            if WinHttpSendRequest(req.0, hdr_ptr, u32::MAX, body_ptr, body_len, body_len, 0) == 0 {
+            if WinHttpSendRequest(req.0, hdr_ptr, hdr_len, body_ptr, body_len, body_len, 0) == 0 {
                 return Err(format!("WinHttpSendRequest failed: {}", std::io::Error::last_os_error()));
             }
             if WinHttpReceiveResponse(req.0, null_mut()) == 0 {
@@ -189,6 +197,7 @@ mod platform {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    use super::USER_AGENT;
     use crate::Result;
 
     pub fn request(
@@ -200,7 +209,12 @@ mod platform {
     ) -> Result<(u16, Vec<u8>)> {
         let marker = "\n__HTTP_STATUS__:";
         let mut cmd = Command::new("curl");
-        cmd.arg("-sS").arg("-L").arg("--max-time").arg(timeout_secs.max(1).to_string());
+        cmd.arg("-sS")
+            .arg("-L")
+            .arg("-A")
+            .arg(USER_AGENT)
+            .arg("--max-time")
+            .arg(timeout_secs.max(1).to_string());
         if method == "HEAD" {
             cmd.arg("-I");
         } else {

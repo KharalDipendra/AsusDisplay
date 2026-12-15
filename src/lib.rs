@@ -21,6 +21,7 @@ pub mod os_controls;
 pub mod profiles;
 pub mod report;
 pub mod schedule;
+pub mod updater;
 pub mod zenscreen;
 
 #[cfg(target_os = "linux")]

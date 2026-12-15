@@ -39,7 +39,7 @@ It's free and open source, a few MB, with no account and no telemetry.
 - **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (with cursor-monitor targeting and conflict detection), keyboard EZ-OSD navigation (`Windows`/`X11`), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
 - **Profiles & automation:** save, import and export DisplayWidget Center profiles, switch automatically per app (**AppSync** with foreground monitor filtering) or by **Day/Night Schedule**.
 - **Peripherals & portable displays:** dual-zone **ASUS Light Bar** (Front White + Back Aura RGB, 7 presets, AppSync/Schedule/standby auto-off), **ProArt CaliContrO MCA02** USB HID Dial (`0b05:1ce0`), and **ZenScreen** battery / USB-PD charging automation.
-- **Themes, languages & OS tweaks:** 5 UI themes (Rosé Pine, ROG, Standard, ProArt, Auto), 12 UI languages synced with the monitor OSD, OS rotation (including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle, and ASUS CDN **Firmware** update checks.
+- **Themes, languages & updates:** 5 UI themes (Rosé Pine, ROG, Standard, ProArt, Auto), 12 UI languages synced with the monitor OSD, OS rotation (including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle, ASUS CDN **Firmware** checks, and built-in **auto-updates** (SHA-256 verified).
 
 ## Why AsusDisplay?
 
@@ -91,6 +91,7 @@ Gaming, ProArt, ZenScreen and the rest of the ASUS range.
 | Monitor | Tested |
 |---|---|
 | ROG Strix XG27ACDMS (QD-OLED) | yes |
+| ROG Swift OLED PG32UCDP (WOLED) | yes |
 | TUF Gaming VG27AQL1A (IPS) | yes |
 | TUF Gaming VG259QM5A (Fast IPS) | yes |
 | Other ASUS monitors | should work, please tell me |
@@ -119,6 +120,8 @@ Latest release: **[v0.3.2](https://github.com/KharalDipendra/AsusDisplay/release
 <!-- DOWNLOAD_LINKS_END -->
 
 Or browse all releases on [Releases](../../releases), or build from source below.
+
+Once installed, AsusDisplay checks GitHub Releases for updates automatically (can be toggled in Settings) and can update itself in-place on Windows (installer or portable) and Linux (AppImage, `.deb`, or tarball), or via `asusdisplay update`.
 
 ### Windows
 

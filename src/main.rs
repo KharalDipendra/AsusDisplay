@@ -120,6 +120,12 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         screen: usize,
     },
+    /// Check for or install AsusDisplay updates from GitHub Releases
+    Update {
+        /// Only check for updates without downloading or installing
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -220,6 +226,7 @@ fn run(cli: &Cli) -> Result<()> {
         Command::Icc { action } => return icc_command(action, cli.json),
         Command::Dial { action } => return dial_command(action, cli.json),
         Command::Snap { layout, zone, screen } => return snap_command(*layout, *zone, *screen, cli.json),
+        Command::Update { check } => return update_command(*check, cli.json),
         Command::Os { action }
             if matches!(
                 action,
@@ -628,7 +635,11 @@ fn command(m: &mut Monitor, cli: &Cli) -> Result<()> {
                 println!("current {0} (0x{0:04X}), max {1} (0x{1:04X})", vcp.current, vcp.max);
             }
         }
-        Command::Lightbar { .. } | Command::Icc { .. } | Command::Dial { .. } | Command::Snap { .. } => {
+        Command::Lightbar { .. }
+        | Command::Icc { .. }
+        | Command::Dial { .. }
+        | Command::Snap { .. }
+        | Command::Update { .. } => {
             unreachable!("handled before selecting monitors")
         }
         Command::Profile { action } => match action {
@@ -922,6 +933,62 @@ fn snap_command(layout: u8, zone: usize, screen: usize, as_json: bool) -> Result
     Ok(())
 }
 
+fn update_command(check: bool, as_json: bool) -> Result<()> {
+    use asusdisplay::updater::{self, ApplyOutcome};
+
+    let info = updater::check_for_update()?;
+    if as_json {
+        if check || !info.update_available {
+            return print_json(&info);
+        }
+        let outcome = updater::download_and_apply(&info, false, true)?;
+        let (applied, message) = match outcome {
+            ApplyOutcome::Restarting(msg) => (true, msg),
+            ApplyOutcome::ManualRequired { message, .. } => (false, message),
+        };
+        return print_json(&json!({
+            "update": info,
+            "applied": applied,
+            "message": message,
+        }));
+    }
+
+    if !info.update_available {
+        println!("AsusDisplay {} is up to date", info.current_version);
+        return Ok(());
+    }
+
+    println!(
+        "Update available: {} -> {} ({})",
+        info.current_version,
+        info.latest_version,
+        info.install_kind.label()
+    );
+    println!("Release: {}", info.release_url);
+
+    if check {
+        return Ok(());
+    }
+
+    if let Some(name) = &info.asset_name {
+        if let Some(size) = info.asset_size {
+            println!("Downloading {name} ({:.1} MB)...", size as f64 / (1024.0 * 1024.0));
+        } else {
+            println!("Downloading {name}...");
+        }
+    }
+    match updater::download_and_apply(&info, false, true)? {
+        ApplyOutcome::Restarting(msg) => println!("{msg}"),
+        ApplyOutcome::ManualRequired { message, url } => {
+            println!("{message}");
+            if !message.contains(&url) {
+                println!("Download: {url}");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn lightbar(action: &LightbarAction, as_json: bool) -> Result<()> {
     use asusdisplay::lightbar::{self, Effect};
 
@@ -1052,6 +1119,12 @@ mod tests {
 
         let cli = Cli::try_parse_from(["asusdisplay", "snap", "7", "2", "--screen", "1"]).unwrap();
         assert!(matches!(cli.command, Command::Snap { layout: 7, zone: 2, screen: 1 }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "update"]).unwrap();
+        assert!(matches!(cli.command, Command::Update { check: false }));
+
+        let cli = Cli::try_parse_from(["asusdisplay", "update", "--check"]).unwrap();
+        assert!(matches!(cli.command, Command::Update { check: true }));
     }
 
     #[test]
