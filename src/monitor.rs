@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -75,27 +75,29 @@ impl Monitor {
     /// Read once per `Monitor`; cached on disk across runs unless disabled, invalidated when FW changes.
     /// Falls back to the strings DisplayWidget Center ships for monitors that don't answer.
     pub fn capabilities(&mut self) -> Result<&Capabilities> {
-        let live_fw = self.use_cache.then(|| self.ddc.get(features::FIRMWARE).ok().map(|v| v.max)).flatten();
-        let (ddc, model, edid, use_cache) = (&mut self.ddc, &self.model, &self.edid, self.use_cache);
-        let caps = self.caps.get_or_insert_with(|| {
-            let key = use_cache
-                .then(|| caps::cache_key(model, edid.as_ref().and_then(|e| e.serial.as_deref())))
+        if self.caps.is_none() {
+            let live_fw = self.use_cache.then(|| self.ddc.get(features::FIRMWARE).ok().map(|v| v.max)).flatten();
+            let key = self
+                .use_cache
+                .then(|| caps::cache_key(&self.model, self.edid.as_ref().and_then(|e| e.serial.as_deref())))
                 .flatten();
-            if let Some(cached) = key.as_deref().and_then(|k| caps::load_cached_with_fw(k, live_fw)) {
-                return Ok(Capabilities::parse(&cached));
-            }
-            let raw = match ddc.capabilities() {
-                Ok(raw) => {
-                    if let Some(k) = &key {
-                        caps::save_cached_with_fw(k, &raw, live_fw);
+            let loaded = if let Some(cached) = key.as_deref().and_then(|k| caps::load_cached_with_fw(k, live_fw)) {
+                Ok(Capabilities::parse(&cached))
+            } else {
+                let raw = match self.ddc.capabilities() {
+                    Ok(raw) => {
+                        if let Some(k) = &key {
+                            caps::save_cached_with_fw(k, &raw, live_fw);
+                        }
+                        Ok(raw)
                     }
-                    Ok(raw)
-                }
-                Err(e) => caps::fallback(model).map(str::to_string).ok_or(e),
+                    Err(e) => caps::fallback(&self.model).map(str::to_string).ok_or(e),
+                };
+                raw.map(|raw| Capabilities::parse(&raw))
             };
-            raw.map(|raw| Capabilities::parse(&raw))
-        });
-        caps.as_ref().map_err(Clone::clone)
+            self.caps = Some(loaded);
+        }
+        self.caps.as_ref().expect("populated above").as_ref().map_err(Clone::clone)
     }
 
     pub fn is_dock(&self) -> bool {
@@ -125,6 +127,12 @@ impl Monitor {
 
     /// Captures readable writable VCP registers for Before/After Compare preview.
     pub fn capture_compare_snapshot(&mut self) -> BTreeMap<u8, u16> {
+        let mut cache = HashMap::new();
+        self.capture_compare_snapshot_cached(&mut cache)
+    }
+
+    /// Like [`Monitor::capture_compare_snapshot`], reusing already-read VCP values in `cache`.
+    pub fn capture_compare_snapshot_cached(&mut self, cache: &mut HashMap<u8, Result<Vcp>>) -> BTreeMap<u8, u16> {
         let mut snap = BTreeMap::new();
         for f in self.features(false) {
             if matches!(f.kind, Kind::Action | Kind::Info) || f.force {
@@ -133,7 +141,7 @@ impl Monitor {
             if matches!(f.code, 0xD6 | 0xEC | 0xE2 | 0xFD) {
                 continue;
             }
-            if let Ok(v) = self.ddc.get(f.code)
+            if let Ok(v) = self.get_vcp_cached(f.code, cache)
                 && !locked(&f, v)
             {
                 snap.insert(f.code, v.current);
@@ -241,11 +249,27 @@ impl Monitor {
         None
     }
 
+    fn get_vcp_cached(&mut self, code: u8, cache: &mut HashMap<u8, Result<Vcp>>) -> Result<Vcp> {
+        if let Some(res) = cache.get(&code) {
+            return res.clone();
+        }
+        let res = self.ddc.get(code);
+        cache.insert(code, res.clone());
+        res
+    }
+
     pub fn read(&mut self, f: &Feature) -> Result<Reading> {
+        let mut cache = HashMap::new();
+        self.read_cached(f, &mut cache)
+    }
+
+    /// Like [`Monitor::read`], reusing already-fetched VCP codes in `cache` during a batch read
+    /// (avoids re-reading `0xFD` across toggles, `0x14` across RGB gains, and packed registers).
+    pub fn read_cached(&mut self, f: &Feature, cache: &mut HashMap<u8, Result<Vcp>>) -> Result<Reading> {
         if f.kind == Kind::Action {
             return Err(format!("{} is write-only", f.key));
         }
-        let vcp = self.ddc.get(f.code)?;
+        let vcp = self.get_vcp_cached(f.code, cache)?;
         let mut reading = describe(f, vcp);
         // ProArt Brightness in Nits (caps `10(minHex divHex)`) and Dock Brightness +1 display.
         if f.code == 0x10 && !reading.unavailable {
@@ -266,7 +290,7 @@ impl Monitor {
         }
         // RGB gains only apply in the User colour-temperature preset (non-ProArt).
         if matches!(f.key, "red" | "green" | "blue") && self.product_line() != ProductLine::ProArt && !reading.unavailable {
-            let user = self.ddc.get(0x14).map(|v| v.current & 0xFF == 0x0B).unwrap_or(true);
+            let user = self.get_vcp_cached(0x14, cache).map(|v| v.current & 0xFF == 0x0B).unwrap_or(true);
             if !user {
                 reading.unavailable = true;
                 reading.text = "set Color Temperature to User".into();
@@ -397,9 +421,10 @@ impl Monitor {
 
         self.ddc.set(f.code, value)?;
 
-        // After a picture-mode change the monitor re-locks controls; let it settle before a re-read.
+        // After a picture-mode change give the monitor a brief beat to apply it before any follow-up
+        // DDC read/write; the GUI polls for slow panels separately.
         if f.code == features::MODE || (f.code == 0xE3 && f.key == "mode") {
-            sleep(Duration::from_millis(1000));
+            sleep(Duration::from_millis(150));
         }
         Ok(())
     }
@@ -631,5 +656,64 @@ mod tests {
         write(&mut pa, "brightness", "25", false).unwrap();
         pa.restore_compare_snapshot(&snap).unwrap();
         assert_eq!(pa.get_vcp(0x10).unwrap().current, 10);
+    }
+
+    #[test]
+    fn capabilities_and_batch_reads_avoid_duplicate_ddc_calls() {
+        use std::sync::{Arc, Mutex};
+
+        struct CountingDdc {
+            values: HashMap<u8, Vcp>,
+            gets: Arc<Mutex<Vec<u8>>>,
+        }
+        impl Ddc for CountingDdc {
+            fn get(&mut self, code: u8) -> Result<Vcp> {
+                self.gets.lock().unwrap().push(code);
+                self.values.get(&code).copied().ok_or_else(|| format!("0x{code:02X} unsupported"))
+            }
+            fn set(&mut self, code: u8, value: u16) -> Result<()> {
+                self.values.get_mut(&code).map(|v| v.current = value).ok_or_else(|| format!("0x{code:02X} unsupported"))
+            }
+            fn capabilities(&mut self) -> Result<String> {
+                Ok(XG27ACDMS.into())
+            }
+        }
+
+        let gets = Arc::new(Mutex::new(Vec::new()));
+        let values: HashMap<u8, Vcp> = [
+            (0x10, 70, 100), (0x14, 0x06, 0x0B), (0x16, 50, 100), (0x18, 50, 100), (0x1A, 50, 100),
+            (0xDC, 4, 10), (0xEF, 0xB1, 0x0217), (0xFD, 0x7869, 0x7879), (0xFF, 0x30, 102),
+        ]
+        .into_iter()
+        .map(|(c, cur, max)| (c, Vcp { current: cur, max }))
+        .collect();
+        let edid = Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None };
+        let mut m = Monitor::new(
+            Box::new(CountingDdc { values, gets: Arc::clone(&gets) }),
+            "fake".into(),
+            None,
+            Some(edid),
+            None,
+        );
+        m.set_use_cache(true);
+
+        // Calling features() queries capabilities once, so 0xFF must be read at most once.
+        let feats = m.features(false);
+        assert!(!feats.is_empty());
+        let _ = m.capabilities();
+        let fw_reads = gets.lock().unwrap().iter().filter(|&&c| c == features::FIRMWARE).count();
+        assert_eq!(fw_reads, 1, "capabilities() must not re-read firmware 0xFF once cached");
+
+        // Batch read_cached across multiple toggles (0xFD) and RGB + color-temp (0x14) reads each code once.
+        gets.lock().unwrap().clear();
+        let mut cache = HashMap::new();
+        for key in ["color-temp", "red", "green", "blue", "vrr", "uniform-brightness", "global-dimming"] {
+            if let Some(f) = m.feature(key) {
+                let _ = m.read_cached(&f, &mut cache);
+            }
+        }
+        let log = gets.lock().unwrap();
+        assert_eq!(log.iter().filter(|&&c| c == 0x14).count(), 1, "0x14 should be read once across color-temp + RGB");
+        assert_eq!(log.iter().filter(|&&c| c == features::TOGGLES).count(), 1, "0xFD should be read once across toggles");
     }
 }

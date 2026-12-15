@@ -407,12 +407,32 @@ impl DaemonState {
         }
 
         let index = self.active;
-        if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == key)) {
-            match f.kind {
-                Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
-                Kind::Toggle => f.on = input == "on",
-                Kind::Enum => f.selected = Some(input.clone()),
-                _ => {}
+        let is_proart = self.monitors.get(index).is_some_and(|m| m.product_line == ProductLine::ProArt);
+        if let Some(list) = self.features.get_mut(&index) {
+            if let Some(f) = list.iter_mut().find(|f| f.key == key) {
+                match f.kind {
+                    Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
+                    Kind::Toggle => f.on = input == "on",
+                    Kind::Enum => {
+                        f.selected = Some(input.clone());
+                        if let Some(c) = f.choices.iter().find(|c| c.name == input) {
+                            f.text = c.label.clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if key == "color-temp" && !is_proart {
+                let is_user = input.eq_ignore_ascii_case("user");
+                for f in list.iter_mut().filter(|f| matches!(f.key, "red" | "green" | "blue")) {
+                    if is_user {
+                        if f.blocked.as_deref() == Some("Set Color Temperature to User") {
+                            f.blocked = None;
+                        }
+                    } else {
+                        f.blocked = Some("Set Color Temperature to User".into());
+                    }
+                }
             }
         }
         self.worker.send(WorkerCommand::Write { index, key, input, force });
@@ -527,6 +547,15 @@ impl DaemonState {
             WorkerEvent::FeatureUpdated { index, feature } => {
                 if let Some(f) = self.features.get_mut(&index).and_then(|l| l.iter_mut().find(|f| f.key == feature.key)) {
                     *f = feature;
+                }
+            }
+            WorkerEvent::FeaturesUpdated { index, features } => {
+                if let Some(list) = self.features.get_mut(&index) {
+                    for feature in features {
+                        if let Some(f) = list.iter_mut().find(|f| f.key == feature.key) {
+                            *f = feature;
+                        }
+                    }
                 }
             }
             WorkerEvent::LightBarLoaded { snapshot } => self.lightbar = snapshot,

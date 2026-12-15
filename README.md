@@ -92,6 +92,7 @@ Gaming, ProArt, ZenScreen and the rest of the ASUS range.
 |---|---|
 | ROG Strix XG27ACDMS (QD-OLED) | yes |
 | TUF Gaming VG27AQL1A (IPS) | yes |
+| TUF Gaming VG259QM5A (Fast IPS) | yes |
 | Other ASUS monitors | should work, please tell me |
 | Other brands | basic controls only (brightness, contrast, input, colour) |
 

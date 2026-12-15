@@ -181,6 +181,7 @@ pub enum WorkerEvent {
     MonitorLoaded { index: usize, features: Vec<FeatureState> },
     MonitorFailed { index: usize, hint: Option<String> },
     FeatureUpdated { index: usize, feature: FeatureState },
+    FeaturesUpdated { index: usize, features: Vec<FeatureState> },
     LightBarLoaded { snapshot: Option<LightBarSnapshot> },
     ProfilesUpdated { profiles: Vec<MonitorProfile> },
     AppSyncUpdated { config: AppSyncConfig, active_rule: Option<String> },
@@ -399,10 +400,23 @@ impl WorkerState {
         }
     }
 
-    fn read_state(m: &mut Monitor, f: &Feature) -> FeatureState {
+    fn read_state_cached(
+        m: &mut Monitor,
+        f: &Feature,
+        cache: &mut HashMap<u8, asusdisplay::Result<asusdisplay::Vcp>>,
+    ) -> FeatureState {
         let declared = m.capabilities().ok().and_then(|c| c.vcp.get(&f.code).cloned());
-        let reading = if f.kind == Kind::Action { Err(String::new()) } else { m.read(f) };
+        let reading = if f.kind == Kind::Action {
+            Err(String::new())
+        } else {
+            m.read_cached(f, cache)
+        };
         FeatureState::new(f, declared.as_deref(), reading)
+    }
+
+    fn read_state(m: &mut Monitor, f: &Feature) -> FeatureState {
+        let mut cache = HashMap::new();
+        Self::read_state_cached(m, f, &mut cache)
     }
 
     fn load_monitor(&mut self, index: usize) {
@@ -410,7 +424,12 @@ impl WorkerState {
         let Some(m) = self.monitors.get_mut(index) else { return };
         let defs = m.features(false);
         let readable = defs.iter().filter(|f| f.kind != Kind::Action).count();
-        let mut features: Vec<FeatureState> = defs.iter().map(|f| Self::read_state(m, f)).filter(|s| s.supported).collect();
+        let mut vcp_cache = HashMap::new();
+        let mut features: Vec<FeatureState> = defs
+            .iter()
+            .map(|f| Self::read_state_cached(m, f, &mut vcp_cache))
+            .filter(|s| s.supported)
+            .collect();
         let answered = features.iter().filter(|s| s.kind != Kind::Action).count();
         if show_unsupported {
             for s in m.unsupported() {
@@ -427,7 +446,7 @@ impl WorkerState {
             self.last_pip_mode = pip.current;
         }
         if !self.compare_baselines.contains_key(&index) {
-            let snap = self.monitors[index].capture_compare_snapshot();
+            let snap = self.monitors[index].capture_compare_snapshot_cached(&mut vcp_cache);
             self.compare_baselines.insert(index, snap);
         }
         self.emit(WorkerEvent::MonitorLoaded { index, features });
@@ -453,7 +472,118 @@ impl WorkerState {
         ok
     }
 
-    fn write_single(&mut self, index: usize, key: &str, input: &str, force: bool) -> bool {
+    fn reload_subset(
+        &mut self,
+        index: usize,
+        defs: &[Feature],
+        cache: &mut HashMap<u8, asusdisplay::Result<asusdisplay::Vcp>>,
+        mut interrupt: Option<(&mpsc::Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>,
+    ) -> bool {
+        let mut updated = Vec::with_capacity(defs.len());
+        for f in defs {
+            if f.kind == Kind::Action {
+                continue;
+            }
+            if let Some((rx, pending)) = interrupt.as_mut() {
+                if check_interrupt(index, rx, pending) {
+                    return false;
+                }
+                if has_pending_write(index, f.key, pending) {
+                    continue;
+                }
+            }
+            let Some(m) = self.monitors.get_mut(index) else { return false };
+            let feature = Self::read_state_cached(m, f, cache);
+            if feature.supported {
+                updated.push(feature);
+            }
+        }
+        if !updated.is_empty() {
+            self.emit(WorkerEvent::FeaturesUpdated { index, features: updated });
+        }
+        true
+    }
+
+    /// Refreshes only `color-temp` and the RGB gain sliders that depend on it (4 DDC reads total).
+    fn reload_after_color_temp(
+        &mut self,
+        index: usize,
+        mut interrupt: Option<(&mpsc::Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>,
+    ) {
+        if let Some((rx, pending)) = interrupt.as_mut()
+            && check_interrupt(index, rx, pending)
+        {
+            return;
+        }
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let defs: Vec<Feature> = m
+            .features(false)
+            .into_iter()
+            .filter(|f| matches!(f.key, "color-temp" | "red" | "green" | "blue"))
+            .collect();
+        let mut cache = HashMap::new();
+        self.reload_subset(index, &defs, &mut cache, interrupt);
+    }
+
+    /// Waits briefly until the monitor reports the new mode (interruptible), then refreshes
+    /// visible Picture controls first and Color/HDR/Gaming controls second — skipping static
+    /// System/OSD/PIP/GamePlus/Info codes that don't change on a GameVisual switch.
+    fn reload_after_mode(
+        &mut self,
+        index: usize,
+        mode_feature: &Feature,
+        target_input: &str,
+        mut interrupt: Option<(&mpsc::Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>,
+    ) {
+        let mut cache = HashMap::new();
+        for attempt in 0..7 {
+            if let Some((rx, pending)) = interrupt.as_mut()
+                && check_interrupt(index, rx, pending)
+            {
+                return;
+            }
+            cache.remove(&mode_feature.code);
+            let matched = if let Some(m) = self.monitors.get_mut(index) {
+                match m.read_cached(mode_feature, &mut cache) {
+                    Ok(r) => mode_matches(mode_feature, &r, target_input),
+                    Err(_) => false,
+                }
+            } else {
+                return;
+            };
+            if matched {
+                break;
+            }
+            if attempt < 6 {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let all_defs = m.features(false);
+        let phase1: Vec<Feature> = all_defs.iter().filter(|f| f.group == "Picture").cloned().collect();
+        let phase2: Vec<Feature> = all_defs
+            .into_iter()
+            .filter(|f| matches!(f.group, "Color" | "HDR" | "Gaming"))
+            .collect();
+
+        let keep_going = match interrupt.as_mut() {
+            Some((rx, pending)) => self.reload_subset(index, &phase1, &mut cache, Some((*rx, *pending))),
+            None => self.reload_subset(index, &phase1, &mut cache, None),
+        };
+        if keep_going {
+            self.reload_subset(index, &phase2, &mut cache, interrupt);
+        }
+    }
+
+    fn write_single(
+        &mut self,
+        index: usize,
+        key: &str,
+        input: &str,
+        force: bool,
+        interrupt: Option<(&mpsc::Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>,
+    ) -> bool {
         let Some(m) = self.monitors.get_mut(index) else { return false };
         let Some(f) = m.feature(key) else { return false };
         if let Err(e) = m.write(&f, input, force) {
@@ -472,7 +602,12 @@ impl WorkerState {
             self.last_pip_mode = val;
         }
         match f.kind {
-            _ if matches!(key, "mode" | "color-temp" | "reset") => self.load_monitor(index),
+            _ if key == "mode" => self.reload_after_mode(index, &f, input, interrupt),
+            _ if key == "color-temp" => self.reload_after_color_temp(index, interrupt),
+            _ if key == "reset" => {
+                thread::sleep(Duration::from_millis(300));
+                self.load_monitor(index);
+            }
             Kind::Continuous | Kind::Action => {}
             _ => {
                 self.reload_feature(index, &f);
@@ -482,7 +617,18 @@ impl WorkerState {
     }
 
     fn write(&mut self, index: usize, key: &str, input: &str, force: bool) {
-        if !self.write_single(index, key, input, force) {
+        self.write_with_interrupt(index, key, input, force, None);
+    }
+
+    fn write_with_interrupt(
+        &mut self,
+        index: usize,
+        key: &str,
+        input: &str,
+        force: bool,
+        interrupt: Option<(&mpsc::Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>,
+    ) {
+        if !self.write_single(index, key, input, force, interrupt) {
             return;
         }
         if self.mode_sync && is_syncable_picture_key(key) && self.monitors.len() > 1 {
@@ -491,7 +637,7 @@ impl WorkerState {
                 .filter(|&i| i != index && self.monitors[i].model.eq_ignore_ascii_case(&model))
                 .collect();
             for sib in siblings {
-                let _ = self.write_single(sib, key, input, force);
+                let _ = self.write_single(sib, key, input, force, None);
             }
         }
     }
@@ -926,10 +1072,17 @@ impl WorkerState {
                     if let Err(e) = m.write(&f, &value, force) {
                         return DaemonReply { ok: false, items: Vec::new(), error: Some(e) };
                     }
-                    if matches!(f.key, "mode" | "color-temp" | "reset") {
-                        self.load_monitor(index);
-                    } else if f.kind != Kind::Action {
-                        self.reload_feature(index, &f);
+                    match f.key {
+                        "mode" => self.reload_after_mode(index, &f, &value, None),
+                        "color-temp" => self.reload_after_color_temp(index, None),
+                        "reset" => {
+                            thread::sleep(Duration::from_millis(300));
+                            self.load_monitor(index);
+                        }
+                        _ if f.kind != Kind::Action => {
+                            self.reload_feature(index, &f);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1319,6 +1472,45 @@ impl WorkerState {
     }
 }
 
+fn mode_matches(f: &Feature, reading: &Reading, input: &str) -> bool {
+    let input = input.trim();
+    if reading.selected.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(input)) {
+        return true;
+    }
+    if input.eq_ignore_ascii_case("srgb") && reading.selected.as_deref() == Some("srgb-cal") {
+        return true;
+    }
+    asusdisplay::parse_number(input)
+        .and_then(|n| u16::try_from(n).ok())
+        .is_some_and(|raw| (reading.current & f.mask) == (raw & f.mask))
+}
+
+fn check_interrupt(
+    index: usize,
+    cmd_rx: &mpsc::Receiver<WorkerCommand>,
+    pending: &mut VecDeque<WorkerCommand>,
+) -> bool {
+    coalesce(cmd_rx, pending);
+    pending.iter().any(|c| match c {
+        WorkerCommand::Shutdown | WorkerCommand::Discover { .. } => true,
+        WorkerCommand::Write { index: i, key, .. }
+            if *i == index && matches!(*key, "mode" | "color-temp" | "reset") =>
+        {
+            true
+        }
+        WorkerCommand::ApplyProfile { index: i, .. } if *i == index => true,
+        _ => false,
+    })
+}
+
+fn has_pending_write(index: usize, key: &str, pending: &VecDeque<WorkerCommand>) -> bool {
+    pending.iter().any(|c| match c {
+        WorkerCommand::Write { index: i, key: k, .. } => *i == index && *k == key,
+        WorkerCommand::StepBrightness { index: i, .. } => *i == index && key == "brightness",
+        _ => false,
+    })
+}
+
 fn coalesce(rx: &mpsc::Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCommand>) {
     pending.extend(rx.try_iter());
     let mut out: VecDeque<WorkerCommand> = VecDeque::with_capacity(pending.len());
@@ -1390,7 +1582,9 @@ pub fn spawn_worker(
                             state.load_monitor(index);
                         }
                     }
-                    WorkerCommand::Write { index, key, input, force } => state.write(index, key, &input, force),
+                    WorkerCommand::Write { index, key, input, force } => {
+                        state.write_with_interrupt(index, key, &input, force, Some((&cmd_rx, &mut pending)));
+                    }
                     WorkerCommand::StepBrightness { index, mut delta } => {
                         pending.retain(|c| match c {
                             WorkerCommand::StepBrightness { index: i, delta: d } if *i == index => {
@@ -1693,5 +1887,20 @@ mod tests {
             })
             .collect();
         assert_eq!(got, ["contrast=5", "brightness=40", "other"]);
+    }
+
+    #[test]
+    fn interrupt_preempts_stale_reloads_and_tracks_pending_writes() {
+        let (tx, rx) = mpsc::channel();
+        let mut pending = VecDeque::new();
+
+        tx.send(WorkerCommand::Write { index: 0, key: "brightness", input: "65".into(), force: false }).unwrap();
+        assert!(!check_interrupt(0, &rx, &mut pending));
+        assert!(has_pending_write(0, "brightness", &pending));
+        assert!(!has_pending_write(0, "contrast", &pending));
+
+        tx.send(WorkerCommand::Write { index: 0, key: "mode", input: "fps".into(), force: false }).unwrap();
+        assert!(check_interrupt(0, &rx, &mut pending));
+        assert!(!check_interrupt(1, &rx, &mut pending));
     }
 }

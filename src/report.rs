@@ -60,9 +60,10 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
     let _ = writeln!(out, "| Code | Feature | CLI Name | Value | Max | Raw (SH/SL) |");
     let _ = writeln!(out, "|---|---|---|---|---|---|");
 
+    let mut vcp_cache = std::collections::HashMap::new();
     let features = mon.features(false);
     for f in features.into_iter().filter(|f| f.kind != Kind::Action) {
-        match mon.read(&f) {
+        match mon.read_cached(&f, &mut vcp_cache) {
             Ok(r) => {
                 let sh = r.current >> 8;
                 let sl = r.current & 0xFF;

@@ -410,11 +410,12 @@ fn try_via_daemon(cli: &Cli) -> Option<Result<()>> {
 fn command_json(m: &mut Monitor, cli: &Cli) -> Result<Option<Value>> {
     match &cli.command {
         Command::Status => {
+            let mut vcp_cache = std::collections::HashMap::new();
             let features: Vec<Value> = m
                 .features(cli.all)
                 .into_iter()
                 .filter(|f| f.kind != Kind::Action)
-                .map(|f| match m.read(&f) {
+                .map(|f| match m.read_cached(&f, &mut vcp_cache) {
                     Ok(r) => json!({
                         "key": f.key,
                         "label": f.label,
@@ -571,13 +572,14 @@ fn command(m: &mut Monitor, cli: &Cli) -> Result<()> {
         Command::List => unreachable!("handled before selecting monitors"),
         Command::Status => {
             println!("{} ({}, {:?})", m.model, m.id, m.product_line());
+            let mut vcp_cache = std::collections::HashMap::new();
             let mut group = "";
             for f in m.features(cli.all).into_iter().filter(|f| f.kind != Kind::Action) {
                 if f.group != group {
                     group = f.group;
                     println!("\n  {group}");
                 }
-                let value = m.read(&f).map_or_else(|e| format!("<{e}>"), |r| r.text);
+                let value = m.read_cached(&f, &mut vcp_cache).map_or_else(|e| format!("<{e}>"), |r| r.text);
                 println!("    {:<24} {value}", f.key);
             }
         }
