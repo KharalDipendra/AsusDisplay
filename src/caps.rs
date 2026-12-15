@@ -103,8 +103,10 @@ impl Capabilities {
 
     /// Parses ProArt `10(minHex divHex)` luminance mapping parameters if advertised.
     pub fn brightness_nits_params(&self) -> Option<(u16, u16)> {
-        let vals = self.vcp.get(&0x10)?;
-        (vals.len() == 2).then_some((vals[0], vals[1]))
+        match self.vcp.get(&0x10)?.as_slice() {
+            &[min, div] => Some((min, div)),
+            _ => None,
+        }
     }
 }
 
@@ -115,11 +117,11 @@ pub fn step_to_nits(step: u16, max_step: u16, min_nits: u16, div_nits: u16) -> S
     if step <= min_step {
         format!("{min_nits} nits")
     } else if step <= div_step {
-        format!("{} nits", min_nits + (step - 1))
+        format!("{} nits", u32::from(min_nits) + u32::from(step - 1))
     } else if max_step > 0 && step == max_step {
         "Max".to_string()
     } else {
-        format!("{} nits", div_nits + (step - div_step) * 10)
+        format!("{} nits", u32::from(div_nits) + u32::from(step - div_step) * 10)
     }
 }
 
@@ -198,5 +200,13 @@ mod tests {
         assert_eq!(step_to_nits(10, 350, 10, 350), "19 nits");
         assert_eq!(step_to_nits(342, 350, 10, 350), "360 nits");
         assert_eq!(step_to_nits(350, 350, 10, 350), "Max");
+
+        // Plain continuous `10` (no sub-values) or unexpected arity must return None, not panic.
+        assert_eq!(Capabilities::parse("(model(PA32QCV)vcp(10 12))").brightness_nits_params(), None);
+        assert_eq!(Capabilities::parse("(model(PA32QCV)vcp(10(0A)))").brightness_nits_params(), None);
+        assert_eq!(Capabilities::parse("(model(PA32QCV)vcp(10(0A 15E 200)))").brightness_nits_params(), None);
+        assert_eq!(Capabilities::parse("(model(PA32QCV)vcp(12))").brightness_nits_params(), None);
+        assert_eq!(Capabilities::parse(PROART).brightness_nits_params(), None);
+        assert_eq!(Capabilities::parse(PROART_WITHOUT_V).brightness_nits_params(), None);
     }
 }

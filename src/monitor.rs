@@ -651,6 +651,14 @@ mod tests {
         let br = pa.feature("brightness").unwrap();
         assert!(pa.read(&br).unwrap().text.starts_with("19 nits"));
 
+        // ProArt without 10(min div) sub-values (e.g. PA32QCV with plain `10` and 0..400 range) must not panic.
+        let pa_plain_fake = Fake([(0x10, Vcp { current: 400, max: 400 }), (0xEF, Vcp { current: 0xB1, max: 0x0217 })].into());
+        let pa_plain_edid = Edid { manufacturer: "AUS".into(), name: Some("PA32QCV".into()), serial: None };
+        let mut pa_plain = Monitor::new(Box::new(pa_plain_fake), "fake".into(), None, Some(pa_plain_edid), None);
+        pa_plain.caps = Some(Ok(Capabilities::parse("(model(PA32QCV)vcp(10 12 EF))")));
+        let br_plain = pa_plain.feature("brightness").unwrap();
+        assert_eq!(pa_plain.read(&br_plain).unwrap().text, "400 / 400");
+
         // Compare snapshot round-trip.
         let snap = pa.capture_compare_snapshot();
         write(&mut pa, "brightness", "25", false).unwrap();
