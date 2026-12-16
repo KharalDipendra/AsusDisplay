@@ -16,7 +16,7 @@ impl Edid {
         let mfg = [b'@' + ((id >> 10) & 0x1F) as u8, b'@' + ((id >> 5) & 0x1F) as u8, b'@' + (id & 0x1F) as u8];
         let manufacturer = std::str::from_utf8(&mfg).unwrap_or("???").to_string();
         let mut edid = Edid { manufacturer, name: None, serial: None };
-        for d in data[54..126].chunks_exact(18) {
+        for d in data[54..126].as_chunks::<18>().0 {
             if d[..3] != [0, 0, 0] || !matches!(d[3], 0xFC | 0xFF) { continue; }
             let raw = d[5..].split(|&b| b == b'\n').next().unwrap_or_default();
             let text = String::from_utf8_lossy(raw).trim().to_string();

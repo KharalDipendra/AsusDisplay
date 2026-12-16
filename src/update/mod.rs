@@ -75,7 +75,7 @@ impl Sha256 {
         let n = if self.buf_len < 56 { tail[56..64].copy_from_slice(&bit_len.to_be_bytes()); 1 } else { tail[120..128].copy_from_slice(&bit_len.to_be_bytes()); 2 };
         compress(&mut self.state, &tail.as_chunks::<64>().0[..n]);
         let mut out = [0u8; 32];
-        for (slot, word) in out.chunks_exact_mut(4).zip(self.state) { slot.copy_from_slice(&word.to_be_bytes()); }
+        for (slot, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) { *slot = word.to_be_bytes(); }
         out
     }
     pub fn update(&mut self, data: &[u8]) { self.update_with(data, compress_blocks); }
