@@ -1,5 +1,10 @@
-pub mod hotkeys_page;
-pub mod lightbar_page;
-pub mod multiframe_page;
-pub mod proart_page;
-pub mod zenscreen_page;
+//! Declarative GUI pages built on `crate::ui::builders` and `DaemonState::mutate_*`.
+
+pub mod features;
+pub mod hotkeys;
+pub mod lightbar;
+pub mod multiframe;
+pub mod proart;
+pub mod profiles;
+pub mod settings;
+pub mod zenscreen;

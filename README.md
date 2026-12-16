@@ -32,11 +32,11 @@ It's free and open source, a few MB, with no account and no telemetry.
 - **Brightness, contrast & Picture Compare:** instant sliders, Same-Model Mode Sync across paired displays, hold-to-compare snapshots, and native OS HDR toggling.
 - **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB, Scenery, ProArt presets (including PQ/HLG & DICOM), and customizable shortcuts.
 - **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Dynamic Dimming, Variable Overdrive, and GamePlus crosshair, timer and FPS counter.
-- **OLED care:** panel usage hours, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil, pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
-- **Colour:** colour temperature, gamma, RGB gain, 6-axis hue/saturation, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
+- **OLED care:** panel usage hours, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil (Windows), pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
+- **Colour:** colour temperature, gamma, RGB gain, 6-axis saturation & hue, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
 - **Input switching & Spatial:** HDMI / DisplayPort / USB-C / SDI switching, KVM, picture-in-picture, full virtual OSD remote, plus **AirVision / XREAL R1 Dock** spatial controls.
-- **MultiScreen (MultiFrame):** 13 adaptive snap layouts (including ultrawide 21:9 / 32:9 templates), monitor number badges, and drag-to-snap on Windows.
-- **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (with cursor-monitor targeting and conflict detection), keyboard EZ-OSD navigation (`Windows`/`X11`), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
+- **MultiScreen (MultiFrame):** 13 adaptive snap layouts (including ultrawide 21:9 / 32:9 templates), monitor number badges & drag-to-snap on Windows.
+- **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (with cursor-monitor targeting and conflict detection), keyboard EZ-OSD navigation (Windows), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
 - **Profiles & automation:** save, import and export DisplayWidget Center profiles, switch automatically per app (**AppSync** with foreground monitor filtering) or by **Day/Night Schedule**.
 - **Peripherals & portable displays:** dual-zone **ASUS Light Bar** (Front White + Back Aura RGB, 7 presets, AppSync/Schedule/standby auto-off), **ProArt CaliContrO MCA02** USB HID Dial (`0b05:1ce0`), and **ZenScreen** battery / USB-PD charging automation.
 - **Themes, languages & updates:** 5 UI themes (Rosé Pine, ROG, Standard, ProArt, Auto), 12 UI languages synced with the monitor OSD, OS rotation (including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle, ASUS CDN **Firmware** checks, and built-in **auto-updates** (SHA-256 verified).
@@ -166,7 +166,7 @@ You can also run the bundled CLI with `./AsusDisplay-0.3.4-x86_64.AppImage --cli
 **Build from source (Arch):**
 
 ```sh
-sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland
+sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland fontconfig dbus
 
 git clone https://github.com/KharalDipendra/AsusDisplay
 cd AsusDisplay

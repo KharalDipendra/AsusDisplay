@@ -9,6 +9,51 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  hygiene:
+    name: Repo & Metadata Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce version sync, repo hygiene, LF endings, image refs, and commit trailers
+        run: |
+          set -euo pipefail
+          ver=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          echo "Workspace version: $ver"
+          grep -q "^version = \"$ver\"" gui/Cargo.toml
+          grep -q "version = \"$ver\"" flake.nix
+          grep -q "^pkgver=$ver" packaging/aur/PKGBUILD
+          grep -q "#define MyAppVersion \"$ver\"" packaging/windows/installer.iss
+          grep -q "v$ver" README.md
+
+          # Never track local-only CLAUDE.md or decompiled re/
+          test -z "$(git ls-files CLAUDE.md re/)"
+
+          # Verify all tracked docs/images/*.png are referenced
+          for img in docs/images/*.png; do
+            base=$(basename "$img")
+            grep -rq "$base" README.md docs/ || { echo "Orphaned image: $img"; exit 1; }
+          done
+
+          # Verify LF line endings on tracked text source/doc files
+          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' | xargs -r grep -l $'\r'; then
+            echo "CRLF line endings found (violates .gitattributes eol=lf)"; exit 1
+          fi
+
+          # Verify udev rule covers PCI display classes + ASUS USB HID accessories
+          grep -q 'ATTRS{class}=="0x03\*"' linux/60-asusdisplay-i2c.rules
+          grep -q '1ac8' linux/60-asusdisplay-i2c.rules
+          grep -q '1ce0' linux/60-asusdisplay-i2c.rules
+
+          # Reject AI co-author trailers on pull requests
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if git log "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" --format='%B' | grep -iE 'Co-Authored-By:.*(Claude|Anthropic|Copilot|AI)'; then
+              echo "AI co-author trailer rejected"; exit 1
+            fi
+          fi
+
   check:
     name: Test & Clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -1,0 +1,316 @@
+//! DDC/CI monitor discovery, feature read/write, batch `0xFD` toggles, hotkeys, compare mode, profiles, and daemon CLI.
+
+use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::mpsc::Receiver, thread, time::Duration};
+use asusdisplay::{
+    Feature, Kind, Monitor, ProductLine, Reading, Vcp, os_controls, profiles,
+    daemon_ipc::{DaemonItem, DaemonMonitorInfo, DaemonMonitorStatus, DaemonReply, DaemonRequest},
+    hotkeys_config::HotkeyAction, protocol::sanitize_sleep_multiplier,
+};
+use crate::state::daemon::same_display_id;
+use crate::worker::{WorkerState, check_interrupt, has_pending_write, mode_matches, protocol::{FeatureState, MonitorCmd, MonitorInfo, ProfileCmd, WorkerCommand, WorkerEvent, declared_choices}};
+
+fn is_syncable_picture_key(k: &str) -> bool {
+    matches!(k, "mode" | "brightness" | "contrast" | "sharpness" | "saturation" | "hue" | "color-temp" | "red" | "green" | "blue" | "gamma" | "blue-light" | "shadow-boost" | "dynamic-dimming" | "ascr" | "od" | "offset-red" | "offset-green" | "offset-blue" | "signal" | "backlight" | "input-range" | "rest-reminder" | "reset")
+}
+pub(crate) fn display_signature(displays: &[os_controls::DisplayOsInfo]) -> Vec<(String, u32, u32)> { displays.iter().map(|d| (d.id.clone(), d.width, d.height)).collect() }
+fn declared(m: &mut Monitor, code: u8) -> Option<Vec<u16>> { m.capabilities().ok().and_then(|c| c.values(code).map(|s| s.to_vec())) }
+
+fn daemon_feat_item(m: &Monitor, f: &Feature, text: String, with_group: bool, error: Option<String>) -> DaemonItem {
+    DaemonItem { model: m.model.clone(), id: m.id.clone(), text, key: Some(f.key.into()), label: Some(f.label.into()), group: with_group.then(|| f.group.into()), code: Some(format!("0x{:02X}", f.code)), error, ..Default::default() }
+}
+fn daemon_item(m: &Monitor, f: &Feature, r: Reading) -> DaemonItem {
+    let mut item = daemon_feat_item(m, f, r.text, true, None);
+    (item.current, item.max, item.unavailable, item.on, item.selected) = (Some(r.current), Some(r.max), Some(r.unavailable), r.on, r.selected);
+    item
+}
+
+impl WorkerState {
+    pub(crate) fn handle_monitor_cmd(&mut self, cmd: MonitorCmd, rx: &Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCommand>) {
+        use MonitorCmd as M;
+        match cmd {
+            M::Discover { fresh } => { self.retried.clear(); self.discover(fresh); }
+            M::Load { index } => if !self.loaded.contains(&index) { self.load_monitor(index); },
+            M::SetActive { index } => self.active_monitor = index,
+            M::Write { index, key, input, force } => if let Some(b) = self.take_toggle_batch(index, key, &input, force, pending) { self.write_toggle_batch(index, &b); } else { self.write_with_interrupt(index, key, &input, force, Some((rx, pending))); },
+            M::StepBrightness { index, mut delta } => {
+                while let Some(WorkerCommand::Monitor(M::StepBrightness { index: i, delta: d })) = pending.front() { if *i != index { break; } delta = delta.saturating_add(*d); pending.pop_front(); }
+                self.step_feature(index, "brightness", delta);
+            }
+            M::ExecuteHotkey { action, target_under_cursor } => self.execute_hotkey(action, target_under_cursor),
+            M::OsdOperate { index, op } => self.osd_operate(index, op),
+            M::CompareHold { index, active } => self.compare_hold(index, active),
+            M::CommitCompareBaseline { index } => self.commit_compare_baseline(index),
+            M::SetModeSync { enabled } => self.mode_sync = enabled,
+            M::SetSleepMultiplier { multiplier } => { self.sleep_multiplier = sanitize_sleep_multiplier(multiplier); self.discover(false); }
+            M::SetIdleDim { minutes, level } => { (self.idle_dim_minutes, self.idle_dim_level) = (minutes, level.min(100)); if minutes == 0 { self.restore_idle_brightness(); } }
+            M::SetAutoRotate { enabled } => { self.auto_rotate_enabled = enabled; self.last_orientations.clear(); }
+            M::GenerateReport { index } => if let Some(m) = self.monitors.get_mut(index) { let markdown = asusdisplay::report::generate_device_report(m); self.emit(WorkerEvent::ReportGenerated { markdown }); },
+            M::CheckFirmware { index } => self.check_firmware(index),
+            M::DownloadFirmware { url, dest_dir } => self.download_firmware(&url, &dest_dir),
+        }
+    }
+
+    fn emit_profiles(&self) { self.emit(WorkerEvent::ProfilesUpdated { profiles: profiles::list_profiles() }); }
+
+    pub(crate) fn handle_profile_cmd(&mut self, cmd: ProfileCmd) {
+        use ProfileCmd as P;
+        match cmd {
+            P::Save { index, name } => if let Some(m) = self.monitors.get_mut(index) { match profiles::capture_profile(m, &name).and_then(|p| profiles::save_profile_to_disk(&p)) { Ok(_) => { self.emit_profiles(); self.emit_status(format!("Saved profile \"{name}\""), false); } Err(e) => self.emit_status(format!("Couldn't save profile: {e}"), true) } },
+            P::Apply { index, name } => self.apply_profile(index, &name),
+            P::Delete { name } => match profiles::delete_profile(&name) { Ok(()) => self.emit_profiles(), Err(e) => self.emit_status(format!("Couldn't delete profile: {e}"), true) },
+            P::Restore { profile } => match profiles::save_profile_to_disk(&profile) { Ok(_) => self.emit_profiles(), Err(e) => self.emit_status(format!("Couldn't restore profile: {e}"), true) },
+            P::Export { name, path, dwc_format } => self.export_profile(&name, path, dwc_format),
+            P::Import { path } => match profiles::import_profile(&path) { Ok(p) => { self.emit_profiles(); self.emit_status(format!("Imported profile \"{}\"", p.name), false); } Err(e) => self.emit_status(format!("Import failed: {e}"), true) },
+        }
+    }
+
+    pub(crate) fn discover(&mut self, fresh: bool) { if fresh { asusdisplay::clear_caps_cache(); } self.set_monitors(asusdisplay::enumerate(&self.options())); }
+
+    fn set_monitors(&mut self, monitors: Vec<Monitor>) {
+        self.monitors = monitors; self.loaded.clear(); self.compare_baselines.clear(); self.compare_live.clear(); self.ez_osd_open = None;
+        let info: Vec<MonitorInfo> = self.monitors.iter().map(MonitorInfo::from_monitor).collect();
+        self.emit(WorkerEvent::MonitorsDiscovered { hint: info.is_empty().then(asusdisplay::discovery_hint).flatten(), monitors: info });
+    }
+
+    pub(crate) fn check_displays(&mut self) {
+        let displays = os_controls::query_displays(); let sig = display_signature(&displays);
+        if sig == self.display_sig && self.retried.is_empty() { return; }
+        if sig != self.display_sig { self.emit_os_info_from(displays); }
+        let fresh = asusdisplay::enumerate(&self.options()); let key = |m: &Monitor| (m.id.clone(), m.model.clone());
+        if !fresh.iter().map(key).eq(self.monitors.iter().map(key)) { return self.set_monitors(fresh); }
+        for (i, mut m) in fresh.into_iter().enumerate() { if self.retried.contains(&m.id) && m.get_vcp(0x10).is_ok() { self.retried.remove(&m.id); self.monitors[i] = m; self.loaded.remove(&i); } }
+    }
+    fn recover(&mut self, index: usize) { let Some(id) = self.monitors.get(index).map(|m| m.id.clone()) else { return }; if self.retried.insert(id) { self.discover(false); } else { self.emit(WorkerEvent::MonitorFailed { index, hint: asusdisplay::discovery_hint() }); } }
+    pub(crate) fn os_hdr_for(&self, index: usize) -> bool { self.monitors.get(index).is_some_and(|m| self.os_displays.iter().any(|od| same_display_id(&od.id, &m.id) && od.hdr_enabled)) }
+    fn read_state_cached(m: &mut Monitor, f: &Feature, cache: &mut HashMap<u8, asusdisplay::Result<Vcp>>, os_hdr: bool, mode: Option<&str>) -> FeatureState { FeatureState::from_reading(f, declared(m, f.code).as_deref(), if f.kind == Kind::Action { Err(String::new()) } else { m.read_cached(f, cache) }, os_hdr, mode) }
+    fn current_mode_label(m: &mut Monitor, cache: &mut HashMap<u8, asusdisplay::Result<Vcp>>) -> Option<String> { let f = m.feature("mode")?; m.read_cached(&f, cache).ok().filter(|r| !r.unavailable).map(|r| r.text) }
+
+    pub(crate) fn load_monitor(&mut self, index: usize) {
+        let (show_unsupported, os_hdr) = (self.show_unsupported, self.os_hdr_for(index));
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let (defs, mut cache) = (m.features(false), HashMap::new());
+        let (readable, mode_lbl) = (defs.iter().filter(|f| f.kind != Kind::Action).count(), Self::current_mode_label(m, &mut cache));
+        let mut features: Vec<FeatureState> = defs.iter().map(|f| Self::read_state_cached(m, f, &mut cache, os_hdr, mode_lbl.as_deref())).filter(|s| s.supported).collect();
+        let answered = features.iter().filter(|s| s.kind != Kind::Action).count();
+        if show_unsupported { features.extend(m.unsupported().into_iter().map(|s| FeatureState::from_reading(&s.feature, None, Err(s.reason), os_hdr, None))); }
+        let id = m.id.clone(); self.loaded.insert(index);
+        if readable > 0 && answered == 0 { return self.recover(index); }
+        self.retried.remove(&id);
+        if let Some(pip) = features.iter().find(|f| f.key == "pip-mode" && f.current != 0) { self.last_pip_mode = pip.current; }
+        self.compare_baselines.entry(index).or_insert_with(|| self.monitors[index].capture_compare_snapshot_cached(&mut cache));
+        self.emit(WorkerEvent::MonitorLoaded { index, features });
+    }
+
+    pub(crate) fn prewarm_next(&mut self) -> bool {
+        let next = (self.active_monitor < self.monitors.len() && !self.loaded.contains(&self.active_monitor)).then_some(self.active_monitor).or_else(|| (0..self.monitors.len()).find(|i| !self.loaded.contains(i)));
+        next.is_some_and(|i| { self.load_monitor(i); true })
+    }
+    pub(crate) fn reload_feature(&mut self, index: usize, f: &Feature) -> bool {
+        let os_hdr = self.os_hdr_for(index); let Some(m) = self.monitors.get_mut(index) else { return false };
+        let feature = Self::read_state_cached(m, f, &mut HashMap::new(), os_hdr, None); let ok = feature.supported;
+        if ok { self.emit(WorkerEvent::FeatureUpdated { index, feature }); } ok
+    }
+
+    fn reload_subset(&mut self, index: usize, defs: &[Feature], cache: &mut HashMap<u8, asusdisplay::Result<Vcp>>, mut interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) -> bool {
+        let (os_hdr, mode_lbl, mut updated) = (self.os_hdr_for(index), self.monitors.get_mut(index).and_then(|m| Self::current_mode_label(m, cache)), Vec::with_capacity(defs.len()));
+        for f in defs.iter().filter(|f| f.kind != Kind::Action) {
+            if let Some((rx, p)) = interrupt.as_mut() { if check_interrupt(index, rx, p) { return false; } else if has_pending_write(index, f.key, p) { continue; } }
+            let Some(m) = self.monitors.get_mut(index) else { return false };
+            let feat = Self::read_state_cached(m, f, cache, os_hdr, mode_lbl.as_deref());
+            if feat.supported { updated.push(feat); }
+        }
+        if !updated.is_empty() { self.emit(WorkerEvent::FeaturesUpdated { index, features: updated }); }
+        true
+    }
+
+    fn refresh_after_write(&mut self, index: usize, f: &Feature, input: &str, force_slider_reload: bool, mut interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) {
+        match f.key {
+            "mode" => {
+                let mut cache = HashMap::new();
+                for attempt in 0..7 {
+                    if let Some((rx, p)) = interrupt.as_mut() && check_interrupt(index, rx, p) { return; }
+                    cache.remove(&f.code);
+                    let Some(m) = self.monitors.get_mut(index) else { return };
+                    if m.read_cached(f, &mut cache).is_ok_and(|r| mode_matches(f, &r, input)) { break; }
+                    if attempt < 6 { thread::sleep(Duration::from_millis(100)); }
+                }
+                let Some(m) = self.monitors.get_mut(index) else { return };
+                let all = m.features(false);
+                let (p1, p2): (Vec<_>, Vec<_>) = (all.iter().filter(|x| x.group == "Picture").cloned().collect(), all.into_iter().filter(|x| matches!(x.group, "Color" | "HDR" | "Gaming")).collect());
+                if self.reload_subset(index, &p1, &mut cache, interrupt.as_mut().map(|(rx, p)| (*rx, &mut **p))) { self.reload_subset(index, &p2, &mut cache, interrupt); }
+            }
+            "color-temp" => {
+                if let Some((rx, p)) = interrupt.as_mut() && check_interrupt(index, rx, p) { return; }
+                let Some(m) = self.monitors.get_mut(index) else { return };
+                let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "color-temp" | "red" | "green" | "blue")).collect();
+                self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
+            }
+            "reset" => { thread::sleep(Duration::from_millis(300)); self.load_monitor(index); }
+            _ if f.kind == Kind::Action || (f.kind == Kind::Continuous && !force_slider_reload) => {}
+            _ => { self.reload_feature(index, f); }
+        }
+    }
+
+    fn write_toggle_batch(&mut self, index: usize, batch: &[(&'static str, u16, bool)]) {
+        let bits: Vec<(u16, bool)> = batch.iter().map(|&(_, b, on)| (b, on)).collect();
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        if let Err(e) = m.write_toggles_batch(&bits) { self.emit_status(format!("Couldn't update toggles: {e}"), true); self.recover(index); }
+        else {
+            let os_hdr = self.os_hdr_for(index);
+            if let Some(m) = self.monitors.get_mut(index) {
+                let mut cache = HashMap::new();
+                let updated: Vec<_> = batch.iter().filter_map(|&(k, _, _)| m.feature(k).map(|f| Self::read_state_cached(m, &f, &mut cache, os_hdr, None))).filter(|s| s.supported).collect();
+                if !updated.is_empty() { self.emit(WorkerEvent::FeaturesUpdated { index, features: updated }); }
+            }
+        }
+        for &(key, _, _) in batch { self.emit(WorkerEvent::WriteFinished { index, key }); }
+    }
+    fn write_single(&mut self, index: usize, key: &'static str, input: &str, force: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) -> bool {
+        let Some(m) = self.monitors.get_mut(index) else { return false };
+        let Some(f) = m.feature(key) else { self.emit(WorkerEvent::WriteFinished { index, key }); return false; };
+        if let Err(e) = m.write(&f, input, force) {
+            let model = m.model.clone();
+            if self.reload_feature(index, &f) { self.emit_status(format!("Couldn't change {}: {e}", f.label), true); } else { self.emit_status(format!("Lost connection to {model}. Looking for monitors again…"), true); self.recover(index); }
+            self.emit(WorkerEvent::WriteFinished { index, key }); return false;
+        }
+        if key == "pip-mode" && let Some(v) = input.parse::<u16>().ok().filter(|&v| v != 0) { self.last_pip_mode = v; }
+        let scaled = f.kind == Kind::Continuous && self.monitors.get_mut(index).is_some_and(|m| (f.code == 0x10 && (m.product_line() == ProductLine::ProArt || m.is_dock())) || f.display_scale(m.product_line(), m.new_table(), 100) > 1);
+        self.refresh_after_write(index, &f, input, scaled, interrupt); self.emit(WorkerEvent::WriteFinished { index, key }); true
+    }
+
+    pub(crate) fn write(&mut self, index: usize, key: &'static str, input: &str, force: bool) { self.write_with_interrupt(index, key, input, force, None); }
+
+    fn write_with_interrupt(&mut self, index: usize, key: &'static str, input: &str, force: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) {
+        if !self.write_single(index, key, input, force, interrupt) { return; }
+        if self.mode_sync && is_syncable_picture_key(key) && self.monitors.len() > 1 {
+            let model = self.monitors[index].model.clone();
+            let sibs: Vec<_> = (0..self.monitors.len()).filter(|&i| i != index && self.monitors[i].model.eq_ignore_ascii_case(&model)).collect();
+            for sib in sibs { let _ = self.write_single(sib, key, input, force, None); }
+        }
+    }
+
+    fn step_feature(&mut self, index: usize, key: &'static str, delta: i16) {
+        self.write(index, key, &format!("{delta:+}"), false);
+        if let Some(f) = self.monitors.get_mut(index).and_then(|m| m.feature(key)) { self.reload_feature(index, &f); }
+    }
+    fn read_feat(&mut self, i: usize, k: &str) -> Option<Reading> { let m = self.monitors.get_mut(i)?; let f = m.feature(k)?; m.read(&f).ok() }
+
+    fn execute_hotkey(&mut self, action: HotkeyAction, under_cursor: bool) {
+        use HotkeyAction as H;
+        if self.monitors.is_empty() { return; }
+        let idx = if under_cursor && let Some(os_id) = os_controls::monitor_id_under_cursor() && let Some(i) = self.monitors.iter().position(|m| same_display_id(&m.id, &os_id)) { i } else { self.active_monitor.min(self.monitors.len() - 1) };
+        let step = match action {
+            H::BrightnessUp => Some(("brightness", 5)), H::BrightnessDown => Some(("brightness", -5)), H::ContrastUp => Some(("contrast", 5)),
+            H::ContrastDown => Some(("contrast", -5)), H::SaturationUp => Some(("saturation", 5)), H::SaturationDown => Some(("saturation", -5)),
+            H::OverdriveUp => Some(("od", 1)), H::OverdriveDown => Some(("od", -1)), H::BlueLightUp => Some(("blue-light", 1)), H::BlueLightDown => Some(("blue-light", -1)), _ => None,
+        };
+        if let Some((k, d)) = step { return self.step_feature(idx, k, d); }
+        match action {
+            H::EzOsdToggle => if self.ez_osd_open == Some(idx) {
+                if let Some(m) = self.monitors.get_mut(idx) { let _ = m.set_vcp(0xEB, 0); } self.ez_osd_open = None;
+            } else {
+                if let Some(prev) = self.ez_osd_open.filter(|&p| p != idx) && let Some(m) = self.monitors.get_mut(prev) { let _ = m.set_vcp(0xEB, 0); }
+                if let Some(m) = self.monitors.get_mut(idx) { let _ = m.set_vcp(0xEB, 1); } self.ez_osd_open = Some(idx);
+            },
+            H::ShadowBoostUp => self.nudge_enum(idx, "shadow-boost", 1, false), H::ShadowBoostDown => self.nudge_enum(idx, "shadow-boost", -1, false),
+            H::CycleFpsCounter => self.nudge_enum(idx, "fps-counter", 1, true), H::CycleInput => self.nudge_enum(idx, "input", 1, true),
+            H::ToggleAscr => if let Some(r) = self.read_feat(idx, "ascr") { self.write(idx, "ascr", if r.on.unwrap_or(r.current != 0) { "off" } else { "on" }, false); },
+            H::TogglePipPbp => if let Some(r) = self.read_feat(idx, "pip-mode") { let t = if r.current != 0 { self.last_pip_mode = r.current; 0 } else { self.last_pip_mode.max(1) }; self.write(idx, "pip-mode", &t.to_string(), false); },
+            H::ToggleKvm | H::SwitchKvmUsb => if let Some(Ok(v)) = self.monitors.get_mut(idx).map(|m| m.get_vcp(0xF3)) {
+                self.write(idx, "kvm", if matches!(action, H::ToggleKvm) { if v.current == 1 { "2" } else { "1" } } else if v.current == 2 { "3" } else { "2" }, false);
+            },
+            H::TogglePowerSaving => if let Some(r) = self.read_feat(idx, "power-saving") { self.write(idx, "power-saving", if r.current == 0 { "1" } else { "0" }, false); },
+            H::ToggleCrosshair => if let Some(m) = self.monitors.get_mut(idx) && let Some(f) = m.feature("crosshair") && let Ok(r) = m.read(&f) {
+                let next = if r.current == 0 { declared_choices(&f, declared(m, f.code).as_deref()).into_iter().find(|c| c.raw != 0).map_or_else(|| "1".into(), |c| c.name.into_owned()) } else { "off".into() };
+                self.write(idx, "crosshair", &next, false);
+            },
+            _ => {}
+        }
+    }
+
+    fn nudge_enum(&mut self, index: usize, key: &'static str, step: isize, wrap: bool) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let Some(f) = m.feature(key) else { return };
+        let choices = declared_choices(&f, declared(m, f.code).as_deref());
+        if choices.is_empty() { return; }
+        let Ok(r) = m.read(&f) else { return };
+        let (pos, len) = (r.selected.as_deref().and_then(|s| choices.iter().position(|c| c.name == s)).unwrap_or(0) as isize, choices.len() as isize);
+        self.write(index, key, &choices[if wrap { (pos + step).rem_euclid(len) } else { (pos + step).clamp(0, len - 1) } as usize].name, false);
+    }
+
+    pub(crate) fn osd_operate(&mut self, index: usize, op: u16) {
+        if let Some(m) = self.monitors.get_mut(index) && let Err(e) = m.set_vcp(0xEB, op) { self.emit_status(format!("OSD command failed: {e}"), true); }
+    }
+
+    fn compare_hold(&mut self, index: usize, active: bool) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        if active {
+            if self.compare_live.contains_key(&index) { return; }
+            self.compare_live.insert(index, m.capture_compare_snapshot());
+            if let Some(base) = self.compare_baselines.get(&index) { let _ = m.restore_compare_snapshot(base); self.load_monitor(index); }
+            self.emit(WorkerEvent::CompareStateChanged { index, comparing: true });
+        } else if let Some(live) = self.compare_live.remove(&index) {
+            let _ = m.restore_compare_snapshot(&live); self.load_monitor(index); self.emit(WorkerEvent::CompareStateChanged { index, comparing: false });
+        }
+    }
+
+    fn commit_compare_baseline(&mut self, index: usize) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let snap = m.capture_compare_snapshot(); self.compare_baselines.insert(index, snap); self.compare_live.remove(&index);
+        self.emit(WorkerEvent::CompareStateChanged { index, comparing: false }); self.emit_status("Saved Compare baseline", false);
+    }
+    pub(crate) fn apply_profile(&mut self, index: usize, name: &str) {
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        match profiles::load_profile(name).and_then(|p| profiles::apply_profile(m, &p)) { Ok(_) => { self.emit_status(format!("Applied profile \"{name}\""), false); self.load_monitor(index); } Err(e) => self.emit_status(format!("Couldn't apply profile \"{name}\": {e}"), true) }
+    }
+    fn export_profile(&mut self, name: &str, path: PathBuf, dwc_format: bool) {
+        let active_line = self.monitors.get(self.active_monitor).map_or(ProductLine::Unknown, Monitor::product_line);
+        let res = profiles::load_profile(name).and_then(|p| if dwc_format { profiles::export_dwc_profile(&p, match ProductLine::from_model(&p.model) { ProductLine::Unknown => active_line, l => l }, &path) } else { profiles::export_profile(&p, &path) });
+        match res { Ok(()) => self.emit_status(format!("Exported \"{name}\" to {}", path.display()), false), Err(e) => self.emit_status(format!("Export failed: {e}"), true) }
+    }
+
+    fn cli_run(&mut self, display: Option<&str>, mut f: impl FnMut(&mut Self, usize) -> Result<DaemonItem, String>) -> DaemonReply {
+        let idxs = match Monitor::select_indices(&self.monitors, display) { Ok(i) => i, Err(e) => return DaemonReply::err(e) };
+        let mut items = Vec::with_capacity(idxs.len());
+        for i in idxs { if i < self.monitors.len() { match f(self, i) { Ok(it) => items.push(it), Err(e) => return DaemonReply::err(e) } } }
+        DaemonReply::ok(items)
+    }
+
+    /// Serves CLI `list`, `status`, `get`, `set`, and `profile apply` directly from cached handles (ZERO `enumerate()` calls).
+    pub(crate) fn handle_daemon_cli(&mut self, req: DaemonRequest) -> DaemonReply {
+        use DaemonRequest as R;
+        let unknown = |f: &str| format!("unknown feature '{f}', see 'features --all'");
+        match req {
+            R::List => DaemonReply::ok_monitors(self.monitors.iter().enumerate().map(|(index, m)| DaemonMonitorInfo {
+                index, model: m.model.clone(), id: m.id.clone(), connector: m.connector.clone(),
+                manufacturer: m.edid.as_ref().map(|e| e.manufacturer.clone()), serial: m.edid.as_ref().and_then(|e| e.serial.clone()),
+                product_line: format!("{:?}", m.product_line()), is_asus: m.is_asus(), is_oled: m.is_oled(),
+            }).collect()),
+            R::Status { display, all } => match Monitor::select_indices(&self.monitors, display.as_deref()) {
+                Err(e) => DaemonReply::err(e),
+                Ok(idxs) => DaemonReply::ok_statuses(idxs.into_iter().filter_map(|i| {
+                    let (m, mut cache) = (self.monitors.get_mut(i)?, HashMap::new());
+                    let features = m.features(all).into_iter().filter(|f| f.kind != Kind::Action).map(|f| match m.read_cached(&f, &mut cache) { Ok(r) => daemon_item(m, &f, r), Err(e) => daemon_feat_item(m, &f, String::new(), true, Some(e)) }).collect();
+                    Some(DaemonMonitorStatus { model: m.model.clone(), id: m.id.clone(), connector: m.connector.clone(), features })
+                }).collect()),
+            },
+            R::Get { display, feature } => self.cli_run(display.as_deref(), |s, i| { let m = &mut s.monitors[i]; let f = m.feature(&feature).ok_or_else(|| unknown(&feature))?; m.read(&f).map(|r| daemon_item(m, &f, r)) }),
+            R::Set { display, feature, value, force } => self.cli_run(display.as_deref(), |s, i| {
+                let f = s.monitors[i].feature(&feature).ok_or_else(|| unknown(&feature))?;
+                s.monitors[i].write(&f, &value, force)?;
+                let item = daemon_feat_item(&s.monitors[i], &f, value.clone(), false, None);
+                s.refresh_after_write(i, &f, &value, true, None);
+                Ok(item)
+            }),
+            R::ApplyProfile { display, name } => match profiles::load_profile(&name) {
+                Err(e) => DaemonReply::err(e),
+                Ok(profile) => self.cli_run(display.as_deref(), |s, i| {
+                    let n = profiles::apply_profile(&mut s.monitors[i], &profile)?;
+                    let item = DaemonItem { model: s.monitors[i].model.clone(), id: s.monitors[i].id.clone(), text: format!("applied profile '{}' ({n} settings)", profile.name), ..Default::default() };
+                    s.load_monitor(i);
+                    Ok(item)
+                }),
+            },
+        }
+    }
+}

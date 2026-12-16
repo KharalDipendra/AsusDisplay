@@ -1,11 +1,6 @@
 target/
-node_modules/
-gui/dist/
-gui/src-tauri/gen/
+dist/
 
-# Local only: notes for Claude Code, the raw UI drop-in, and the decompiled ASUS
-# app (ASUS copyright, contains monitor serials).
+# Local only: agent notes and decompiled ASUS app (ASUS copyright, monitor serials).
 CLAUDE.md
-NEW UI/
 re/
-crates/
