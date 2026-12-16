@@ -91,6 +91,7 @@ pub fn set_active_theme(theme: AppTheme, line: ProductLine) {
 fn pal() -> &'static Palette { &PALETTES[(ACTIVE_PALETTE.load(Ordering::Relaxed) as usize).min(PALETTES.len() - 1)] }
 
 /// Active theme `(surface, text, accent)` as `0xRRGGBB` for native OS overlays.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn palette_rgb_u32() -> (u32, u32, u32) { let p = pal(); (p.surface, p.text, p.accent) }
 
 macro_rules! pal_colors {

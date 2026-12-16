@@ -161,7 +161,11 @@ fn try_via_daemon(cli: &Cli) -> Option<Result<()>> {
         _ => return None,
     };
     let reply = daemon_ipc::try_send(&req)?;
-    if !reply.ok { return Some(Err(reply.error.unwrap_or_else(|| "daemon request failed".into()))); }
+    if !reply.ok {
+        let msg = reply.error.unwrap_or_else(|| "daemon request failed".into());
+        if msg.contains("unknown variant") { return None; }
+        return Some(Err(msg));
+    }
     Some(match &cli.command {
         Command::List => emit(cli.json, &reply.monitors, || for m in &reply.monitors { print_mon_row(m.index, &m.model, &m.id, m.connector.as_deref(), m.serial.as_deref()); }),
         Command::Status => emit_slice(cli.json, &reply.statuses, || for s in &reply.statuses {

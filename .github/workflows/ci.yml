@@ -25,7 +25,7 @@ jobs:
           grep -q "^version = \"$ver\"" gui/Cargo.toml
           grep -q "version = \"$ver\"" flake.nix
           grep -q "^pkgver=$ver" packaging/aur/PKGBUILD
-          grep -q "#define MyAppVersion \"$ver\"" packaging/windows/installer.iss
+          grep -q "#define AppVersion \"$ver\"" packaging/windows/installer.iss
           grep -q "v$ver" README.md
 
           # Never track local-only CLAUDE.md or decompiled re/

@@ -62,17 +62,17 @@ mod linux_io {
     fn scan_drm_connectors(verbose: bool) -> Vec<DrmConnector> {
         children(Path::new("/sys/class/drm")).filter_map(|conn| {
             let sysfs = name_of(&conn);
-            let (_, connector) = sysfs.split_once('-')?;
+            let connector = sysfs.split_once('-')?.1.to_string();
             if !sysfs.starts_with("card") || read_text(&conn.join("status")) != "connected" { return None; }
             let aux_bus = children(&conn).find_map(|c| parse_bus(&name_of(&c)));
             let ddc_bus = fs::canonicalize(conn.join("ddc")).ok().and_then(|t| parse_bus(&name_of(&t)));
             if verbose {
-                if is_internal_connector(connector) { eprintln!("{sysfs}: internal panel, skipping"); }
+                if is_internal_connector(&connector) { eprintln!("{sysfs}: internal panel, skipping"); }
                 else if let Some(b) = aux_bus.or(ddc_bus) { eprintln!("{sysfs}: i2c-{b}"); }
                 else { eprintln!("{sysfs}: connected, but no I2C bus"); }
             }
-            let edid = (!is_internal_connector(connector)).then(|| fs::read(conn.join("edid")).ok().and_then(|d| Edid::parse(&d))).flatten();
-            Some(DrmConnector { sysfs_name: sysfs, connector: connector.into(), connected: true, aux_bus, ddc_bus, edid })
+            let edid = (!is_internal_connector(&connector)).then(|| fs::read(conn.join("edid")).ok().and_then(|d| Edid::parse(&d))).flatten();
+            Some(DrmConnector { sysfs_name: sysfs, connector, connected: true, aux_bus, ddc_bus, edid })
         }).collect()
     }
     fn scan_i2c_adapters() -> Vec<I2cAdapter> {
