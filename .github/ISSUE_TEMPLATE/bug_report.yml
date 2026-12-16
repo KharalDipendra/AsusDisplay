@@ -14,7 +14,7 @@ body:
     id: env
     attributes:
       label: OS, GPU, and version
-      placeholder: "e.g. Ubuntu 24.04 (GNOME Wayland), NVIDIA 565, AsusDisplay 0.3.4"
+      placeholder: "e.g. Ubuntu 24.04 (GNOME Wayland), NVIDIA 565, AsusDisplay 1.0.0"
     validations:
       required: true
   - type: textarea

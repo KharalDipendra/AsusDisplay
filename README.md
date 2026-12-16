@@ -108,15 +108,15 @@ it just works. **Copy report** in the app's Settings page copies everything I ne
 ## Install
 
 <!-- DOWNLOAD_LINKS_START -->
-Latest release: **[v0.3.4](https://github.com/KharalDipendra/AsusDisplay/releases/tag/v0.3.4)**
+Latest release: **[v1.0.0](https://github.com/KharalDipendra/AsusDisplay/releases/tag/v1.0.0)**
 
 | Platform | Download | Notes |
 |---|---|---|
-| **Windows (Installer)** | [`AsusDisplay-0.3.4-Setup-x86_64.exe`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.4/AsusDisplay-0.3.4-Setup-x86_64.exe) | Recommended for most Windows users |
-| **Windows (Portable)** | [`asusdisplay-v0.3.4-windows-x86_64.zip`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.4/asusdisplay-v0.3.4-windows-x86_64.zip) | GUI + CLI binaries |
-| **Debian / Ubuntu** | [`asusdisplay_0.3.4_amd64.deb`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.4/asusdisplay_0.3.4_amd64.deb) | Sets up `i2c-dev` + udev automatically |
-| **Linux (AppImage)** | [`AsusDisplay-0.3.4-x86_64.AppImage`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.4/AsusDisplay-0.3.4-x86_64.AppImage) | Portable (glibc 2.35+, no `libfuse2` needed) |
-| **Linux (Tarball)** | [`asusdisplay-v0.3.4-linux-x86_64.tar.gz`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v0.3.4/asusdisplay-v0.3.4-linux-x86_64.tar.gz) | Extract & run `./install.sh` |
+| **Windows (Installer)** | [`AsusDisplay-1.0.0-Setup-x86_64.exe`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.0.0/AsusDisplay-1.0.0-Setup-x86_64.exe) | Recommended for most Windows users |
+| **Windows (Portable)** | [`asusdisplay-v1.0.0-windows-x86_64.zip`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.0.0/asusdisplay-v1.0.0-windows-x86_64.zip) | GUI + CLI binaries |
+| **Debian / Ubuntu** | [`asusdisplay_1.0.0_amd64.deb`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.0.0/asusdisplay_1.0.0_amd64.deb) | Sets up `i2c-dev` + udev automatically |
+| **Linux (AppImage)** | [`AsusDisplay-1.0.0-x86_64.AppImage`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.0.0/AsusDisplay-1.0.0-x86_64.AppImage) | Portable (glibc 2.35+, no `libfuse2` needed) |
+| **Linux (Tarball)** | [`asusdisplay-v1.0.0-linux-x86_64.tar.gz`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.0.0/asusdisplay-v1.0.0-linux-x86_64.tar.gz) | Extract & run `./install.sh` |
 <!-- DOWNLOAD_LINKS_END -->
 
 Or browse all releases on [Releases](../../releases), or build from source below.
@@ -143,7 +143,7 @@ You can keep DisplayWidget Center installed, just don't run both at the same tim
 module and udev permissions automatically):
 
 ```sh
-sudo apt install ./asusdisplay_0.3.4_amd64.deb
+sudo apt install ./asusdisplay_1.0.0_amd64.deb
 ```
 
 **AppImage (any distro, glibc 2.35+):** download the AppImage above, make it executable, and run
@@ -151,12 +151,12 @@ sudo apt install ./asusdisplay_0.3.4_amd64.deb
 `ddcutil`):
 
 ```sh
-chmod +x AsusDisplay-0.3.4-x86_64.AppImage
-./AsusDisplay-0.3.4-x86_64.AppImage --setup-udev
-./AsusDisplay-0.3.4-x86_64.AppImage
+chmod +x AsusDisplay-1.0.0-x86_64.AppImage
+./AsusDisplay-1.0.0-x86_64.AppImage --setup-udev
+./AsusDisplay-1.0.0-x86_64.AppImage
 ```
 
-You can also run the bundled CLI with `./AsusDisplay-0.3.4-x86_64.AppImage --cli list`.
+You can also run the bundled CLI with `./AsusDisplay-1.0.0-x86_64.AppImage --cli list`.
 
 **Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 

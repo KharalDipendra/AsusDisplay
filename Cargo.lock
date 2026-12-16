@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "asusdisplay"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "clap",
  "libc",
@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "asusdisplay-gui"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "asusdisplay",
  "async-channel",
