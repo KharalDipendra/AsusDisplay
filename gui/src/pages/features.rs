@@ -128,7 +128,7 @@ fn render_picture(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, c
 fn render_oled_care(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, cards: &mut Vec<AnyElement>) {
     let (d, tm) = (&vr.daemon, state.settings.target_mode);
     let mut top = Vec::new();
-    if let Some(u) = state.feature("usage-hours").filter(|f| !f.is_locked()) { top.push(value_row("Panel usage time", hint("Reported directly by the monitor."), format!("{} hours", u.text), theme::text())); }
+    if let Some(u) = state.feature("usage-hours").filter(|f| !f.is_locked()) { top.push(value_row("Panel usage time", hint("Reported directly by the monitor."), u.text.clone(), theme::text())); }
     let tm_hint = if cfg!(windows) { "Dims everything outside the active foreground window with a click-through black veil." } else { "Overlay dimmer requires Windows or an X11 compositor; Wayland restricts global overlays." };
     top.push(switch_row("oled-target-mode", "OLED Target Mode", hint(tm_hint), tm, !cfg!(windows), on_daemon(d, move |s, cx| { s.mutate_settings(|c| c.target_mode = !tm, cx); s.sync_target_mode_overlay(); })));
     cards.push(card("Panel Usage & Target Mode", top).into_any_element());

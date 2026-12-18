@@ -94,7 +94,13 @@ pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> 
         if matches!(f.kind, Kind::Action | Kind::Info) || f.force || BLOCKED_VCP_CODES.contains(&f.code) || (legacy && f.code == 0xF8) { continue; }
         codes.entry(f.code).or_default().push(f);
     }
-    for c in CORE_VCP_CODES { if c != 0xDC || is_asus { codes.entry(c).or_default(); } }
+    for c in CORE_VCP_CODES {
+        if c == 0xDC {
+            if is_asus { codes.entry(if mon.product_line() == ProductLine::ProArt { 0xE3 } else { 0xDC }).or_default(); }
+        } else {
+            codes.entry(c).or_default();
+        }
+    }
     let (mut vcp_values, mut asus_compat, mut last_err) = (BTreeMap::new(), BTreeMap::new(), None);
     for (code, feats) in codes {
         match mon.get_vcp(code) {
@@ -104,7 +110,7 @@ pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> 
                 let val = if code == 0xFD { vcp.current & !PIXEL_CLEANING_BIT } else { vcp.current };
                 let hex = format!("0x{code:02X}");
                 vcp_values.insert(hex.clone(), val);
-                if CORE_VCP_CODES.contains(&code) { asus_compat.insert(hex, i32::from(val)); }
+                if CORE_VCP_CODES.contains(&code) || (code == 0xE3 && mon.product_line() == ProductLine::ProArt) { asus_compat.insert(hex, i32::from(val)); }
             }
             Err(e) => last_err = Some(e),
         }

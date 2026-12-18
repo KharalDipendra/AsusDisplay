@@ -24,13 +24,13 @@ impl MonitorInfo {
 pub struct LightBarSnapshot { pub state: LightBarHwState, pub count: usize, pub presets: Vec<LightBarPreset>, pub auto_config: LightBarAutoConfig, pub active_preset: Option<String> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LockReason { OsHdrActive, NoHdrSignal, ColorTempNotUser, PictureMode(String), Other(String) }
+pub enum LockReason { OsHdrActive, NoHdrSignal, ColorTempNotUser, PictureMode(String), Unavailable, Other(String) }
 impl LockReason {
     pub fn display_text(&self) -> String {
         match self {
             Self::OsHdrActive => "Locked while OS HDR is active".into(), Self::NoHdrSignal => "No HDR signal detected — enable OS HDR first".into(),
             Self::ColorTempNotUser => "Set Color Temperature to User".into(), Self::PictureMode(m) if !m.is_empty() => format!("Not available in {m} mode"),
-            Self::PictureMode(_) => "Not available in this picture mode".into(), Self::Other(msg) => msg.clone(),
+            Self::PictureMode(_) => "Not available in this picture mode".into(), Self::Unavailable => "Not currently available".into(), Self::Other(msg) => msg.clone(),
         }
     }
 }
@@ -57,7 +57,8 @@ impl FeatureState {
 fn classify_lock(f: &Feature, text: &str, os_hdr: bool, mode: Option<&str>) -> LockReason {
     if f.key == "hdr" { return LockReason::NoHdrSignal; }
     if matches!(f.key, "red" | "green" | "blue") && text.eq_ignore_ascii_case("set Color Temperature to User") { return LockReason::ColorTempNotUser; }
-    if text == "n/a in current mode" {
+    if matches!(text, "n/a" | "n/a in current mode") {
+        if !matches!(f.group, "Picture" | "Color" | "Gaming" | "GamePlus") { return LockReason::Unavailable; }
         return if os_hdr && matches!(f.group, "Picture" | "Color") && f.key != "brightness" { LockReason::OsHdrActive } else { LockReason::PictureMode(mode.unwrap_or_default().into()) };
     }
     let mut c = text.chars();
@@ -137,5 +138,16 @@ mod tests {
         assert_eq!(names(&hdr, &[1, 2, 3]), ["cinema"]);
         let pa = mf("mode", 0xE3, vec![Choice::borrowed(0x01FF, "native", "Native"), Choice::borrowed(0x05FF, "srgb", "sRGB"), Choice::borrowed(0x0F00, "hdr-pq", "HDR PQ")]);
         assert_eq!(names(&pa, &[0x05, 0x0F]), ["srgb", "hdr-pq"]);
+    }
+
+    #[test]
+    fn classify_lock_only_blames_picture_mode_for_picture_groups() {
+        let mut osd = mf("osd-shortcut-2", 0xFB, vec![]);
+        osd.group = "OSD";
+        assert_eq!(classify_lock(&osd, "n/a", false, Some("User 1")), LockReason::Unavailable);
+        assert_eq!(classify_lock(&osd, "n/a in current mode", false, Some("User 1")), LockReason::Unavailable);
+        let pic = mf("contrast", 0x12, vec![]);
+        assert_eq!(classify_lock(&pic, "n/a in current mode", false, Some("User 1")), LockReason::PictureMode("User 1".into()));
+        assert_eq!(classify_lock(&pic, "n/a in current mode", true, Some("User 1")), LockReason::OsHdrActive);
     }
 }

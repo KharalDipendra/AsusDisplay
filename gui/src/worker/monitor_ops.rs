@@ -147,6 +147,11 @@ impl WorkerState {
             }
             "reset" => { thread::sleep(Duration::from_millis(300)); self.load_monitor(index); }
             _ if f.kind == Kind::Action || (f.kind == Kind::Continuous && !force_slider_reload) => {}
+            _ if f.packed => {
+                let Some(m) = self.monitors.get_mut(index) else { return };
+                let defs: Vec<_> = m.features(false).into_iter().filter(|x| x.code == f.code).collect();
+                self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
+            }
             _ => { self.reload_feature(index, f); }
         }
     }
@@ -173,7 +178,7 @@ impl WorkerState {
             if self.reload_feature(index, &f) { self.emit_status(format!("Couldn't change {}: {e}", f.label), true); } else { self.emit_status(format!("Lost connection to {model}. Looking for monitors again…"), true); self.recover(index); }
             self.emit(WorkerEvent::WriteFinished { index, key }); return false;
         }
-        if key == "pip-mode" && let Some(v) = input.parse::<u16>().ok().filter(|&v| v != 0) { self.last_pip_mode = v; }
+        if key == "pip-mode" && let Some(v) = f.choices.iter().find(|c| c.name.eq_ignore_ascii_case(input)).map(|c| c.raw).or_else(|| input.parse::<u16>().ok()).filter(|&v| v != 0) { self.last_pip_mode = v; }
         let scaled = f.kind == Kind::Continuous && self.monitors.get_mut(index).is_some_and(|m| (f.code == 0x10 && (m.product_line() == ProductLine::ProArt || m.is_dock())) || f.display_scale(m.product_line(), m.new_table(), 100) > 1);
         self.refresh_after_write(index, &f, input, scaled, interrupt); self.emit(WorkerEvent::WriteFinished { index, key }); true
     }

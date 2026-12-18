@@ -29,7 +29,7 @@ use asusdisplay::platform::daemon_ipc::{
 use asusdisplay::protocol::caps::{
     CachedEntry, Capabilities, cache_key, resolve_cached_entry, step_to_nits,
 };
-use asusdisplay::protocol::catalog::{self, Kind, ProductLine, TOGGLES};
+use asusdisplay::protocol::catalog::{self, Kind, ProductLine, TOGGLES, UsageTimeUnit};
 use asusdisplay::protocol::edid::Edid;
 use asusdisplay::protocol::{Result as CoreResult, Vcp, parse_number, sanitize_sleep_multiplier};
 use asusdisplay::transport::Ddc;
@@ -436,7 +436,126 @@ fn prop_class_b_gating_and_locked_vcp() {
     let pcr = catalog::lookup_static("XG27ACDMS", true, "pixel-clean-reminder").unwrap();
     assert!(Monitor::is_locked_vcp(&hdr_new, Vcp { current: 0, max: 0 }));
     assert!(Monitor::is_locked_vcp(&hdr_leg, Vcp { current: 0, max: 0 }));
+    assert!(Monitor::is_locked_vcp(&hdr_new, Vcp { current: 0, max: 0x00FE }));
+    assert!(!Monitor::is_locked_vcp(&hdr_new, Vcp { current: 0x0101, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&hdr_new, Vcp { current: 0x00FE, max: 0x0104 }));
     assert!(!Monitor::is_locked_vcp(&pcr, Vcp { current: 0, max: 0 }));
+    assert!(!Monitor::is_locked_vcp(&pcr, Vcp { current: 8, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&pcr, Vcp { current: 0x00FE, max: 0x00FE }));
+
+    // Issue #3: PA32QCV 0xFB returns current=0x030B (Brightness + Volume), max=0x00FE.
+    // Neither packed slot may lock on max==0x00FE/0xFE00/0xFEFE; only a slot's own 0xFE current byte locks it.
+    let s1 = catalog::lookup_static("PA32QCV", true, "osd-shortcut-1").unwrap();
+    let s2 = catalog::lookup_static("PA32QCV", true, "osd-shortcut-2").unwrap();
+    for max in [0x00FEu16, 0xFE00, 0xFEFE, 0xFFFF, 0x0000] {
+        let v = Vcp { current: 0x030B, max };
+        assert!(!Monitor::is_locked_vcp(&s1, v), "osd-shortcut-1 falsely locked on {v:?}");
+        assert!(!Monitor::is_locked_vcp(&s2, v), "osd-shortcut-2 falsely locked on {v:?}");
+    }
+    assert!(!Monitor::is_locked_vcp(&s1, Vcp { current: 0x03FE, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&s2, Vcp { current: 0x03FE, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&s1, Vcp { current: 0xFE0B, max: 0x00FE }));
+    assert!(!Monitor::is_locked_vcp(&s2, Vcp { current: 0xFE0B, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&s1, Vcp { current: 0xFEFE, max: 0xFEFE }));
+    assert!(Monitor::is_locked_vcp(&s2, Vcp { current: 0xFEFE, max: 0xFEFE }));
+
+    // Sibling packed VCPs (0xF5 PIP sources, 0xF6 PIP modes): same pattern, plus single-byte 0x00FE/0x00FE lock.
+    for (k_lo, k_hi, valid_cur) in [("pip-source-a", "pip-source-b", 0x0F11u16), ("pip-mode-a", "pip-mode-b", 0x0405u16)] {
+        let flo = catalog::lookup_static("XG27ACDMS", true, k_lo).unwrap();
+        let fhi = catalog::lookup_static("XG27ACDMS", true, k_hi).unwrap();
+        for max in [0x00FEu16, 0xFE00, 0xFEFE, 0x0000, 0xFFFF] {
+            assert!(!Monitor::is_locked_vcp(&flo, Vcp { current: valid_cur, max }));
+            assert!(!Monitor::is_locked_vcp(&fhi, Vcp { current: valid_cur, max }));
+        }
+        assert!(Monitor::is_locked_vcp(&flo, Vcp { current: 0x00FE, max: 0x00FE }));
+        assert!(Monitor::is_locked_vcp(&fhi, Vcp { current: 0x00FE, max: 0x00FE }));
+    }
+
+    // Non-mode-locked enums (ProArt/Gaming mode, input, language, power, rest-reminder, screen-move)
+    // must NOT falsely lock when firmware reports max=0x00FE alongside a valid current value.
+    for (model, key, valid_cur) in [
+        ("PA32QCV", "mode", 0x16FFu16),
+        ("XG27ACDMS", "mode", 0x0004u16),
+        ("PA32QCV", "input", 0x000Fu16),
+        ("PA32QCV", "language", 0x0002u16),
+        ("PA32QCV", "power", 0x0001u16),
+        ("PA32QCV", "rest-reminder", 0x0006u16),
+        ("XG27ACDMS", "screen-move", 0x0003u16),
+    ] {
+        let f = catalog::lookup_static(model, true, key).unwrap();
+        assert!(!Monitor::is_locked_vcp(&f, Vcp { current: valid_cur, max: 0x00FE }), "{model}/{key} falsely locked on max=0x00FE");
+        assert!(Monitor::is_locked_vcp(&f, Vcp { current: 0x00FE, max: 0x00FE }), "{model}/{key} missed current=0x00FE lock");
+    }
+
+    // Gamma (0x72): live XG27ACDMS (0x7800/0x0096) & max=0x00FE unlocked; Gaming 0x00FE/0x00FE, max=0, ProArt 0xFE00 locked.
+    let gamma = catalog::lookup_static("XG27ACDMS", true, "gamma").unwrap();
+    assert!(!Monitor::is_locked_vcp(&gamma, Vcp { current: 0x7800, max: 0x0096 }));
+    assert!(!Monitor::is_locked_vcp(&gamma, Vcp { current: 0x7800, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&gamma, Vcp { current: 0x7800, max: 0x0000 }));
+    assert!(Monitor::is_locked_vcp(&gamma, Vcp { current: 0x00FE, max: 0x00FE }));
+    assert!(Monitor::is_locked_vcp(&gamma, Vcp { current: 0xFE00, max: 0xA000 }));
+    assert!(Monitor::is_locked_vcp(&gamma, Vcp { current: 0x7800, max: 0xFE00 }));
+
+    // Issue #3 end-to-end PA32QCV read/write + compare snapshot / profile capture for 0xFB,
+    // and Issue #4 end-to-end usage time formatting (PA32QCV minutes vs XG27ACDMS / VG27AQL1A hours).
+    let (mut pa_qcv, _) = make_monitor(
+        "PA32QCV",
+        "AUS",
+        &[
+            (0x10, 200, 400),
+            (0xC0, 4736, 0),
+            (0xE3, 0x16FF, 0x00FE),
+            (0xFB, 0x030B, 0x00FE),
+            (0xEF, 0xB1, 0x0217),
+        ],
+        Ok("(vcp(10 C0 E3(01 05 16) EF FB(01 02 03 04 08 09 0A 0B 0C 0E)))"),
+        false,
+    );
+    assert_eq!(pa_qcv.usage_time_unit(), UsageTimeUnit::Minutes);
+    let f_u = pa_qcv.feature("usage-hours").unwrap();
+    let r_u = pa_qcv.read(&f_u).unwrap();
+    assert_eq!((r_u.current, r_u.text.as_str()), (4736, "78h 56m"));
+    let f_s1 = pa_qcv.feature("osd-shortcut-1").unwrap();
+    let f_s2 = pa_qcv.feature("osd-shortcut-2").unwrap();
+    let r_s1 = pa_qcv.read(&f_s1).unwrap();
+    let r_s2 = pa_qcv.read(&f_s2).unwrap();
+    assert!(!r_s1.unavailable && r_s1.selected.as_deref() == Some("brightness") && r_s1.text == "Brightness");
+    assert!(!r_s2.unavailable && r_s2.selected.as_deref() == Some("volume") && r_s2.text == "Volume");
+    // Writing shortcut 2 updates low byte and preserves shortcut 1; high-byte numeric input shifts cleanly.
+    pa_qcv.write(&f_s2, "input", true).unwrap();
+    assert_eq!(pa_qcv.get_vcp(0xFB).unwrap().current, 0x0307);
+    pa_qcv.write(&f_s1, "10", false).unwrap();
+    assert_eq!(pa_qcv.get_vcp(0xFB).unwrap().current, 0x0A07);
+    // Profile capture & compare snapshot include unlocked 0xFB even with max=0x00FE.
+    assert_eq!(pa_qcv.capture_compare_snapshot().get(&0xFB), Some(&0x0A07));
+    assert_eq!(capture_profile(&mut pa_qcv, "pa").unwrap().vcp_values.get("0xFB"), Some(&0x0A07));
+    // Half-locked packed VCP (0x03FE) MUST be excluded from both compare snapshot and profile capture!
+    let (mut pa_half, _) = make_monitor(
+        "PA32QCV",
+        "AUS",
+        &[(0x10, 200, 400), (0xFB, 0x03FE, 0x00FE), (0xEF, 0xB1, 0x0217)],
+        Ok("(vcp(10 EF FB(03 0B)))"),
+        false,
+    );
+    let half_snap = pa_half.capture_compare_snapshot();
+    assert_eq!(half_snap.get(&0x10), Some(&200));
+    assert!(!half_snap.contains_key(&0xFB));
+    let half_prof = capture_profile(&mut pa_half, "half").unwrap();
+    assert_eq!(half_prof.vcp_values.get("0x10"), Some(&200));
+    assert!(!half_prof.vcp_values.contains_key("0xFB"));
+
+    // XG27ACDMS with max==0 still reports hours (NOT minutes!).
+    let (mut xg_usage, _) = make_monitor(
+        "XG27ACDMS",
+        "AUS",
+        &[(0xC0, 2075, 0), (0xEF, 0xB1, 0x0217)],
+        Ok("(vcp(C0 EF))"),
+        false,
+    );
+    assert_eq!(xg_usage.usage_time_unit(), UsageTimeUnit::Hours);
+    let f_xg_u = xg_usage.feature("usage-hours").unwrap();
+    let r_xg_u = xg_usage.read(&f_xg_u).unwrap();
+    assert_eq!((r_xg_u.current, r_xg_u.text.as_str()), (2075, "2075 hours"));
 
     // Orientation 0xAA high-byte masking.
     let (mut pa_ori, _) = make_monitor(
@@ -555,11 +674,19 @@ fn prop_class_b_gating_and_locked_vcp() {
             let vcp = Vcp { current: c.sample_cur, max: c.sample_max };
             for f in &all {
                 let locked = Monitor::is_locked_vcp(f, vcp);
-                if matches!(f.kind, Kind::Toggle | Kind::Info) && locked {
-                    return Err(format!("Toggle/Info '{}' falsely locked on {vcp:?}", f.key));
+                if matches!(f.kind, Kind::Toggle | Kind::Info | Kind::Action) && locked {
+                    return Err(format!("Toggle/Info/Action '{}' falsely locked on {vcp:?}", f.key));
                 }
                 if f.kind == Kind::Continuous && c.sample_max > 254 && locked {
                     return Err(format!("Continuous '{}' with max>254 falsely locked on {vcp:?}", f.key));
+                }
+                if f.packed {
+                    let cur_is_fe = (f.mask == 0x00FF && (c.sample_cur & 0xFF) == 0xFE)
+                        || (f.mask == 0xFF00 && (c.sample_cur >> 8) == 0xFE);
+                    let whole_lock = c.sample_cur == 0x00FE && c.sample_max == 0x00FE && f.choice_for(c.sample_cur).is_none();
+                    if locked != (cur_is_fe || whole_lock) {
+                        return Err(format!("packed '{}' lock mismatch on {vcp:?}: got {locked}", f.key));
+                    }
                 }
             }
             Ok(())

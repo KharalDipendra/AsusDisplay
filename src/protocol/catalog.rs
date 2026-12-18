@@ -39,6 +39,26 @@ pub fn is_oled(model: &str) -> bool {
 }
 pub fn is_dock(model: &str) -> bool { contains_ascii_ci(model.trim().as_bytes(), b"_d") }
 pub fn is_self_calibration(model: &str) -> bool { ["pa32dc", "pa24us", "pa32ucxr", "pa32uce", "pa27ucge"].iter().any(|&t| model.trim().eq_ignore_ascii_case(t)) }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UsageTimeUnit { Hours, Minutes }
+
+pub fn usage_time_unit(model: &str) -> UsageTimeUnit {
+    if ["pa32qcv"].iter().any(|&t| model.trim().eq_ignore_ascii_case(t)) { UsageTimeUnit::Minutes } else { UsageTimeUnit::Hours }
+}
+
+pub fn format_usage_time(raw: u16, unit: UsageTimeUnit) -> String {
+    match unit {
+        UsageTimeUnit::Hours => if raw == 1 { "1 hour".into() } else { format!("{raw} hours") },
+        UsageTimeUnit::Minutes => match (raw / 60, raw % 60) {
+            (0, m) => format!("{m} min"),
+            (1, 0) => "1 hour".into(),
+            (h, 0) => format!("{h} hours"),
+            (h, m) => format!("{h}h {m}m"),
+        },
+    }
+}
 pub fn is_asus_vendor(c: u16) -> bool {
     matches!(c, 0x1A | 0x55..=0x58 | 0x66..=0x69 | 0x77..=0x7A | 0x88..=0x8B | 0x99..=0x9C | 0xA0..=0xA3 | 0xB1..=0xB4 | 0xC2..=0xC5 | 0xD3..=0xD6 | 0xE4..=0xE7 | 0xF5..=0xF8)
 }
@@ -241,7 +261,7 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
         s("volume", "Volume", VOLUME, "System"), c("input", "Input Source", INPUT_SOURCE, "System", INPUTS_LO).mask(0x00FF),
         c("gamma", "Gamma", GAMMA, "Picture", GAMMA_CHOICES).mask(0xFF00), s("sharpness", "Sharpness", SHARPNESS, "Picture"),
         s("saturation", "Saturation", SATURATION, "Picture"), s("hue", "Hue", HUE, "Picture"),
-        i("orientation", "Orientation", ORIENTATION, "System"), i("usage-hours", "Usage Time (hours)", USAGE_HOURS, "Info"),
+        i("orientation", "Orientation", ORIENTATION, "System"), i("usage-hours", "Usage Time", USAGE_HOURS, "Info"),
         c("language", "OSD Language", OSD_LANGUAGE, "System", LANGUAGES).mask(0x00FF),
         c("power", "Power", POWER_MODE, "System", POWER_CHOICES).forced("The monitor may stop answering until you press its power button."),
         i("battery", "Battery (%)", BATTERY, "System"), pd("pd-in", "USB-C Power In", PD_IN), pd("pd-out", "USB-C Power Out", PD_OUT),

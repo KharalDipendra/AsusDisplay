@@ -15,7 +15,7 @@ pub use device::monitor::{Monitor, Reading, Support};
 pub use device::{color_report, dial, firmware, lightbar, zenscreen};
 pub use platform::{config_dir, daemon_ipc, icc, os_controls, report};
 pub use protocol::caps::{Capabilities, clear_cache as clear_caps_cache};
-pub use protocol::catalog::{Choice, Feature, Kind, ProductLine};
+pub use protocol::catalog::{Choice, Feature, Kind, ProductLine, UsageTimeUnit};
 pub use protocol::edid::Edid;
 pub use protocol::{Result, Vcp, parse_number};
 pub use transport::{Ddc, Options, discovery_hint, http};

@@ -29,7 +29,7 @@ pub struct Support { #[serde(flatten)] pub feature: Feature, pub reason: String 
 
 pub struct Monitor {
     pub id: String, pub connector: Option<String>, pub model: String, pub edid: Option<Edid>,
-    product_line: ProductLine, is_oled: bool, is_dock: bool, is_self_cal: bool, is_asus: bool,
+    product_line: ProductLine, is_oled: bool, is_dock: bool, is_self_cal: bool, is_asus: bool, usage_time_unit: catalog::UsageTimeUnit,
     ddc: Box<dyn Ddc>, caps: Option<Result<Capabilities>>, use_cache: bool, skip_sleeps: bool,
     version: Option<Option<Vcp>>, shadow: [Option<Vcp>; 256],
     table_features: Option<Vec<Feature>>, feature_index: HashMap<&'static str, usize>, supported_indices: Option<Vec<usize>>,
@@ -42,7 +42,7 @@ impl Monitor {
         let is_asus = edid.as_ref().is_some_and(|e| e.manufacturer == "AUS") || product_line != ProductLine::Unknown;
         Monitor {
             id, connector, edid, product_line, is_asus, ddc,
-            is_oled: catalog::is_oled(&model), is_dock: catalog::is_dock(&model), is_self_cal: catalog::is_self_calibration(&model), model,
+            is_oled: catalog::is_oled(&model), is_dock: catalog::is_dock(&model), is_self_cal: catalog::is_self_calibration(&model), usage_time_unit: catalog::usage_time_unit(&model), model,
             caps: None, use_cache: false, skip_sleeps: false, version: None, shadow: [None; 256],
             table_features: None, feature_index: HashMap::new(), supported_indices: None,
         }
@@ -55,6 +55,7 @@ impl Monitor {
     #[inline] pub fn is_oled(&self) -> bool { self.is_oled }
     #[inline] pub fn is_dock(&self) -> bool { self.is_dock }
     #[inline] pub fn is_self_calibration(&self) -> bool { self.is_self_cal }
+    #[inline] pub fn usage_time_unit(&self) -> catalog::UsageTimeUnit { self.usage_time_unit }
     #[inline] pub fn is_blocked_code(code: u8, new_table: bool) -> bool { BLOCKED_BATCH_CODES.contains(&code) || (!new_table && code == catalog::HDR_LEGACY) }
     #[inline] pub fn is_locked_vcp(f: &Feature, vcp: Vcp) -> bool { is_locked_vcp(f, vcp) }
     #[inline] fn delay(&self, ms: u64) { if !self.skip_sleeps { sleep(Duration::from_millis(ms)); } }
@@ -183,7 +184,9 @@ impl Monitor {
         let vcp = self.read_vcp_cached(f.code, cache)?;
         let mut r = describe(f, vcp);
         if !r.unavailable {
-            if f.code == catalog::BRIGHTNESS {
+            if f.code == catalog::USAGE_HOURS {
+                r.text = catalog::format_usage_time(vcp.current, self.usage_time_unit);
+            } else if f.code == catalog::BRIGHTNESS {
                 if self.product_line == ProductLine::ProArt && let Ok(c) = self.capabilities() && let Some((lo, div)) = c.brightness_nits_params() {
                     r.text = format!("{} (step {} / {})", caps::step_to_nits(vcp.current, vcp.max, lo, div), vcp.current, vcp.max);
                 } else if self.is_dock { r.text = format!("{} / {}", vcp.current.saturating_add(1), vcp.max.saturating_add(1)); }
@@ -246,10 +249,13 @@ impl Monitor {
     pub fn capture_compare_snapshot(&mut self) -> BTreeMap<u8, u16> { self.capture_compare_snapshot_cached(&mut HashMap::new()) }
 
     pub fn capture_compare_snapshot_cached(&mut self, cache: &mut HashMap<u8, Result<Vcp>>) -> BTreeMap<u8, u16> {
-        let (nt, mut snap) = (self.new_table(), BTreeMap::new());
+        let (nt, mut snap, mut locked_codes) = (self.new_table(), BTreeMap::new(), [false; 256]);
         for f in self.features(false) {
             if matches!(f.kind, Kind::Action | Kind::Info) || f.force || matches!(f.code, catalog::INPUT_SOURCE | 0xF3 | catalog::TOGGLES) || Self::is_blocked_code(f.code, nt) { continue; }
-            if let Ok(v) = self.read_vcp_cached(f.code, cache) && !is_locked_vcp(&f, v) { snap.insert(f.code, v.current); }
+            if let Ok(v) = self.read_vcp_cached(f.code, cache) {
+                if is_locked_vcp(&f, v) { locked_codes[usize::from(f.code)] = true; snap.remove(&f.code); }
+                else if !locked_codes[usize::from(f.code)] { snap.insert(f.code, v.current); }
+            }
         }
         snap
     }
@@ -281,7 +287,7 @@ impl Monitor {
 
     fn choice_value(&mut self, f: &Feature, input: &str, force: bool) -> Result<u16> {
         let mut value = f.choices.iter().find(|c| c.name.eq_ignore_ascii_case(input)).map(|c| c.raw)
-            .or_else(|| parse_number(input).and_then(|n| u16::try_from(n).ok()))
+            .or_else(|| parse_number(input).and_then(|n| u16::try_from(n).ok()).map(|v| if f.mask == 0xFF00 && v > 0 && v <= 0xFF { v << 8 } else { v }))
             .ok_or_else(|| format!("{} takes one of: {}", f.key, f.choices.iter().map(|c| c.name.as_ref()).collect::<Vec<_>>().join(", ")))?;
         if f.key == "hdr" && value == 0 && !force { return Err("can't switch HDR off over DDC/CI; turn off HDR in your display settings".into()); }
         if force { return Ok(value); }
@@ -327,7 +333,7 @@ fn support_reason_with(f: &Feature, is_asus_vcp: bool, is_oled: bool, caps: Opti
 fn describe(f: &Feature, vcp: Vcp) -> Reading {
     let mut r = Reading { current: vcp.current, max: vcp.max, text: String::new(), unavailable: is_locked_vcp(f, vcp), on: None, selected: None };
     r.text = match f.kind {
-        _ if r.unavailable => "n/a in current mode".into(),
+        _ if r.unavailable => if matches!(f.group, "Picture" | "Color" | "Gaming" | "GamePlus" | "HDR") { "n/a in current mode" } else { "n/a" }.into(),
         Kind::Continuous => { r.max = if f.code == catalog::HUE && vcp.max == 0 { 100 } else { vcp.max }; format!("{} / {}", vcp.current, r.max) }
         Kind::Toggle => { let on = vcp.current & f.bit != 0; r.on = Some(on); (if on { "on" } else { "off" }).into() }
         Kind::Enum => match f.choice_for(vcp.current) {
@@ -338,6 +344,7 @@ fn describe(f: &Feature, vcp: Vcp) -> Reading {
         Kind::Info if f.code == catalog::FIRMWARE => format!("{} ({}, panel {})", vcp.max, format_fw_label(vcp.max), vcp.current & 0xFF),
         Kind::Info if f.key == "mcu-firmware" => if vcp.current == 254 { "none".into() } else { vcp.current.to_string() },
         Kind::Info if f.code == catalog::ORIENTATION => match vcp.current & 0xFF { 1 | 0xF1 => "0°".into(), 2 | 0xF3 => "90°".into(), 3 | 0xF2 => "180°".into(), 4 | 0xF0 => "270°".into(), o => format!("0x{o:02X}") },
+        Kind::Info if f.code == catalog::USAGE_HOURS => catalog::format_usage_time(vcp.current, catalog::UsageTimeUnit::Hours),
         Kind::Info if f.code == catalog::BATTERY => format!("{}%", vcp.current),
         _ => vcp.current.to_string(),
     };
@@ -345,12 +352,25 @@ fn describe(f: &Feature, vcp: Vcp) -> Reading {
 }
 
 pub fn is_locked_vcp(f: &Feature, vcp: Vcp) -> bool {
-    if matches!(f.kind, Kind::Toggle | Kind::Info) || f.key == "mcu-firmware" { return false; }
-    if !(f.kind == Kind::Continuous && vcp.max > 254) {
-        let b254 = |v: u16| (f.mask & 0x00FF != 0 && (v & 0xFF) == 0xFE) || (f.mask & 0xFF00 != 0 && (v >> 8) == 0xFE);
-        if b254(vcp.current) || b254(vcp.max) { return true; }
+    if matches!(f.kind, Kind::Toggle | Kind::Info | Kind::Action) || f.key == "mcu-firmware" { return false; }
+    let b254 = |v: u16| (f.mask & 0x00FF != 0 && (v & 0xFF) == 0xFE) || (f.mask & 0xFF00 != 0 && (v >> 8) == 0xFE);
+    if f.packed {
+        return b254(vcp.current) || (vcp.current == 0x00FE && vcp.max == 0x00FE && f.choice_for(vcp.current).is_none());
     }
-    (f.kind == Kind::Continuous && f.code != catalog::HUE && vcp.max == 0) || (f.kind == Kind::Enum && f.key == "hdr" && vcp.max == 0)
+    if f.kind == Kind::Continuous {
+        return vcp.max <= 254 && (b254(vcp.current) || b254(vcp.max) || (f.code != catalog::HUE && vcp.max == 0));
+    }
+    if f.key == "hdr" {
+        return b254(vcp.current) || vcp.max == 0 || (b254(vcp.max) && vcp.current == 0);
+    }
+    if f.code == catalog::GAMMA {
+        let (ch, cl, mh, ml) = (vcp.current >> 8, vcp.current & 0xFF, vcp.max >> 8, vcp.max & 0xFF);
+        return vcp.max == 0 || ch == 0xFE || mh == 0xFE || (ch == 0 && mh == 0 && (cl == 0xFE || ml == 0xFE));
+    }
+    if matches!(f.key, "mode" | "input" | "language" | "power" | "rest-reminder" | "pixel-clean-reminder" | "screen-move") {
+        return b254(vcp.current);
+    }
+    b254(vcp.current) || b254(vcp.max)
 }
 
 #[inline] fn contains_ascii_ci(h: &[u8], n: &[u8]) -> bool { !n.is_empty() && h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)) }

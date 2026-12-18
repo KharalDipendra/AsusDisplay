@@ -18,7 +18,8 @@ use asusdisplay::device::lightbar::{
 use asusdisplay::platform::os_controls::{ScreenRect, vcp_aa_to_degrees};
 use asusdisplay::protocol::caps::{Capabilities, fallback, step_to_nits};
 use asusdisplay::protocol::catalog::{
-    self, Kind, ProductLine, TOGGLES, Table, all_for_table, is_asus_vendor, is_private,
+    self, Kind, ProductLine, TOGGLES, Table, UsageTimeUnit, all_for_table, format_usage_time,
+    is_asus_vendor, is_private, usage_time_unit,
 };
 use asusdisplay::protocol::ddc_wire::{
     self, Reply, build_caps_req, build_get_vcp, build_set_vcp, packet, parse_vcp_reply, payload,
@@ -1241,5 +1242,48 @@ fn p16_color_report_nan_xss_and_svg_bar_overflow_bound() {
             rect_count += 1;
         }
         assert_eq!(rect_count, n, "expected exactly {n} bars, got {rect_count}");
+    }
+}
+
+/// P17: Exhaustive 65,536-state `format_usage_time` & `usage_time_unit` invariant proof.
+#[test]
+fn p17_exhaustive_usage_time_formatting() {
+    assert_eq!(usage_time_unit("PA32QCV"), UsageTimeUnit::Minutes);
+    assert_eq!(usage_time_unit(" pa32qcv "), UsageTimeUnit::Minutes);
+    for m in ["XG27ACDMS", "VG27AQL1A", "PA32UCXR", "PA27JCV", ""] {
+        assert_eq!(usage_time_unit(m), UsageTimeUnit::Hours);
+    }
+
+    assert_eq!(format_usage_time(0, UsageTimeUnit::Hours), "0 hours");
+    assert_eq!(format_usage_time(1, UsageTimeUnit::Hours), "1 hour");
+    assert_eq!(format_usage_time(2075, UsageTimeUnit::Hours), "2075 hours");
+    assert_eq!(format_usage_time(0, UsageTimeUnit::Minutes), "0 min");
+    assert_eq!(format_usage_time(59, UsageTimeUnit::Minutes), "59 min");
+    assert_eq!(format_usage_time(60, UsageTimeUnit::Minutes), "1 hour");
+    assert_eq!(format_usage_time(120, UsageTimeUnit::Minutes), "2 hours");
+    assert_eq!(format_usage_time(4736, UsageTimeUnit::Minutes), "78h 56m");
+
+    for raw in 0u16..=u16::MAX {
+        let h_txt = format_usage_time(raw, UsageTimeUnit::Hours);
+        assert!(h_txt.ends_with("hour") || h_txt.ends_with("hours"));
+        assert!(!h_txt.contains("hours hours"));
+
+        let m_txt = format_usage_time(raw, UsageTimeUnit::Minutes);
+        let (h, m) = (raw / 60, raw % 60);
+        let parsed_total: u16 = if let Some(s) = m_txt.strip_suffix(" min") {
+            let mv: u16 = s.parse().expect("valid min");
+            assert_eq!((h, mv), (0, m));
+            mv
+        } else if let Some(s) = m_txt.strip_suffix(" hour").or_else(|| m_txt.strip_suffix(" hours")) {
+            let hv: u16 = s.parse().expect("valid hours");
+            assert_eq!((hv, m), (h, 0));
+            hv * 60
+        } else {
+            let (hs, ms) = m_txt.split_once("h ").and_then(|(a, b)| Some((a, b.strip_suffix('m')?))).expect("valid Xh Ym");
+            let (hv, mv): (u16, u16) = (hs.parse().expect("h"), ms.parse().expect("m"));
+            assert!(hv > 0 && mv > 0 && mv < 60);
+            hv * 60 + mv
+        };
+        assert_eq!(parsed_total, raw, "lossy usage-time formatting for {raw} -> {m_txt}");
     }
 }
