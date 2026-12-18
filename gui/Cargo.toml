@@ -1,6 +1,6 @@
 [package]
 name = "asusdisplay-gui"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "Native GPUI desktop & status-bar utility for ASUS monitors"
 license = "MIT"

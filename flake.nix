@@ -21,7 +21,7 @@
     {
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "asusdisplay";
-        version = "1.0.0";
+        version = "1.0.1";
         src = ./.;
         cargoLock.lockFile = ./Cargo.lock;
 
