@@ -109,7 +109,7 @@ impl DaemonState {
                 let target = if index == active { v.clamp(0, amax) as u16 }
                     else if let (Some(d), Some(f)) = (delta, self.feature_on(index, "brightness")) { (i32::from(f.current) + d).clamp(0, i32::from(f.max.max(1))) as u16 }
                     else { v.clamp(0, 100) as u16 };
-                if let Some(f) = self.features.get_mut(&index).and_then(|mf| mf.get_mut("brightness")) { f.current = target; }
+                if let Some(f) = self.features.get_mut(&index).and_then(|mf| mf.get_mut("brightness")) { f.set_current(target); }
                 self.mark_pending(index, key, cx); self.worker.monitor(MonitorCmd::Write { index, key, input: target.to_string(), force });
             }
         } else {
@@ -117,7 +117,7 @@ impl DaemonState {
             if let Some(mf) = self.features.get_mut(&index) {
                 if let Some(f) = mf.get_mut(key) {
                     match f.kind {
-                        Kind::Continuous => f.current = input.parse().unwrap_or(f.current),
+                        Kind::Continuous => { if let Ok(v) = input.parse() { f.set_current(v); } }
                         Kind::Toggle => f.on = input == "on",
                         Kind::Enum => { f.selected = Some(input.clone()); if let Some(c) = f.choices.iter().find(|c| c.name == input) { f.text = c.label.to_string(); } }
                         _ => {}
