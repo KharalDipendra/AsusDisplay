@@ -43,6 +43,14 @@ pub struct FeatureState {
 impl FeatureState {
     #[inline] pub fn is_locked(&self) -> bool { self.lock_reason.is_some() }
     pub fn is_scaled_readout(&self) -> bool { self.kind == Kind::Continuous && !self.text.is_empty() && self.text != format!("{} / {}", self.current, self.max) }
+    /// Optimistically sets `current`, keeping a plain `"cur / max"` text in step so the readout
+    /// isn't mistaken for a scaled one and frozen at the pre-write value. Scaled text (nits, Kelvin, …)
+    /// is left alone: the worker re-reads those after the write.
+    pub fn set_current(&mut self, v: u16) {
+        let plain = !self.is_scaled_readout();
+        self.current = v;
+        if plain && !self.text.is_empty() { self.text = format!("{} / {}", v, self.max); }
+    }
     pub(crate) fn from_reading(f: &Feature, declared: Option<&[u16]>, reading: Result<Reading, String>, os_hdr: bool, mode: Option<&str>) -> Self {
         let mut s = Self { key: f.key, label: f.label, group: f.group, kind: f.kind, note: f.note, force: f.force, choices: declared_choices(f, declared), current: 0, max: 0, text: String::new(), on: false, selected: None, lock_reason: None, supported: true };
         match reading {
@@ -129,6 +137,22 @@ mod tests {
     use super::*;
     fn mf(key: &'static str, code: u8, choices: Vec<Choice>) -> Feature {
         Feature { key, label: key, code, kind: Kind::Enum, group: "Picture", choices: Cow::Owned(choices), mask: 0xFFFF, bit: 0, table: Table::Any, packed: false, need: &[], avoid: &[], hide_oled: false, force: false, note: None }
+    }
+    fn slider_state(current: u16, max: u16, text: &str) -> FeatureState {
+        FeatureState { key: "brightness", label: "Brightness", group: "Picture", kind: Kind::Continuous, note: None, force: false, choices: Vec::new(), current, max, text: text.into(), on: false, selected: None, lock_reason: None, supported: true }
+    }
+    #[test]
+    fn optimistic_slider_write_keeps_plain_readout_in_step() {
+        // Issue #5: dragging from 50 to 0 left the readout stuck at "50 / 100".
+        let mut f = slider_state(50, 100, "50 / 100");
+        assert!(!f.is_scaled_readout());
+        f.set_current(0);
+        assert_eq!((f.current, f.text.as_str(), f.is_scaled_readout()), (0, "0 / 100", false));
+        // Scaled readouts keep their text until the worker re-reads them.
+        let mut s = slider_state(40, 100, "400 / 1000");
+        assert!(s.is_scaled_readout());
+        s.set_current(70);
+        assert_eq!((s.current, s.text.as_str()), (70, "400 / 1000"));
     }
     #[test]
     fn declared_choices_rejects_false_hdr_high_byte_matches() {
