@@ -201,6 +201,11 @@ const REST_REMINDER: &[Choice] = choices![
     (0, "off", "Off"), (1, "5min", "5 min"), (2, "10min", "10 min"), (3, "15min", "15 min"), (4, "20min", "20 min"), (5, "25min", "25 min"), (6, "30min", "30 min"),
     (7, "35min", "35 min"), (8, "40min", "40 min"), (9, "45min", "45 min"), (10, "50min", "50 min"), (11, "55min", "55 min"), (12, "60min", "60 min"),
 ];
+/// Neo Proximity Sensor (ROG OLED Care Pro), packed into 0xED: low byte = detection distance, high byte = screen-off minutes.
+/// Monitors with the sensor advertise the minute values (0x0500/0x0A00/0x0F00) in their capabilities; older models keep 0xED as Rest Reminder.
+const PROXIMITY_DISTANCE: &[Choice] = choices![(0x00, "off", "Off"), (0x01, "120cm", "Up to 120 cm"), (0x02, "90cm", "Up to 90 cm"), (0x03, "60cm", "Up to 60 cm"), (0xFF, "tailored", "Tailored")];
+const PROXIMITY_TIMER: &[Choice] = choices![(0x0500, "5min", "5 minutes"), (0x0A00, "10min", "10 minutes"), (0x0F00, "15min", "15 minutes")];
+const PROXIMITY_VALUES: &[u16] = &[0x0500, 0x0A00, 0x0F00];
 const KVM_CHOICES: &[Choice] = choices![(1, "smart", "Smart KVM"), (2, "usb-b", "USB-B Upstream"), (3, "usb-c", "USB-C Upstream"), (4, "auto", "Auto KVM")];
 const PIP_MODES: &[Choice] = choices![(0, "off", "Off"), (1, "pip-tr", "PIP top-right"), (2, "pip-tl", "PIP top-left"), (3, "pip-br", "PIP bottom-right"), (4, "pip-bl", "PIP bottom-left"), (5, "pbp", "PBP 50/50"), (6, "pbp-wide-a", "PBP wide A"), (7, "pbp-wide-b", "PBP wide B")];
 const OLED_REMINDER: &[Choice] = choices![(0, "off", "Off"), (2, "2h", "Every 2 hours"), (4, "4h", "Every 4 hours"), (8, "8h", "Every 8 hours")];
@@ -276,7 +281,11 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
         a("gameplus-position", "GamePlus Position", 0xE8, "GamePlus", GAMEPLUS_POS).avoid(&[0xFE]), c("fps-counter", "FPS Counter", 0xEA, "GamePlus", FPS_COUNTER),
         a("osd", "OSD Keys", OSD_OPERATE, "OSD", if proart { OSD_KEYS_PROART } else { OSD_KEYS }),
         a("reset", "Reset Mode", RESET_MODE, "System", RESET_CHOICES).forced("Resets every setting of the current picture mode to factory defaults."),
-        c("rest-reminder", "Rest Reminder", 0xED, "System", REST_REMINDER), c("kvm", "KVM", 0xF3, "System", KVM_CHOICES).need(&[1, 2, 3, 4]),
+        c("rest-reminder", "Rest Reminder", 0xED, "System", REST_REMINDER).avoid(PROXIMITY_VALUES), c("kvm", "KVM", 0xF3, "System", KVM_CHOICES).need(&[1, 2, 3, 4]),
+        c("proximity-distance", "Proximity Sensor Distance", 0xED, "OLED Care", PROXIMITY_DISTANCE).packed(0x00FF).need(PROXIMITY_VALUES)
+            .note("Neo Proximity Sensor: the screen goes black when you're away for the screen-off time."),
+        c("proximity-timer", "Proximity Screen-off Time", 0xED, "OLED Care", PROXIMITY_TIMER).packed(0xFF00).need(PROXIMITY_VALUES)
+            .note("Used while a detection distance is set."),
         c("pip-mode", "PIP/PBP Layout", 0xF4, "PIP", PIP_MODES),
         c("pip-source-a", "PIP Window A Source", 0xF5, "PIP", INPUTS_LO).packed(0x00FF), c("pip-source-b", "PIP Window B Source", 0xF5, "PIP", INPUTS_HI).packed(0xFF00),
         c("pip-mode-a", "PIP Window A Mode", 0xF6, "PIP", modes_choices(line, false)).packed(0x00FF), c("pip-mode-b", "PIP Window B Mode", 0xF6, "PIP", modes_choices(line, true)).packed(0xFF00),

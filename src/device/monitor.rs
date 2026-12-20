@@ -193,6 +193,10 @@ impl Monitor {
             }
             let scale = f.display_scale(self.product_line, self.new_table(), r.max);
             if scale > 1 { r.text = format!("{} / {}", u32::from(vcp.current) * u32::from(scale), u32::from(r.max) * u32::from(scale)); }
+            // Like the OSD, the proximity screen-off time only applies while a detection distance is set.
+            if f.key == "proximity-timer" && vcp.current & 0x00FF == 0 {
+                (r.unavailable, r.text) = (true, "turn on the detection distance first".into());
+            }
             if matches!(f.key, "red" | "green" | "blue") && self.product_line != ProductLine::ProArt && !self.read_vcp_cached(catalog::COLOR_TEMP, cache).map(|v| (v.current & 0xFF) == 0x0B).unwrap_or(true) {
                 (r.unavailable, r.text) = (true, "set Color Temperature to User".into());
             }
@@ -265,6 +269,7 @@ impl Monitor {
                 | "osd-shortcut-1" | "osd-shortcut-2"
                 | "pip-mode" | "pip-source-a" | "pip-source-b" | "pip-mode-a" | "pip-mode-b"
                 | "rest-reminder" | "pixel-clean-reminder" | "screen-move"
+                | "proximity-distance" | "proximity-timer"
                 | "pd-in" | "pd-out" | "power-saving"
         )
     }
