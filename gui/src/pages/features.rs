@@ -58,9 +58,12 @@ fn feature_row(vr: &MainView, state: &DaemonState, f: &FeatureState, view: &Enti
         hbox(tokens::SPACE_2).flex_wrap().justify_end()
             .child(button(SharedString::from(format!("{key}-switch-user")), "Switch to User", Variant::Primary, false, on_daemon(&vr.daemon, |s, cx| s.write("color-temp", "user".into(), false, cx))))
             .child(raw_ctrl).into_any_element()
-    } else if state.is_feature_changed(state.active, f) {
-        hbox(tokens::SPACE_2).justify_end()
-            .child(icon_button(SharedString::from(format!("{key}-undo")), ICON_UNDO, false, on_daemon(&vr.daemon, move |s, cx| s.revert_feature(key, cx))))
+    } else if state.is_feature_undoable(state.active, key) {
+        // A fixed slot, filled only once the setting has changed, so the control never shifts sideways mid-drag.
+        let undo = state.is_feature_changed(state.active, f)
+            .then(|| icon_button(SharedString::from(format!("{key}-undo")), ICON_UNDO, false, on_daemon(&vr.daemon, move |s, cx| s.revert_feature(key, cx))));
+        hbox(tokens::SPACE_2).flex_shrink_0().justify_end()
+            .child(div().size(px(tokens::BUTTON_MIN_HEIGHT)).flex_shrink_0().children(undo))
             .child(raw_ctrl).into_any_element()
     } else { raw_ctrl };
     let sub = f.lock_reason.as_ref().map(|r| (SharedString::from(r.display_text()), theme::gold())).or_else(|| f.note.and_then(hint));

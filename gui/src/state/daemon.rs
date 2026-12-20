@@ -98,6 +98,9 @@ impl DaemonState {
         self.baselines.get(&index).and_then(|b| b.get(f.key)).is_some_and(|base| base.differs_from(f))
     }
 
+    /// Whether `key` takes part in undo on monitor `index` (it has a baseline value), changed or not.
+    pub fn is_feature_undoable(&self, index: usize, key: &str) -> bool { self.baselines.get(&index).is_some_and(|b| b.contains_key(key)) }
+
     pub fn changed_count(&self, index: usize) -> usize {
         if self.is_comparing(index) { return 0; }
         self.features.get(&index).map_or(0, |mf| mf.list.iter().filter(|f| self.is_feature_changed(index, f)).count())
