@@ -100,6 +100,8 @@ impl Feature {
     fn avoid(self, avoid: &'static [u16]) -> Self { Self { avoid, ..self } }
     fn oled_hidden(self) -> Self { Self { hide_oled: true, ..self } }
     fn packed(self, mask: u16) -> Self { Self { packed: true, mask, ..self } }
+    /// A toggle bit on a code other than the 0xFD OLED/gaming toggles.
+    fn on_code(self, code: u8) -> Self { Self { code, ..self } }
 
     #[inline]
     pub fn group_rank(&self) -> usize {
@@ -129,6 +131,10 @@ macro_rules! packed_choices {
 }
 
 const OFF_ON: &[Choice] = choices![(0, "off", "Off"), (1, "on", "On")];
+/// MCCS 0x8D Audio Mute: 1 = muted, 2 = not muted.
+const MUTE: &[Choice] = choices![(2, "off", "Off"), (1, "on", "On")];
+/// ROG new-table System Setup switches, one bit each in 0xFC (probed on an XG27AQDMES, firmware 103).
+const SYSTEM_SWITCHES: u8 = 0xFC;
 const POWER_CHOICES: &[Choice] = choices![(1, "on", "On"), (4, "standby", "Standby"), (5, "off", "Off")];
 const RESET_CHOICES: &[Choice] = choices![(1, "reset", "Reset to defaults")];
 const GAMMA_CHOICES: &[Choice] = choices![(0x5000, "1.8", "1.8"), (0x6400, "2.0", "2.0"), (0x7800, "2.2", "2.2"), (0x8C00, "2.4", "2.4"), (0x9600, "2.5", "2.5"), (0xA000, "2.6", "2.6")];
@@ -302,6 +308,17 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
     if gaming_mon || proart { push(t("uniformity-compensation", "Uniformity Compensation", 0x0100, "Picture")); }
     if !dock { push(t("taskbar-detection", "Taskbar Detection", 0x0800, "OLED Care")); }
     for f in [t("boundary-detection", "Boundary Detection", 0x1000, "OLED Care"), t("outer-dimming", "Outer Dimming Control", 0x2000, "OLED Care"), t("global-dimming", "Global Dimming Control", 0x4000, "OLED Care")] { push(f); }
+    push(c("mute", "Mute", 0x8D, "System", MUTE));
+    if gaming_mon {
+        for f in [
+            t("power-indicator", "Power Indicator", 0x0001, "System").on_code(SYSTEM_SWITCHES),
+            t("power-key-lock", "Power Key Lock", 0x0002, "System").on_code(SYSTEM_SWITCHES).note("Stops the power button from turning the monitor off."),
+            t("key-lock", "Key Lock", 0x0004, "System").on_code(SYSTEM_SWITCHES).note("Locks the monitor's joystick and buttons. Turn it off here, or with the monitor's buttons."),
+            t("auto-input", "Auto Input Detection", 0x0010, "System").on_code(SYSTEM_SWITCHES),
+            s("osd-timeout", "OSD Timeout (seconds)", 0xE9, "OSD").packed(0x00FF).only(New),
+            s("osd-transparency", "OSD Transparency", 0xE9, "OSD").packed(0xFF00).only(New),
+        ] { push(f); }
+    }
     if !dock { push(i("mcu-firmware", "MCU Firmware", MCU_FIRMWARE, "Info")); }
     push(i("vcp-version", "ASUS VCP Table", VERSION, "Info"));
     push(i("firmware", "Firmware", FIRMWARE, "Info"));
