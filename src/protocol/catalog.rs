@@ -137,6 +137,8 @@ const MUTE: &[Choice] = choices![(2, "off", "Off"), (1, "on", "On")];
 const SYSTEM_SWITCHES: u8 = 0xFC;
 const POWER_CHOICES: &[Choice] = choices![(1, "on", "On"), (4, "standby", "Standby"), (5, "off", "Off")];
 const RESET_CHOICES: &[Choice] = choices![(1, "reset", "Reset to defaults")];
+/// ROG new-table Display Color Space, the high byte of 0xDC; GameVisual mode is the low byte (probed on an XG27AQDMES).
+const COLOR_SPACES: &[Choice] = choices![(0x0000, "wide-gamut", "Wide Gamut"), (0x0100, "srgb", "sRGB"), (0x0200, "dci-p3", "DCI-P3")];
 const GAMMA_CHOICES: &[Choice] = choices![(0x5000, "1.8", "1.8"), (0x6400, "2.0", "2.0"), (0x7800, "2.2", "2.2"), (0x8C00, "2.4", "2.4"), (0x9600, "2.5", "2.5"), (0xA000, "2.6", "2.6")];
 const CT_PROART: &[Choice] = choices![(0x04, "5000k", "5000K"), (0x0E, "5500k", "5500K"), (0x05, "6500k", "6500K"), (0x06, "7500k", "7500K"), (0x08, "9300k", "9300K"), (0x10, "12000k", "12000K"), (0x0F, "p3-theater", "P3-Theater"), (0x11, "m-model", "M Model")];
 const CT_WARM: &[Choice] = choices![(0x05, "warm", "Warm"), (0x06, "normal", "Normal"), (0x08, "cool", "Cool"), (0x0B, "user", "User")];
@@ -276,7 +278,10 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
         c("language", "OSD Language", OSD_LANGUAGE, "System", LANGUAGES).mask(0x00FF),
         c("power", "Power", POWER_MODE, "System", POWER_CHOICES).forced("The monitor may stop answering until you press its power button."),
         i("battery", "Battery (%)", BATTERY, "System"), pd("pd-in", "USB-C Power In", PD_IN), pd("pd-out", "USB-C Power Out", PD_OUT),
-        if proart { c("mode", "Preset", PROART_PRESET, "Picture", PROART_PRESETS) } else { c("mode", if line == ProductLine::Gaming { "GameVisual" } else { "Splendid" }, MODE, "Picture", modes_choices(line, false)).mask(0x00FF) },
+        if proart { c("mode", "Preset", PROART_PRESET, "Picture", PROART_PRESETS) }
+        // New-table gaming monitors keep Display Color Space in 0xDC's high byte: write only the mode byte so a GameVisual change keeps it.
+        else if gaming_mon { c("mode", "GameVisual", MODE, "Picture", modes_choices(line, false)).packed(0x00FF).only(New) }
+        else { c("mode", if line == ProductLine::Gaming { "GameVisual" } else { "Splendid" }, MODE, "Picture", modes_choices(line, false)).mask(0x00FF) },
         s("od", "Variable OD", 0xE0, "Gaming").oled_hidden(),
         c("power-saving", "Power Saving", 0xE1, "System", ps).only(New), c("power-saving", "Power Saving", 0xEE, "System", ps).only(Legacy),
         c("ascr", "ASCR", 0xE1, "Picture", OFF_ON).only(Legacy).oled_hidden(),
@@ -301,6 +306,14 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
         t("ascr", "ASCR", 0x0002, "Picture").oled_hidden(),
     ] { push(f); }
     if gaming_mon { push(t("sniper", "Sniper", 0x0004, "GamePlus")); }
+    if gaming_mon {
+        // Legacy-table GameVisual: 0xDC holds the mode alone, written whole as before.
+        push(c("mode", "GameVisual", MODE, "Picture", modes_choices(line, false)).mask(0x00FF).only(Legacy));
+    }
+    if gaming_mon {
+        push(c("color-space", "Display Color Space", MODE, "Color", COLOR_SPACES).packed(0xFF00).only(New).need(&[0x0100, 0x0200]));
+        push(c("elmb", "ELMB", 0xEE, "Gaming", OFF_ON).only(New).note("Extreme Low Motion Blur. Only works at 120 Hz; turning it on switches Adaptive-Sync off."));
+    }
     if proart { push(t("preset-lock", "Preset Lock", 0x0004, "Picture")); }
     push(t("screen-saver", "Screen Dimming", 0x0008, "OLED Care"));
     push(t("pixel-cleaning", "Pixel Cleaning", 0x0010, "OLED Care").forced("Starts the 6 minute pixel cleaning cycle. The screen goes dark."));
