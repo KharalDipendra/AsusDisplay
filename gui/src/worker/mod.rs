@@ -6,7 +6,7 @@ use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, sync::mpsc::{self
 use asusdisplay::{
     Feature, Kind, Monitor, Options, Reading, appsync::{self, AppSyncConfig}, dial::DialDevice,
     lightbar::{self, LightBar, LightBarAutoConfig, LightBarAutoMode, LightBarHwState, LightBarPreset},
-    multiframe::{self, MultiFrameConfig}, os_controls::DisplayOsInfo, protocol::{parse_bool, parse_number, sanitize_sleep_multiplier},
+    os_controls::DisplayOsInfo, protocol::{parse_bool, parse_number, sanitize_sleep_multiplier},
     schedule::{self, ScheduleConfig}, zenscreen::{self, ZenScreenConfig, ZenScreenController},
 };
 use crate::state::GuiSettings;
@@ -30,10 +30,11 @@ pub(crate) struct WorkerState {
     pub(crate) last_schedule_key: Option<(Option<String>, Vec<usize>)>, pub(crate) idle_dim_minutes: u16, pub(crate) idle_dim_level: u16,
     pub(crate) idle_saved_brightness: Option<Vec<(String, u16)>>, pub(crate) auto_rotate_enabled: bool, pub(crate) last_orientations: HashMap<String, u16>,
     pub(crate) compare_baselines: HashMap<usize, BTreeMap<u8, u16>>, pub(crate) compare_live: HashMap<usize, BTreeMap<u8, u16>>,
+    pub(crate) compare_feature_baselines: HashMap<usize, HashMap<&'static str, BaselineValue>>,
     pub(crate) last_pip_mode: u16, pub(crate) ez_osd_open: Option<usize>, pub(crate) lightbar_devs: Vec<LightBar>, pub(crate) lightbar_state: LightBarHwState,
     pub(crate) lightbar_presets: Vec<LightBarPreset>, pub(crate) lightbar_auto: LightBarAutoConfig, pub(crate) lightbar_last_auto: Option<String>,
     pub(crate) lightbar_screen_off: bool, pub(crate) dial_dev: Option<DialDevice>, pub(crate) zenscreen_cfg: ZenScreenConfig,
-    pub(crate) zenscreen_ctrl: ZenScreenController, pub(crate) zenscreen_dirty: bool, pub(crate) multiframe_cfg: MultiFrameConfig,
+    pub(crate) zenscreen_ctrl: ZenScreenController, pub(crate) zenscreen_dirty: bool,
     pub(crate) auto_check_updates: bool, pub(crate) ev_tx: async_channel::Sender<WorkerEvent>,
 }
 
@@ -45,10 +46,10 @@ impl WorkerState {
             os_displays: Vec::new(), display_sig: Vec::new(), appsync_config: appsync::load_appsync_config(), appsync_poll_ms: s.appsync_poll_ms.clamp(500, 60_000),
             last_appsync_key: None, schedule_config: schedule::load_schedule_config(), last_schedule_key: None, idle_dim_minutes: s.idle_dim_minutes,
             idle_dim_level: s.idle_dim_level.min(100), idle_saved_brightness: None, auto_rotate_enabled: s.auto_rotate, last_orientations: HashMap::new(),
-            compare_baselines: HashMap::new(), compare_live: HashMap::new(), last_pip_mode: 1, ez_osd_open: None, lightbar_devs: Vec::new(),
+            compare_baselines: HashMap::new(), compare_live: HashMap::new(), compare_feature_baselines: HashMap::new(), last_pip_mode: 1, ez_osd_open: None, lightbar_devs: Vec::new(),
             lightbar_state: LightBarHwState::default(), lightbar_presets: lightbar::load_presets_for(None), lightbar_auto: lightbar::load_auto_config(),
             lightbar_last_auto: None, lightbar_screen_off: false, dial_dev: None, zenscreen_cfg: zenscreen::load_config(),
-            zenscreen_ctrl: ZenScreenController::default(), zenscreen_dirty: false, multiframe_cfg: multiframe::load_config(), auto_check_updates: s.auto_check_updates, ev_tx,
+            zenscreen_ctrl: ZenScreenController::default(), zenscreen_dirty: false, auto_check_updates: s.auto_check_updates, ev_tx,
         }
     }
 
@@ -60,7 +61,6 @@ impl WorkerState {
         self.emit(WorkerEvent::ProfilesUpdated { profiles: asusdisplay::profiles::list_profiles() });
         self.emit(WorkerEvent::AppSyncUpdated { config: self.appsync_config.clone(), active_rule: None });
         self.emit(WorkerEvent::ScheduleUpdated { config: self.schedule_config.clone(), active_entry: None });
-        self.emit(WorkerEvent::MultiFrameUpdated { config: self.multiframe_cfg.clone() });
         self.emit(WorkerEvent::ZenScreenUpdated { config: self.zenscreen_cfg.clone() });
         self.emit_os_info(); self.discover(false);
     }
@@ -92,7 +92,7 @@ pub(crate) fn mode_matches(f: &Feature, r: &Reading, input: &str) -> bool {
 pub(crate) fn check_interrupt(index: usize, rx: &Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCommand>) -> bool {
     coalesce(rx, pending);
     pending.iter().any(|c| matches!(c, WorkerCommand::Shutdown | WorkerCommand::Monitor(MonitorCmd::Discover { .. }))
-        || matches!(c, WorkerCommand::Monitor(MonitorCmd::Write { index: i, key, .. }) if *i == index && matches!(*key, "mode" | "color-temp" | "reset"))
+        || matches!(c, WorkerCommand::Monitor(MonitorCmd::Write { index: i, key, .. }) if *i == index && matches!(*key, "mode" | "color-temp" | "blue-light" | "reset"))
         || matches!(c, WorkerCommand::Profile(ProfileCmd::Apply { index: i, .. }) if *i == index))
 }
 
@@ -118,7 +118,7 @@ fn coalesce_key(cmd: &WorkerCommand) -> Option<CoalesceKey> {
 fn is_barrier(cmd: &WorkerCommand) -> bool {
     use {LightBarCmd as L, MonitorCmd as M, ProfileCmd as P, WorkerCommand as W};
     matches!(cmd, W::Shutdown | W::DaemonCli { .. } | W::Profile(P::Save { .. } | P::Apply { .. } | P::Restore { .. })
-        | W::Monitor(M::Discover { .. } | M::Load { .. } | M::CommitCompareBaseline { .. } | M::CompareHold { .. } | M::ExecuteHotkey { .. } | M::OsdOperate { .. } | M::StepBrightness { .. })
+        | W::Monitor(M::Discover { .. } | M::Load { .. } | M::WriteAutoKeep { .. } | M::CommitCompareBaseline { .. } | M::RevertCompareBaseline { .. } | M::RevertAllAndShutdown | M::CompareHold { .. } | M::ExecuteHotkey { .. } | M::OsdOperate { .. } | M::StepBrightness { .. })
         | W::LightBar(L::Refresh | L::SetPower { .. } | L::ApplyPreset { .. } | L::SavePreset { .. } | L::ResetPreset { .. }))
 }
 

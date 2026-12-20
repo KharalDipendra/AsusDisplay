@@ -235,6 +235,18 @@ impl Monitor {
         if let Some(temp) = pending.remove(&catalog::COLOR_TEMP) && !(skip_unchanged && self.shadow_eq(catalog::COLOR_TEMP, temp)) { self.raw_set(catalog::COLOR_TEMP, temp)?; applied += 1; }
         let (saved_b, saved_blue, mut wrote_blf) = (pending.get(&catalog::BRIGHTNESS).copied(), pending.get(&catalog::BLUE_GAIN).copied(), false);
         for (code, value) in pending {
+            if code == catalog::TOGGLES {
+                let safe_mask: u16 = self.features(false).into_iter()
+                    .filter(|f| f.code == catalog::TOGGLES && f.kind == Kind::Toggle && !f.force)
+                    .fold(0u16, |acc, f| acc | f.bit) & !PIXEL_CLEANING_BIT;
+                if safe_mask != 0 {
+                    let cur = self.raw_get(catalog::TOGGLES)?.current;
+                    let next = ((cur & !safe_mask) | (value & safe_mask)) & !PIXEL_CLEANING_BIT;
+                    if skip_unchanged && next == cur { continue; }
+                    self.raw_set(catalog::TOGGLES, next)?; applied += 1;
+                    continue;
+                }
+            }
             let safe = if code == catalog::TOGGLES { value & !PIXEL_CLEANING_BIT } else { value };
             if skip_unchanged && self.shadow_eq(code, safe) { continue; }
             self.raw_set(code, safe)?; applied += 1; wrote_blf |= code == catalog::BLUE_LIGHT;
@@ -244,6 +256,43 @@ impl Monitor {
             for (c, opt) in [(catalog::BRIGHTNESS, saved_b), (catalog::BLUE_GAIN, saved_blue)] { if let Some(v) = opt { self.raw_set(c, v)?; applied += 1; } }
         }
         Ok(applied)
+    }
+
+    pub fn is_undo_excluded_key(key: &str) -> bool {
+        matches!(
+            key,
+            "input" | "kvm" | "power" | "hdr" | "volume" | "language"
+                | "osd-shortcut-1" | "osd-shortcut-2"
+                | "pip-mode" | "pip-source-a" | "pip-source-b" | "pip-mode-a" | "pip-mode-b"
+                | "rest-reminder" | "pixel-clean-reminder" | "screen-move"
+                | "pd-in" | "pd-out" | "power-saving"
+        )
+    }
+
+    pub fn is_undoable_feature(&mut self, f: &Feature) -> bool {
+        let nt = self.new_table();
+        !matches!(f.kind, Kind::Action | Kind::Info)
+            && !f.force
+            && !Self::is_blocked_code(f.code, nt)
+            && !Self::is_undo_excluded_key(f.key)
+    }
+
+    pub fn capture_undo_snapshot(&mut self) -> BTreeMap<u8, u16> { self.capture_undo_snapshot_cached(&mut HashMap::new()) }
+
+    pub fn capture_undo_snapshot_cached(&mut self, cache: &mut HashMap<u8, Result<Vcp>>) -> BTreeMap<u8, u16> {
+        let (nt, mut snap, mut locked_codes) = (self.new_table(), BTreeMap::new(), [false; 256]);
+        for f in self.features(false) {
+            if matches!(f.kind, Kind::Action | Kind::Info) || f.force || Self::is_blocked_code(f.code, nt) || Self::is_undo_excluded_key(f.key) { continue; }
+            if f.code == catalog::TOGGLES {
+                if let Ok(v) = self.read_vcp_cached(catalog::TOGGLES, cache) { snap.insert(catalog::TOGGLES, v.current & !PIXEL_CLEANING_BIT); }
+                continue;
+            }
+            if let Ok(v) = self.read_vcp_cached(f.code, cache) {
+                if is_locked_vcp(&f, v) { locked_codes[usize::from(f.code)] = true; snap.remove(&f.code); }
+                else if !locked_codes[usize::from(f.code)] { snap.insert(f.code, v.current); }
+            }
+        }
+        snap
     }
 
     pub fn capture_compare_snapshot(&mut self) -> BTreeMap<u8, u16> { self.capture_compare_snapshot_cached(&mut HashMap::new()) }
@@ -391,5 +440,31 @@ mod tests {
         assert_eq!((log.gets(), log.sets().len()), (vec![0x10], 3));
         m.set_vcp(0xDC, 5).unwrap();
         assert!(m.shadow[0x10].is_none() && m.shadow[0xDC].map(|v| v.current) == Some(5));
+    }
+
+    #[test]
+    fn undo_snapshot_captures_and_restores_0xfd_toggles_bit_by_bit() {
+        // 0xFD has VRR (0x0001), Screen Dimming (0x0008), Pixel Cleaning (0x0010, force),
+        // Logo Detection (0x0020), and an unmanaged firmware bit (0x0080).
+        let (ddc, _) = MockDdc::new(
+            &[(0x10, 50, 100), (0x60, 0x0F, 0x12), (0x62, 40, 100), (0xFD, 0x00A9, 0x00FF), (0xEF, 0xB1, 0x0217)],
+            "(model(XG27ACDMS)vcp(10 60(0F 11) 62 FD(0039) EF))",
+        );
+        let mut m = Monitor::new(Box::new(ddc), "fake".into(), None, Some(Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None }), None);
+        m.set_skip_sleeps(true);
+        let snap = m.capture_undo_snapshot();
+        assert_eq!(snap.get(&0x10), Some(&50));
+        assert_eq!(snap.get(&0xFD), Some(&0x00A9)); // PIXEL_CLEANING_BIT not set
+        assert!(!snap.contains_key(&0x60) && !snap.contains_key(&0x62)); // input & volume excluded
+
+        // Flip brightness and toggle bits, plus mutate unmanaged bit 0x0080 to 0x0000.
+        m.set_vcp(0x10, 80).unwrap();
+        m.set_vcp(0xFD, 0x0000).unwrap();
+        // Also simulate an unmanaged firmware bit (0x0080) turning on later: bit-by-bit restore must keep it!
+        m.set_vcp(0xFD, 0x0080).unwrap();
+        m.restore_compare_snapshot(&snap).unwrap();
+        assert_eq!(m.get_vcp(0x10).unwrap().current, 50);
+        // Managed bits 0x0001 | 0x0008 | 0x0020 restored to 0x0029, unmanaged bit 0x0080 preserved, pixel cleaning 0x0010 stays 0.
+        assert_eq!(m.get_vcp(0xFD).unwrap().current, 0x00A9);
     }
 }

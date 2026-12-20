@@ -15,7 +15,7 @@ use gpui::{App, AppContext, Bounds, Entity, QuitMode, SharedString, TitlebarOpti
 use crate::state::{DaemonState, Page, settings};
 use crate::system::{
     gamepad::GamepadManager, hotkeys::HotkeyManager, ipc,
-    overlays::{MultiFrameHookManager, TargetModeManager},
+    overlays::TargetModeManager,
     tray::{SystemTrayHandle, TrayAction},
 };
 use crate::theme::assets;
@@ -29,7 +29,7 @@ impl GuiArgs {
         let args: Vec<String> = std::env::args().collect();
         if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
             println!(
-                "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  -p, --page <PAGE>       Open on a specific page (picture, color, gaming, oled-care, spatial, inputs, multiscreen, hotkeys, system, lightbar, proart, zenscreen, profiles, settings)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
+                "AsusDisplay {}\n\nUsage: asusdisplay-gui [OPTIONS]\n\nOptions:\n  --tray, --minimized     Start hidden in the system tray\n  -m, --monitor <INDEX>   Open on a specific monitor tab (0-based)\n  -p, --page <PAGE>       Open on a specific page (picture, color, gaming, oled-care, spatial, inputs, hotkeys, system, lightbar, proart, zenscreen, profiles, settings)\n  --all-vcp               Also show unsupported settings\n  -V, --version           Print version\n  -h, --help              Print help",
                 env!("CARGO_PKG_VERSION")
             );
             return None;
@@ -49,6 +49,20 @@ pub(crate) fn shutdown_app(daemon: &Entity<DaemonState>, cx: &mut App) {
     worker.send(WorkerCommand::Shutdown);
     ipc::cleanup_ipc_file();
     cx.quit();
+}
+
+pub(crate) fn request_quit_app(daemon: &Entity<DaemonState>, cx: &mut App) -> bool {
+    if daemon.update(cx, |s, cx| s.request_quit(cx)) {
+        shutdown_app(daemon, cx);
+        return true;
+    }
+    if let Some(w) = cx.windows().first().copied() {
+        let _ = w.update(cx, |_, w, cx| { w.activate(); cx.activate(true); });
+        daemon.update(cx, |s, _| s.sync_window_visible(true));
+    } else {
+        open_main_window(cx, daemon.clone());
+    }
+    false
 }
 
 fn open_main_window(cx: &mut App, daemon: Entity<DaemonState>) -> bool {
@@ -90,15 +104,16 @@ fn main() {
     let tray_handle = SystemTrayHandle::spawn(tray_tx.clone());
     let hotkeys_cfg = asusdisplay::hotkeys_config::load_config(initial_settings.hotkeys_enabled);
     let (hotkey_mgr, gamepad_mgr) = (HotkeyManager::new(hotkeys_cfg.clone(), tray_tx.clone()), GamepadManager::new(hotkeys_cfg.gamepad_osd_enabled, tray_tx.clone()));
-    let (target_mode_mgr, multiframe_mgr) = (TargetModeManager::new(), MultiFrameHookManager::new(asusdisplay::multiframe::load_config()));
+    let target_mode_mgr = TargetModeManager::new();
     ipc::spawn_ipc_listener(tray_tx, worker_handle.clone());
 
     let (initial_page, startup_failed) = (cli.initial_page.as_deref().and_then(Page::parse), Arc::new(AtomicBool::new(false)));
     let failed_inner = Arc::clone(&startup_failed);
 
     gpui_platform::application().with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
+        cx.set_text_rendering_mode(initial_settings.text_rendering.to_gpui());
         let daemon = cx.new(|cx| DaemonState::new(
-            worker_handle, tray_handle, hotkey_mgr, hotkeys_cfg, gamepad_mgr, target_mode_mgr, multiframe_mgr,
+            worker_handle, tray_handle, hotkey_mgr, hotkeys_cfg, gamepad_mgr, target_mode_mgr,
             initial_settings, !cli.start_in_tray, cli.initial_monitor, initial_page, cx,
         ));
         if !cli.start_in_tray && !open_main_window(cx, daemon.clone()) { failed_inner.store(true, Ordering::Release); shutdown_app(&daemon, cx); return; }
@@ -134,7 +149,7 @@ fn main() {
                                     let _ = w.update(cx, |_, w, cx| { w.activate(); cx.activate(true); }); td.update(cx, |s, _| s.sync_window_visible(true));
                                 } else { open_main_window(cx, td.clone()); }
                             }
-                            TrayAction::Quit => { shutdown_app(&td, cx); return true; }
+                            TrayAction::Quit => if request_quit_app(&td, cx) { return true; },
                             other => td.update(cx, |s, cx| s.handle_tray_action(other, cx)),
                         }
                     }

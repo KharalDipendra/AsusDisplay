@@ -2,11 +2,11 @@
 
 use asusdisplay::appsync::AppRule;
 use asusdisplay::profiles::sanitize_profile_name;
-use asusdisplay::schedule::{ScheduleEntry, parse_time};
+use asusdisplay::schedule::ScheduleEntry;
 use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder, px};
 
 use crate::state::DaemonState;
-use crate::theme::tokens;
+use crate::theme::{self, tokens};
 use crate::ui::builders::{DEFAULT_DROPDOWN_WIDTH, button_row, dropdown_row, dropdown_row_sized, hbox, hint, switch_row};
 use crate::ui::components::{Variant, button, card, dropdown, row, switch};
 use crate::ui::shell::{MainView, menu_toggle, on_daemon, on_daemon_val, on_input_key, on_view, on_view_val, prompt_pick, prompt_save};
@@ -18,10 +18,19 @@ fn save_profile(this: &mut MainView, cx: &mut Context<MainView>) {
     this.profile_name.clear();
 }
 
+const HOURS: [(&str, &str); 24] = [
+    ("0", "00"), ("1", "01"), ("2", "02"), ("3", "03"), ("4", "04"), ("5", "05"),
+    ("6", "06"), ("7", "07"), ("8", "08"), ("9", "09"), ("10", "10"), ("11", "11"),
+    ("12", "12"), ("13", "13"), ("14", "14"), ("15", "15"), ("16", "16"), ("17", "17"),
+    ("18", "18"), ("19", "19"), ("20", "20"), ("21", "21"), ("22", "22"), ("23", "23"),
+];
+const MINUTES: [(&str, &str); 12] = [
+    ("0", "00"), ("5", "05"), ("10", "10"), ("15", "15"), ("20", "20"), ("25", "25"),
+    ("30", "30"), ("35", "35"), ("40", "40"), ("45", "45"), ("50", "50"), ("55", "55"),
+];
+
 fn add_schedule_entry(this: &mut MainView, cx: &mut Context<MainView>) {
-    let Some((hour, minute)) = parse_time(&this.schedule_time.value) else {
-        this.daemon.update(cx, |s, cx| s.set_status("Enter a 24-hour time like 08:00 or 21:30", true, cx)); return;
-    };
+    let (hour, minute) = (this.schedule_hour.min(23), this.schedule_minute.min(59));
     let target = this.schedule_target.as_deref().and_then(|v| {
         v.strip_prefix("bright:").and_then(|l| l.parse::<u16>().ok()).map(|b| (Some(b), None, format!("Brightness {b}%")))
             .or_else(|| v.strip_prefix("profile:").map(|p| (None, Some(p.to_string()), format!("Profile {p}"))))
@@ -30,10 +39,17 @@ fn add_schedule_entry(this: &mut MainView, cx: &mut Context<MainView>) {
         this.daemon.update(cx, |s, cx| s.set_status("Pick a brightness level or saved profile", true, cx)); return;
     };
     this.daemon.update(cx, |s, cx| {
-        let id = s.next_schedule_id(hour, minute);
-        s.mutate_schedule(|c| c.entries.push(ScheduleEntry { id, name, hour, minute, target_brightness, target_profile, enabled: true }), cx);
+        if let Some(idx) = s.schedule.entries.iter().position(|e| e.hour == hour && e.minute == minute) {
+            s.mutate_schedule(|c| {
+                let e = &mut c.entries[idx];
+                (e.name, e.target_brightness, e.target_profile, e.enabled) = (name, target_brightness, target_profile, true);
+            }, cx);
+            s.set_status(format!("Updated {:02}:{:02} schedule", hour, minute), false, cx);
+        } else {
+            let id = s.next_schedule_id(hour, minute);
+            s.mutate_schedule(|c| c.entries.push(ScheduleEntry { id, name, hour, minute, target_brightness, target_profile, enabled: true }), cx);
+        }
     });
-    this.schedule_time.clear();
 }
 
 fn add_appsync_rule(this: &mut MainView, cx: &mut Context<MainView>) {
@@ -74,7 +90,7 @@ pub fn render(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, windo
     for (i, p) in state.profiles.iter().enumerate() {
         let (apply, export, delete, worker) = (p.name.clone(), p.name.clone(), p.name.clone(), state.worker.clone());
         let actions = hbox(6.)
-            .child(button(("apply", i), "Apply", Variant::Primary, no_mon, on_daemon(d, move |s, _| s.worker.profile(ProfileCmd::Apply { index: s.active, name: apply.clone() }))))
+            .child(button(("apply", i), "Apply", Variant::Primary, no_mon, on_daemon(d, move |s, _| s.worker.profile(ProfileCmd::Apply { index: s.active, name: apply.clone(), auto_keep: false }))))
             .child(button(("export", i), "Export…", Variant::Normal, false, move |_, cx| {
                 let (w, name) = (worker.clone(), export.clone());
                 prompt_save(cx, &format!("{}.json", sanitize_profile_name(&export)), move |path| w.profile(ProfileCmd::Export { name, path, dwc_format: export_dwc }));
@@ -88,13 +104,13 @@ pub fn render(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, windo
         let w = worker.clone(); prompt_pick(cx, false, move |path| w.profile(ProfileCmd::Import { path }));
     }));
 
-    let mut cards = vec![card("Saved Profiles", rows).into_any_element(), card("Day / Night Schedule", schedule_rows(vr, state, view, window)).into_any_element()];
+    let mut cards = vec![card("Saved Profiles", rows).into_any_element(), card("Day / Night Schedule", schedule_rows(vr, state, view)).into_any_element()];
     let mode = state.feature("mode");
     if mode.is_some() || !state.profiles.is_empty() { cards.push(card("Automatic Picture Mode", appsync_rows(vr, state, mode, view, window)).into_any_element()); }
     cards
 }
 
-fn schedule_rows(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, window: &Window) -> Vec<AnyElement> {
+fn schedule_rows(vr: &MainView, state: &DaemonState, view: &Entity<MainView>) -> Vec<AnyElement> {
     let (d, cfg, on) = (&vr.daemon, &state.schedule, state.schedule.enabled);
     let mut rows = vec![switch_row(
         "schedule-on", "Run brightness & profile schedule",
@@ -105,6 +121,9 @@ fn schedule_rows(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, wi
         let mon_opts = monitor_target_opts(state, false);
         rows.push(dim_if(!on, dropdown_row("schedule-monitor", "Apply to", None, &mon_opts, Some(cfg.target_monitor.as_deref().unwrap_or("all")), vr.is_menu_open("schedule-monitor"), !on, menu_toggle(view, "schedule-monitor"), on_daemon_val(d, |v: String, s, cx| s.mutate_schedule(|c| c.target_monitor = (v != "all").then_some(v), cx)))));
     }
+    if cfg.entries.is_empty() {
+        rows.push(dim_if(!on, div().px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3)).text_size(px(tokens::TYPE_META)).text_color(theme::subtle()).child("No times set yet — pick a time below to brighten in the morning or dim at night.").into_any_element()));
+    }
     for (i, e) in cfg.entries.iter().enumerate() {
         let target = e.target_profile.as_ref().map(|p| format!("Profile: {p}")).or_else(|| e.target_brightness.map(|b| format!("Brightness {b}%"))).unwrap_or_else(|| e.name.clone());
         let e_on = e.enabled;
@@ -113,10 +132,16 @@ fn schedule_rows(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, wi
             .child(button(("sched-del", i), "Remove", Variant::Danger, !on, on_daemon(d, move |s, cx| s.remove_schedule_entry(i, cx))));
         rows.push(dim_if(!on, row(e.time_label(), hint(target), controls).into_any_element()));
     }
-    let mut targets: Vec<(String, String)> = [100u16, 80, 60, 40, 25, 10].into_iter().map(|b| (format!("bright:{b}"), format!("Brightness {b}%"))).collect();
+    let mut targets: Vec<(String, String)> = [100u16, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0].into_iter().map(|b| (format!("bright:{b}"), format!("Brightness {b}%"))).collect();
     targets.extend(state.profiles.iter().map(|p| (format!("profile:{}", p.name), format!("Profile: {}", p.name))));
-    rows.push(dim_if(!on, hbox(tokens::SPACE_2).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
-        .child(vr.schedule_time.render("schedule-time", window, on_input_key(view, |t, ev, w, cx| if t.schedule_time.key(ev, w, cx) { add_schedule_entry(t, cx); })))
+    let (cur_h, cur_m) = (vr.schedule_hour.to_string(), vr.schedule_minute.to_string());
+    let lbl = |t: &'static str| div().text_size(px(tokens::TYPE_NUM)).text_color(theme::subtle()).child(t);
+    rows.push(dim_if(!on, hbox(tokens::SPACE_2).flex_wrap().px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
+        .child(lbl("At"))
+        .child(dropdown("schedule-hour", &HOURS, Some(cur_h.as_str()), vr.is_menu_open("schedule-hour"), !on, px(76.), "HH", menu_toggle(view, "schedule-hour"), on_view_val(view, |v: String, t, _| if let Ok(h) = v.parse::<u8>() { t.schedule_hour = h.min(23); })))
+        .child(lbl(":"))
+        .child(dropdown("schedule-min", &MINUTES, Some(cur_m.as_str()), vr.is_menu_open("schedule-min"), !on, px(76.), "MM", menu_toggle(view, "schedule-min"), on_view_val(view, |v: String, t, _| if let Ok(m) = v.parse::<u8>() { t.schedule_minute = m.min(59); })))
+        .child(lbl("set"))
         .child(dropdown("schedule-new-target", &targets, vr.schedule_target.as_deref(), vr.is_menu_open("schedule-new-target"), !on, px(DEFAULT_DROPDOWN_WIDTH), "Select target…", menu_toggle(view, "schedule-new-target"), on_view_val(view, |v, t, _| t.schedule_target = Some(v))))
         .child(button("schedule-add", "Add", Variant::Primary, !on, on_view(view, add_schedule_entry))).into_any_element()));
     rows
@@ -141,7 +166,7 @@ fn appsync_rows(vr: &MainView, state: &DaemonState, mode: Option<&FeatureState>,
     if !modes.is_empty() {
         let mut fb = vec![("none".to_string(), "Leave it".to_string())]; fb.extend(modes.iter().cloned());
         let cur_fb = cfg.default_mode.map_or_else(|| "none".into(), |m| m.to_string());
-        rows.push(dim_if(!on, dropdown_row("appsync-fallback", "When none of them is running", None, &fb, Some(cur_fb.as_str()), vr.is_menu_open("appsync-fallback"), !on, menu_toggle(view, "appsync-fallback"), on_daemon_val(d, |v: String, s, cx| s.mutate_appsync(|c| c.default_mode = v.parse().ok(), cx)))));
+        rows.push(dim_if(!on, dropdown_row("appsync-fallback", "When no matching app is open", None, &fb, Some(cur_fb.as_str()), vr.is_menu_open("appsync-fallback"), !on, menu_toggle(view, "appsync-fallback"), on_daemon_val(d, |v: String, s, cx| s.mutate_appsync(|c| c.default_mode = v.parse().ok(), cx)))));
     }
     for (i, r) in cfg.rules.iter().enumerate() {
         let target = r.target_profile.as_deref().map_or_else(|| r.target_mode.map(mode_lbl).unwrap_or_default(), |p| format!("Profile {p}"));
@@ -153,7 +178,7 @@ fn appsync_rows(vr: &MainView, state: &DaemonState, mode: Option<&FeatureState>,
         rows.push(dim_if(!on, row(r.name.clone(), hint(format!("{}{mon_tag} → {target}", r.process_match)), controls).into_any_element()));
     }
     let only_mon = cfg.only_when_on_monitor;
-    rows.push(dim_if(!on, switch_row("appsync-on-mon", "Only trigger on active monitor", hint("Requires foreground app window to live on that monitor."), only_mon, !on, on_daemon(d, move |s, cx| s.mutate_appsync(|c| c.only_when_on_monitor = !only_mon, cx)))));
+    rows.push(dim_if(!on, switch_row("appsync-on-mon", "Only trigger on active monitor", hint("Only switch when the app is in the foreground on that monitor."), only_mon, !on, on_daemon(d, move |s, cx| s.mutate_appsync(|c| c.only_when_on_monitor = !only_mon, cx)))));
     if !state.installed_apps.is_empty() {
         let app_opts: Vec<(String, String)> = state.installed_apps.iter().take(80).map(|a| (a.process_match.clone(), format!("{} ({})", a.name, a.process_match))).collect();
         rows.push(dim_if(!on, dropdown_row_sized("appsync-pick-app", "Pick installed app", hint("Select an installed or running app to prefill the rule below."), &app_opts, None, vr.is_menu_open("appsync-pick-app"), !on, px(DEFAULT_DROPDOWN_WIDTH), "Select app…", menu_toggle(view, "appsync-pick-app"), on_view_val(view, |v: String, t, _| t.rule_process.set_value(v)))));

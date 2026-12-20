@@ -7,7 +7,7 @@ use asusdisplay::{
     hotkeys_config::HotkeyAction, protocol::sanitize_sleep_multiplier,
 };
 use crate::state::daemon::same_display_id;
-use crate::worker::{WorkerState, check_interrupt, has_pending_write, mode_matches, protocol::{FeatureState, MonitorCmd, MonitorInfo, ProfileCmd, WorkerCommand, WorkerEvent, declared_choices}};
+use crate::worker::{WorkerState, check_interrupt, has_pending_write, mode_matches, protocol::{BaselineValue, FeatureState, MonitorCmd, MonitorInfo, ProfileCmd, WorkerCommand, WorkerEvent, declared_choices}};
 
 fn is_syncable_picture_key(k: &str) -> bool {
     matches!(k, "mode" | "brightness" | "contrast" | "sharpness" | "saturation" | "hue" | "color-temp" | "red" | "green" | "blue" | "gamma" | "blue-light" | "shadow-boost" | "dynamic-dimming" | "ascr" | "od" | "offset-red" | "offset-green" | "offset-blue" | "signal" | "backlight" | "input-range" | "rest-reminder" | "reset")
@@ -31,15 +31,18 @@ impl WorkerState {
             M::Discover { fresh } => { self.retried.clear(); self.discover(fresh); }
             M::Load { index } => if !self.loaded.contains(&index) { self.load_monitor(index); },
             M::SetActive { index } => self.active_monitor = index,
-            M::Write { index, key, input, force } => if let Some(b) = self.take_toggle_batch(index, key, &input, force, pending) { self.write_toggle_batch(index, &b); } else { self.write_with_interrupt(index, key, &input, force, Some((rx, pending))); },
+            M::Write { index, key, input, force } => if let Some(b) = self.take_toggle_batch(index, key, &input, force, pending) { self.write_toggle_batch(index, &b); } else { self.write_with_interrupt(index, key, &input, force, false, Some((rx, pending))); },
+            M::WriteAutoKeep { index, key, input, force } => self.write_and_keep(index, key, &input, force),
             M::StepBrightness { index, mut delta } => {
                 while let Some(WorkerCommand::Monitor(M::StepBrightness { index: i, delta: d })) = pending.front() { if *i != index { break; } delta = delta.saturating_add(*d); pending.pop_front(); }
-                self.step_feature(index, "brightness", delta);
+                self.step_feature(index, "brightness", delta, true);
             }
             M::ExecuteHotkey { action, target_under_cursor } => self.execute_hotkey(action, target_under_cursor),
             M::OsdOperate { index, op } => self.osd_operate(index, op),
             M::CompareHold { index, active } => self.compare_hold(index, active),
-            M::CommitCompareBaseline { index } => self.commit_compare_baseline(index),
+            M::CommitCompareBaseline { index } => self.commit_compare_baseline(index, true),
+            M::RevertCompareBaseline { index } => self.revert_compare_baseline(index),
+            M::RevertAllAndShutdown => self.revert_all_and_shutdown(),
             M::SetModeSync { enabled } => self.mode_sync = enabled,
             M::SetSleepMultiplier { multiplier } => { self.sleep_multiplier = sanitize_sleep_multiplier(multiplier); self.discover(false); }
             M::SetIdleDim { minutes, level } => { (self.idle_dim_minutes, self.idle_dim_level) = (minutes, level.min(100)); if minutes == 0 { self.restore_idle_brightness(); } }
@@ -56,7 +59,7 @@ impl WorkerState {
         use ProfileCmd as P;
         match cmd {
             P::Save { index, name } => if let Some(m) = self.monitors.get_mut(index) { match profiles::capture_profile(m, &name).and_then(|p| profiles::save_profile_to_disk(&p)) { Ok(_) => { self.emit_profiles(); self.emit_status(format!("Saved profile \"{name}\""), false); } Err(e) => self.emit_status(format!("Couldn't save profile: {e}"), true) } },
-            P::Apply { index, name } => self.apply_profile(index, &name),
+            P::Apply { index, name, auto_keep } => self.apply_profile(index, &name, auto_keep),
             P::Delete { name } => match profiles::delete_profile(&name) { Ok(()) => self.emit_profiles(), Err(e) => self.emit_status(format!("Couldn't delete profile: {e}"), true) },
             P::Restore { profile } => match profiles::save_profile_to_disk(&profile) { Ok(_) => self.emit_profiles(), Err(e) => self.emit_status(format!("Couldn't restore profile: {e}"), true) },
             P::Export { name, path, dwc_format } => self.export_profile(&name, path, dwc_format),
@@ -67,7 +70,7 @@ impl WorkerState {
     pub(crate) fn discover(&mut self, fresh: bool) { if fresh { asusdisplay::clear_caps_cache(); } self.set_monitors(asusdisplay::enumerate(&self.options())); }
 
     fn set_monitors(&mut self, monitors: Vec<Monitor>) {
-        self.monitors = monitors; self.loaded.clear(); self.compare_baselines.clear(); self.compare_live.clear(); self.ez_osd_open = None;
+        self.monitors = monitors; self.loaded.clear(); self.compare_baselines.clear(); self.compare_live.clear(); self.compare_feature_baselines.clear(); self.ez_osd_open = None;
         let info: Vec<MonitorInfo> = self.monitors.iter().map(MonitorInfo::from_monitor).collect();
         self.emit(WorkerEvent::MonitorsDiscovered { hint: info.is_empty().then(asusdisplay::discovery_hint).flatten(), monitors: info });
     }
@@ -97,8 +100,14 @@ impl WorkerState {
         if readable > 0 && answered == 0 { return self.recover(index); }
         self.retried.remove(&id);
         if let Some(pip) = features.iter().find(|f| f.key == "pip-mode" && f.current != 0) { self.last_pip_mode = pip.current; }
-        self.compare_baselines.entry(index).or_insert_with(|| self.monitors[index].capture_compare_snapshot_cached(&mut cache));
+        let captured_baseline = if !self.compare_baselines.contains_key(&index) {
+            self.compare_baselines.insert(index, self.monitors[index].capture_undo_snapshot_cached(&mut cache));
+            let feat_base: HashMap<&'static str, BaselineValue> = features.iter().filter_map(|f| BaselineValue::from_feature(f).map(|v| (f.key, v))).collect();
+            self.compare_feature_baselines.insert(index, feat_base.clone());
+            Some(feat_base)
+        } else { None };
         self.emit(WorkerEvent::MonitorLoaded { index, features });
+        if let Some(baseline) = captured_baseline { self.emit(WorkerEvent::BaselineUpdated { index, baseline }); }
     }
 
     pub(crate) fn prewarm_next(&mut self) -> bool {
@@ -177,7 +186,7 @@ impl WorkerState {
         }
         for &(key, _, _) in batch { self.emit(WorkerEvent::WriteFinished { index, key }); }
     }
-    fn write_single(&mut self, index: usize, key: &'static str, input: &str, force: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) -> bool {
+    fn write_single(&mut self, index: usize, key: &'static str, input: &str, force: bool, force_slider_reload: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) -> bool {
         let Some(m) = self.monitors.get_mut(index) else { return false };
         let Some(f) = m.feature(key) else { self.emit(WorkerEvent::WriteFinished { index, key }); return false; };
         if let Err(e) = m.write(&f, input, force) {
@@ -186,27 +195,70 @@ impl WorkerState {
             self.emit(WorkerEvent::WriteFinished { index, key }); return false;
         }
         if key == "pip-mode" && let Some(v) = f.choices.iter().find(|c| c.name.eq_ignore_ascii_case(input)).map(|c| c.raw).or_else(|| input.parse::<u16>().ok()).filter(|&v| v != 0) { self.last_pip_mode = v; }
-        let scaled = f.kind == Kind::Continuous && self.monitors.get_mut(index).is_some_and(|m| (f.code == 0x10 && (m.product_line() == ProductLine::ProArt || m.is_dock())) || f.display_scale(m.product_line(), m.new_table(), 100) > 1);
-        self.refresh_after_write(index, &f, input, scaled, interrupt); self.emit(WorkerEvent::WriteFinished { index, key }); true
+        let reload_slider = force_slider_reload || (f.kind == Kind::Continuous && self.monitors.get_mut(index).is_some_and(|m| (f.code == 0x10 && (m.product_line() == ProductLine::ProArt || m.is_dock())) || f.display_scale(m.product_line(), m.new_table(), 100) > 1));
+        self.refresh_after_write(index, &f, input, reload_slider, interrupt); self.emit(WorkerEvent::WriteFinished { index, key }); true
     }
 
-    pub(crate) fn write(&mut self, index: usize, key: &'static str, input: &str, force: bool) { self.write_with_interrupt(index, key, input, force, None); }
+    #[cfg(test)]
+    pub(crate) fn write(&mut self, index: usize, key: &'static str, input: &str, force: bool) { self.write_with_interrupt(index, key, input, force, false, None); }
 
-    fn write_with_interrupt(&mut self, index: usize, key: &'static str, input: &str, force: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) {
-        if !self.write_single(index, key, input, force, interrupt) { return; }
-        if self.mode_sync && is_syncable_picture_key(key) && self.monitors.len() > 1 {
-            let model = self.monitors[index].model.clone();
-            let sibs: Vec<_> = (0..self.monitors.len()).filter(|&i| i != index && self.monitors[i].model.eq_ignore_ascii_case(&model)).collect();
-            for sib in sibs {
-                // The GUI only updates the active monitor's sliders optimistically, so re-read the sibling's value.
-                if self.write_single(sib, key, input, force, None) && let Some(f) = self.monitors.get_mut(sib).and_then(|m| m.feature(key)).filter(|f| f.kind == Kind::Continuous) { self.reload_feature(sib, &f); }
+    pub(crate) fn write_and_keep(&mut self, index: usize, key: &'static str, input: &str, force: bool) {
+        let sibs = self.sync_siblings(index, key);
+        if !self.write_with_interrupt(index, key, input, force, true, None) { return; }
+        let mut affected = vec![index];
+        affected.extend(sibs);
+        for idx in affected {
+            match key {
+                "mode" | "reset" => self.commit_compare_baseline(idx, false),
+                "color-temp" => for k in ["color-temp", "red", "green", "blue"] { self.sync_baseline_key(idx, k); },
+                "blue-light" => for k in ["blue-light", "brightness", "blue"] { self.sync_baseline_key(idx, k); },
+                _ => self.sync_baseline_key(idx, key),
             }
         }
     }
 
-    fn step_feature(&mut self, index: usize, key: &'static str, delta: i16) {
-        self.write(index, key, &format!("{delta:+}"), false);
-        if let Some(f) = self.monitors.get_mut(index).and_then(|m| m.feature(key)) { self.reload_feature(index, &f); }
+    fn sync_siblings(&self, index: usize, key: &str) -> Vec<usize> {
+        if !(self.mode_sync && is_syncable_picture_key(key) && self.monitors.len() > 1) { return Vec::new(); }
+        let Some(model) = self.monitors.get(index).map(|m| m.model.clone()) else { return Vec::new() };
+        (0..self.monitors.len()).filter(|&i| i != index && self.monitors[i].model.eq_ignore_ascii_case(&model)).collect()
+    }
+
+    fn write_with_interrupt(&mut self, index: usize, key: &'static str, input: &str, force: bool, force_slider_reload: bool, interrupt: Option<(&Receiver<WorkerCommand>, &mut VecDeque<WorkerCommand>)>) -> bool {
+        if !self.write_single(index, key, input, force, force_slider_reload, interrupt) { return false; }
+        for sib in self.sync_siblings(index, key) {
+            // The GUI only updates the active monitor's sliders optimistically, so re-read continuous features on siblings.
+            let _ = self.write_single(sib, key, input, force, true, None);
+        }
+        true
+    }
+
+    pub(crate) fn sync_baseline_key(&mut self, index: usize, key: &'static str) {
+        let os_hdr = self.os_hdr_for(index);
+        let Some(m) = self.monitors.get_mut(index) else { return };
+        let Some(f) = m.feature(key) else { return };
+        if !m.is_undoable_feature(&f) { return; }
+        let mut cache = HashMap::new();
+        let mode_lbl = Self::current_mode_label(m, &mut cache);
+        let feat = Self::read_state_cached(m, &f, &mut cache, os_hdr, mode_lbl.as_deref());
+        let Some(val) = BaselineValue::from_feature(&feat) else { return };
+        if let Some(Ok(vcp)) = cache.get(&f.code) {
+            let entry = self.compare_baselines.entry(index).or_default();
+            if f.code == asusdisplay::protocol::catalog::TOGGLES {
+                let prev = entry.get(&f.code).copied().unwrap_or(vcp.current);
+                let next = if feat.on { prev | f.bit } else { prev & !f.bit };
+                entry.insert(f.code, next & !asusdisplay::device::monitor::PIXEL_CLEANING_BIT);
+            } else {
+                entry.insert(f.code, vcp.current);
+            }
+        }
+        self.compare_feature_baselines.entry(index).or_default().insert(f.key, val.clone());
+        self.emit(WorkerEvent::BaselineFeatureUpdated { index, key: f.key, value: val });
+    }
+
+    fn step_feature(&mut self, index: usize, key: &'static str, delta: i16, auto_keep: bool) {
+        let input = format!("{delta:+}");
+        if auto_keep { self.write_and_keep(index, key, &input, false); }
+        else { self.write_with_interrupt(index, key, &input, false, true, None); }
     }
     fn read_feat(&mut self, i: usize, k: &str) -> Option<Reading> { let m = self.monitors.get_mut(i)?; let f = m.feature(k)?; m.read(&f).ok() }
 
@@ -219,7 +271,7 @@ impl WorkerState {
             H::ContrastDown => Some(("contrast", -5)), H::SaturationUp => Some(("saturation", 5)), H::SaturationDown => Some(("saturation", -5)),
             H::OverdriveUp => Some(("od", 1)), H::OverdriveDown => Some(("od", -1)), H::BlueLightUp => Some(("blue-light", 1)), H::BlueLightDown => Some(("blue-light", -1)), _ => None,
         };
-        if let Some((k, d)) = step { return self.step_feature(idx, k, d); }
+        if let Some((k, d)) = step { return self.step_feature(idx, k, d, true); }
         match action {
             H::EzOsdToggle => if self.ez_osd_open == Some(idx) {
                 if let Some(m) = self.monitors.get_mut(idx) { let _ = m.set_vcp(0xEB, 0); } self.ez_osd_open = None;
@@ -229,15 +281,15 @@ impl WorkerState {
             },
             H::ShadowBoostUp => self.nudge_enum(idx, "shadow-boost", 1, false), H::ShadowBoostDown => self.nudge_enum(idx, "shadow-boost", -1, false),
             H::CycleFpsCounter => self.nudge_enum(idx, "fps-counter", 1, true), H::CycleInput => self.nudge_enum(idx, "input", 1, true),
-            H::ToggleAscr => if let Some(r) = self.read_feat(idx, "ascr") { self.write(idx, "ascr", if r.on.unwrap_or(r.current != 0) { "off" } else { "on" }, false); },
-            H::TogglePipPbp => if let Some(r) = self.read_feat(idx, "pip-mode") { let t = if r.current != 0 { self.last_pip_mode = r.current; 0 } else { self.last_pip_mode.max(1) }; self.write(idx, "pip-mode", &t.to_string(), false); },
+            H::ToggleAscr => if let Some(r) = self.read_feat(idx, "ascr") { self.write_and_keep(idx, "ascr", if r.on.unwrap_or(r.current != 0) { "off" } else { "on" }, false); },
+            H::TogglePipPbp => if let Some(r) = self.read_feat(idx, "pip-mode") { let t = if r.current != 0 { self.last_pip_mode = r.current; 0 } else { self.last_pip_mode.max(1) }; self.write_and_keep(idx, "pip-mode", &t.to_string(), false); },
             H::ToggleKvm | H::SwitchKvmUsb => if let Some(Ok(v)) = self.monitors.get_mut(idx).map(|m| m.get_vcp(0xF3)) {
-                self.write(idx, "kvm", if matches!(action, H::ToggleKvm) { if v.current == 1 { "2" } else { "1" } } else if v.current == 2 { "3" } else { "2" }, false);
+                self.write_and_keep(idx, "kvm", if matches!(action, H::ToggleKvm) { if v.current == 1 { "2" } else { "1" } } else if v.current == 2 { "3" } else { "2" }, false);
             },
-            H::TogglePowerSaving => if let Some(r) = self.read_feat(idx, "power-saving") { self.write(idx, "power-saving", if r.current == 0 { "1" } else { "0" }, false); },
+            H::TogglePowerSaving => if let Some(r) = self.read_feat(idx, "power-saving") { self.write_and_keep(idx, "power-saving", if r.current == 0 { "1" } else { "0" }, false); },
             H::ToggleCrosshair => if let Some(m) = self.monitors.get_mut(idx) && let Some(f) = m.feature("crosshair") && let Ok(r) = m.read(&f) {
                 let next = if r.current == 0 { declared_choices(&f, declared(m, f.code).as_deref()).into_iter().find(|c| c.raw != 0).map_or_else(|| "1".into(), |c| c.name.into_owned()) } else { "off".into() };
-                self.write(idx, "crosshair", &next, false);
+                self.write_and_keep(idx, "crosshair", &next, false);
             },
             _ => {}
         }
@@ -250,7 +302,7 @@ impl WorkerState {
         if choices.is_empty() { return; }
         let Ok(r) = m.read(&f) else { return };
         let (pos, len) = (r.selected.as_deref().and_then(|s| choices.iter().position(|c| c.name == s)).unwrap_or(0) as isize, choices.len() as isize);
-        self.write(index, key, &choices[if wrap { (pos + step).rem_euclid(len) } else { (pos + step).clamp(0, len - 1) } as usize].name, false);
+        self.write_and_keep(index, key, &choices[if wrap { (pos + step).rem_euclid(len) } else { (pos + step).clamp(0, len - 1) } as usize].name, false);
     }
 
     pub(crate) fn osd_operate(&mut self, index: usize, op: u16) {
@@ -261,7 +313,7 @@ impl WorkerState {
         let Some(m) = self.monitors.get_mut(index) else { return };
         if active {
             if self.compare_live.contains_key(&index) { return; }
-            self.compare_live.insert(index, m.capture_compare_snapshot());
+            self.compare_live.insert(index, m.capture_undo_snapshot());
             if let Some(base) = self.compare_baselines.get(&index) { let _ = m.restore_compare_snapshot(base); self.load_monitor(index); }
             self.emit(WorkerEvent::CompareStateChanged { index, comparing: true });
         } else if let Some(live) = self.compare_live.remove(&index) {
@@ -269,14 +321,54 @@ impl WorkerState {
         }
     }
 
-    fn commit_compare_baseline(&mut self, index: usize) {
+    pub(crate) fn commit_compare_baseline(&mut self, index: usize, notify_toast: bool) {
+        let os_hdr = self.os_hdr_for(index);
         let Some(m) = self.monitors.get_mut(index) else { return };
-        let snap = m.capture_compare_snapshot(); self.compare_baselines.insert(index, snap); self.compare_live.remove(&index);
-        self.emit(WorkerEvent::CompareStateChanged { index, comparing: false }); self.emit_status("Saved Compare baseline", false);
+        let mut cache = HashMap::new();
+        let snap = m.capture_undo_snapshot_cached(&mut cache);
+        let mode_lbl = Self::current_mode_label(m, &mut cache);
+        let feat_base: HashMap<&'static str, BaselineValue> = m.features(false).iter()
+            .filter_map(|f| {
+                let st = Self::read_state_cached(m, f, &mut cache, os_hdr, mode_lbl.as_deref());
+                BaselineValue::from_feature(&st).map(|v| (f.key, v))
+            }).collect();
+        self.compare_baselines.insert(index, snap);
+        self.compare_feature_baselines.insert(index, feat_base.clone());
+        self.compare_live.remove(&index);
+        self.emit(WorkerEvent::BaselineUpdated { index, baseline: feat_base });
+        self.emit(WorkerEvent::CompareStateChanged { index, comparing: false });
+        if notify_toast { self.emit_status("Kept current settings as baseline", false); }
     }
-    pub(crate) fn apply_profile(&mut self, index: usize, name: &str) {
+
+    fn revert_compare_baseline(&mut self, index: usize) {
+        let Some(base) = self.compare_baselines.get(&index).cloned() else { return };
+        self.compare_live.remove(&index);
+        let res = self.monitors.get_mut(index).map(|m| m.restore_compare_snapshot(&base));
+        if let Some(Err(e)) = res { self.emit_status(format!("Couldn't revert settings: {e}"), true); }
+        else { self.emit_status("Reverted monitor settings", false); }
+        self.load_monitor(index);
+        self.emit(WorkerEvent::CompareStateChanged { index, comparing: false });
+    }
+
+    fn revert_all_and_shutdown(&mut self) {
+        self.restore_idle_brightness();
+        let baselines: Vec<(usize, std::collections::BTreeMap<u8, u16>)> = self.compare_baselines.iter().map(|(&i, b)| (i, b.clone())).collect();
+        for (index, base) in baselines {
+            if let Some(m) = self.monitors.get_mut(index) { let _ = m.restore_compare_snapshot(&base); }
+        }
+        self.emit(WorkerEvent::ReadyToQuit);
+    }
+
+    pub(crate) fn apply_profile(&mut self, index: usize, name: &str, commit_baseline: bool) {
         let Some(m) = self.monitors.get_mut(index) else { return };
-        match profiles::load_profile(name).and_then(|p| profiles::apply_profile(m, &p)) { Ok(_) => { self.emit_status(format!("Applied profile \"{name}\""), false); self.load_monitor(index); } Err(e) => self.emit_status(format!("Couldn't apply profile \"{name}\": {e}"), true) }
+        match profiles::load_profile(name).and_then(|p| profiles::apply_profile(m, &p)) {
+            Ok(_) => {
+                self.emit_status(format!("Applied profile \"{name}\""), false);
+                self.load_monitor(index);
+                if commit_baseline { self.commit_compare_baseline(index, false); }
+            }
+            Err(e) => self.emit_status(format!("Couldn't apply profile \"{name}\": {e}"), true),
+        }
     }
     fn export_profile(&mut self, name: &str, path: PathBuf, dwc_format: bool) {
         let active_line = self.monitors.get(self.active_monitor).map_or(ProductLine::Unknown, Monitor::product_line);
@@ -315,6 +407,12 @@ impl WorkerState {
                 s.monitors[i].write(&f, &value, force)?;
                 let item = daemon_feat_item(&s.monitors[i], &f, value.clone(), false, None);
                 s.refresh_after_write(i, &f, &value, true, None);
+                match f.key {
+                    "mode" | "reset" => s.commit_compare_baseline(i, false),
+                    "color-temp" => for k in ["color-temp", "red", "green", "blue"] { s.sync_baseline_key(i, k); },
+                    "blue-light" => for k in ["blue-light", "brightness", "blue"] { s.sync_baseline_key(i, k); },
+                    k => s.sync_baseline_key(i, k),
+                }
                 Ok(item)
             }),
             R::ApplyProfile { display, name } => match profiles::load_profile(&name) {
@@ -323,6 +421,7 @@ impl WorkerState {
                     let n = profiles::apply_profile(&mut s.monitors[i], &profile)?;
                     let item = DaemonItem { model: s.monitors[i].model.clone(), id: s.monitors[i].id.clone(), text: format!("applied profile '{}' ({n} settings)", profile.name), ..Default::default() };
                     s.load_monitor(i);
+                    s.commit_compare_baseline(i, false);
                     Ok(item)
                 }),
             },
@@ -335,7 +434,7 @@ mod tests {
     use std::{collections::HashMap, sync::{Arc, Mutex}};
     use asusdisplay::{Ddc, Edid, Monitor, Vcp};
     use crate::state::GuiSettings;
-    use crate::worker::{WorkerState, protocol::{FeatureState, WorkerEvent}};
+    use crate::worker::{WorkerState, protocol::{BaselineValue, FeatureState, WorkerEvent}};
 
     /// Fake DDC/CI bus. `side_effects` mimics firmware that changes other VCPs when one is written.
     struct FakeDdc { values: Arc<Mutex<HashMap<u8, Vcp>>>, side_effects: Vec<(u8, u8, u16)> }
@@ -347,11 +446,11 @@ mod tests {
             for &(trigger, other, to) in &self.side_effects { if trigger == code && let Some(o) = v.get_mut(&other) { o.current = to; } }
             Ok(())
         }
-        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(prot(monitor)type(LCD)model(XG27ACDMS)vcp(10 12 1A DC(04 05) E6 EF))".into()) }
+        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(prot(monitor)type(LCD)model(XG27ACDMS)vcp(10 12 1A DC(04 05) E6 EF FD(0029)))".into()) }
     }
 
     fn fake_monitor(id: &str, side_effects: Vec<(u8, u8, u16)>) -> Monitor {
-        let values = [(0x10, 50, 100), (0x12, 80, 100), (0x1A, 100, 100), (0xDC, 4, 10), (0xE6, 0, 4), (0xEF, 0xB1, 0x0217)]
+        let values = [(0x10, 50, 100), (0x12, 80, 100), (0x1A, 100, 100), (0xDC, 4, 10), (0xE6, 0, 4), (0xEF, 0xB1, 0x0217), (0xFD, 0x0029, 0x0029)]
             .into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
         let edid = Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None };
         let mut m = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects }), id.into(), None, Some(edid), None);
@@ -397,5 +496,36 @@ mod tests {
         let got = updates(&rx, 0);
         assert!(got.iter().any(|f| f.key == "brightness" && f.current == 20), "brightness slider left stale after Blue Light change");
         assert!(got.iter().any(|f| f.key == "blue" && f.current == 60), "blue gain slider left stale after Blue Light change");
+    }
+
+    #[test]
+    fn undo_baseline_reverts_sliders_and_0xfd_toggles_while_auto_keep_updates_baseline() {
+        let (mut st, rx) = worker(vec![fake_monitor("a", vec![])]);
+        st.load_monitor(0);
+        // Drain initial load events and confirm baseline captured brightness=50 and vrr=true.
+        let mut init_base = None;
+        while let Ok(ev) = rx.try_recv() {
+            if let WorkerEvent::BaselineUpdated { index: 0, baseline } = ev { init_base = Some(baseline); }
+        }
+        let base = init_base.expect("initial baseline emitted on load");
+        assert_eq!(base.get("brightness"), Some(&BaselineValue::Continuous(50)));
+        assert_eq!(base.get("vrr"), Some(&BaselineValue::Toggle(true)));
+
+        // Auto-keep write (e.g. tray/hotkey) updates baseline for contrast without touching brightness.
+        st.write_and_keep(0, "contrast", "65", false);
+        assert_eq!(st.compare_feature_baselines[&0].get("contrast"), Some(&BaselineValue::Continuous(65)));
+        assert_eq!(st.compare_feature_baselines[&0].get("brightness"), Some(&BaselineValue::Continuous(50)));
+
+        // User edits brightness and disables VRR toggle (0xFD bit 0).
+        st.write(0, "brightness", "25", false);
+        st.write(0, "vrr", "off", false);
+        assert_eq!(st.monitors[0].get_vcp(0x10).unwrap().current, 25);
+        assert_eq!(st.monitors[0].get_vcp(0xFD).unwrap().current & 1, 0);
+
+        // Revert restores brightness -> 50 and VRR -> on, while keeping auto-kept contrast -> 65.
+        st.revert_compare_baseline(0);
+        assert_eq!(st.monitors[0].get_vcp(0x10).unwrap().current, 50);
+        assert_eq!(st.monitors[0].get_vcp(0x12).unwrap().current, 65);
+        assert_eq!(st.monitors[0].get_vcp(0xFD).unwrap().current & 1, 1);
     }
 }

@@ -90,7 +90,7 @@ mod tests {
         assert!(matches!(parse_command("SHOW\n"), Some(TrayAction::ShowWindow { monitor: None, page: None })));
         assert!(matches!(parse_command("SHOW 2\n"), Some(TrayAction::ShowWindow { monitor: Some(2), page: None })));
         assert!(matches!(parse_command("SHOW m=1 p=hotkeys\n"), Some(TrayAction::ShowWindow { monitor: Some(1), page: Some(ref p) }) if p == "hotkeys"));
-        assert!(matches!(parse_command("SHOW m=0 p=multiframe\n"), Some(TrayAction::ShowWindow { monitor: Some(0), page: Some(ref p) }) if p == "multiframe"));
+        assert!(matches!(parse_command("SHOW m=0 p=profiles\n"), Some(TrayAction::ShowWindow { monitor: Some(0), page: Some(ref p) }) if p == "profiles"));
         assert!(matches!(parse_command("SHOW p=proart\n"), Some(TrayAction::ShowWindow { monitor: None, page: Some(ref p) }) if p == "proart"));
         assert!(parse_command("SHOW nope\n").is_none() && parse_command("QUIT\n").is_none());
     }

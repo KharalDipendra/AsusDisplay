@@ -1,7 +1,7 @@
 //! Worker automation loops: config persistence, AppSync, Day/Night schedule, idle dim, Light Bar auto, ZenScreen, and auto-rotate.
 
 use std::time::Duration;
-use asusdisplay::{ProductLine, appsync, lightbar::{self, LightBarAutoMode, LightBarAutoOff}, multiframe, os_controls, schedule, zenscreen::{self, ZenScreenAction}};
+use asusdisplay::{ProductLine, appsync, lightbar::{self, LightBarAutoMode, LightBarAutoOff}, os_controls, schedule, zenscreen::{self, ZenScreenAction}};
 use crate::{state::daemon::same_display_id, system::idle, worker::{WorkerState, protocol::{ConfigCmd, WorkerEvent}}};
 
 pub(crate) type ProcessSnapshot = (Option<String>, Option<String>, Vec<String>);
@@ -15,7 +15,6 @@ impl WorkerState {
             ConfigCmd::AppSyncPollMs(ms) => self.appsync_poll_ms = ms.clamp(500, 60_000),
             ConfigCmd::RefreshInstalledApps => self.emit(WorkerEvent::InstalledAppsUpdated { apps: appsync::discover_installed_apps() }),
             ConfigCmd::Schedule(c) => save_cfg!(schedule::save_schedule_config(&c), "schedule", { self.schedule_config = c.clone(); self.last_schedule_key = None; self.emit(WorkerEvent::ScheduleUpdated { config: c, active_entry: None }); self.poll_schedule(); }),
-            ConfigCmd::MultiFrame(c) => save_cfg!(multiframe::save_config(&c), "MultiFrame", { self.multiframe_cfg = c.clone(); self.emit(WorkerEvent::MultiFrameUpdated { config: c }); }),
             ConfigCmd::ZenScreen(c) => save_cfg!(zenscreen::save_config(&c), "ZenScreen settings", { self.zenscreen_cfg = c.clone(); self.zenscreen_dirty = true; self.emit(WorkerEvent::ZenScreenUpdated { config: c }); self.poll_zenscreen(); }),
             ConfigCmd::LightBarAuto(c) => save_cfg!(lightbar::save_auto_config(&c), "Light Bar automation", { self.lightbar_auto = c; self.lightbar_last_auto = None; self.emit_lightbar_snapshot(None); }),
         }
@@ -40,8 +39,8 @@ impl WorkerState {
         let active_entry = entry.as_ref().map(|e| format!("{} ({})", e.name, e.time_label()));
         if let Some(e) = entry {
             for i in targets {
-                if let Some(p) = &e.target_profile { self.apply_profile(i, p); }
-                else if let Some(lvl) = e.target_brightness { self.write(i, "brightness", &lvl.to_string(), false); if let Some(f) = self.monitors.get_mut(i).and_then(|m| m.feature("brightness")) { self.reload_feature(i, &f); } }
+                if let Some(p) = &e.target_profile { self.apply_profile(i, p, true); }
+                else if let Some(lvl) = e.target_brightness { self.write_and_keep(i, "brightness", &lvl.to_string(), false); }
             }
         }
         self.emit(WorkerEvent::ScheduleUpdated { config: self.schedule_config.clone(), active_entry });
@@ -57,8 +56,8 @@ impl WorkerState {
         self.last_appsync_key = Some(dedup);
         let active_rule = matched.as_ref().map(|r| r.name.clone());
         match matched {
-            Some(rule) => for i in targets { if let Some(p) = &rule.target_profile { self.apply_profile(i, p); } else if let Some(m) = rule.target_mode { self.write(i, "mode", &m.to_string(), false); } },
-            None => if let Some(m) = self.appsync_config.default_mode { let s = m.to_string(); for i in targets { self.write(i, "mode", &s, false); } },
+            Some(rule) => for i in targets { if let Some(p) = &rule.target_profile { self.apply_profile(i, p, true); } else if let Some(m) = rule.target_mode { self.write_and_keep(i, "mode", &m.to_string(), false); } },
+            None => if let Some(m) = self.appsync_config.default_mode { let s = m.to_string(); for i in targets { self.write_and_keep(i, "mode", &s, false); } },
         }
         self.emit(WorkerEvent::AppSyncUpdated { config: self.appsync_config.clone(), active_rule });
     }
@@ -68,6 +67,7 @@ impl WorkerState {
         for (mon_id, level) in saved {
             if let Some(i) = self.monitors.iter().position(|m| m.id == mon_id) && let Some(m) = self.monitors.get_mut(i) { let _ = m.set_vcp(0x10, level); if let Some(f) = m.feature("brightness") { self.reload_feature(i, &f); } }
         }
+        self.emit(WorkerEvent::IdleDimChanged { active: false });
     }
 
     pub(crate) fn poll_idle_dim(&mut self) {
@@ -81,7 +81,7 @@ impl WorkerState {
                     saved.push((m.id.clone(), v.current)); if let Some(f) = m.feature("brightness") { self.reload_feature(i, &f); }
                 }
             }
-            if !saved.is_empty() { self.idle_saved_brightness = Some(saved); }
+            if !saved.is_empty() { self.idle_saved_brightness = Some(saved); self.emit(WorkerEvent::IdleDimChanged { active: true }); }
         } else if idle_dur < threshold && self.idle_saved_brightness.is_some() { self.restore_idle_brightness(); }
     }
 

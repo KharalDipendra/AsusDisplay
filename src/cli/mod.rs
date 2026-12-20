@@ -8,7 +8,7 @@ use asusdisplay::lightbar::{self, Effect, LightBarHwState};
 use asusdisplay::updater::{self, ApplyOutcome};
 use asusdisplay::{
     Feature, Kind, Monitor, Options, ProductLine, Reading, Result, color_report, firmware, icc,
-    multiframe, os_controls, parse_number, profiles, report, zenscreen,
+    os_controls, parse_number, profiles, report, zenscreen,
 };
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -48,7 +48,6 @@ enum Command {
     #[command(about = "Control the ASUS ProArt CaliContrO MCA02 USB HID Dial (0b05:1ce0)")] Dial { #[command(subcommand)] action: DialAction },
     #[command(about = "Show ZenScreen portable monitor battery and USB-PD power status")] Zenscreen,
     #[command(about = "Query or toggle OS display, HDR, rotation, theme, and taskbar settings")] Os { #[command(subcommand)] action: OsAction },
-    #[command(about = "Snap the active window to a MultiFrame zone (layout 1-13, 0-based zone index)")] Snap { layout: u8, zone: usize, #[arg(long, default_value_t = 0, help = "Zero-based OS display index")] screen: usize },
     #[command(about = "Check for or install AsusDisplay updates from GitHub Releases")] Update { #[arg(long, help = "Only check for updates without downloading or installing")] check: bool },
 }
 #[derive(Subcommand)]
@@ -199,12 +198,6 @@ fn global_cmd(cli: &Cli) -> Option<Result<()>> {
             IccAction::List => { let l = icc::list_installed_profiles(); emit(j, &l, || { if l.is_empty() { println!("no installed .icc/.icm profiles found"); } for p in &l { println!("{}", p.display()); } }) }
             IccAction::Install { file } => icc::install_icc_profile(file).and_then(|p| emit(j, &json!({ "installed": p }), || println!("installed ICC profile to {}", p.display()))),
         },
-        Command::Snap { layout, zone, screen } => (|| {
-            if !(1..=13).contains(layout) { return Err("layout must be 1..=13".into()); }
-            let ds = os_controls::query_displays();
-            let t = multiframe::snap_active_zone(ds.get(*screen).ok_or_else(|| format!("no OS display at index {screen}"))?.work_area, *layout, *zone)?;
-            emit(j, &t, || println!("snapped active window to layout {layout} zone {zone} ({}x{}+{}+{})", t.width, t.height, t.x, t.y))
-        })(),
         Command::Profile { action } if !matches!(action, ProfileAction::Save { .. } | ProfileAction::Apply { .. }) => match action {
             ProfileAction::List => { let l = profiles::list_profiles(); emit(j, &l, || { if l.is_empty() { println!("no saved profiles"); } for p in &l { println!("{:<24} {:<14} ({} settings)", p.name, p.model, p.vcp_values.len()); } }) }
             ProfileAction::Delete { name } => profiles::delete_profile(name).and_then(|()| emit(j, &json!({ "deleted": name }), || println!("deleted profile '{name}'"))),
@@ -435,7 +428,6 @@ mod tests {
         assert!(matches!(p(&["asusdisplay", "profile", "export", "Work", "w.json", "--dwc"]).command, Command::Profile { action: ProfileAction::Export { dwc: true, .. } }));
         assert!(matches!(p(&["asusdisplay", "firmware", "check", "--download", "."]).command, Command::Firmware { action: FirmwareAction::Check { download: Some(_) } }));
         assert!(matches!(p(&["asusdisplay", "os", "theme", "both", "dark"]).command, Command::Os { action: OsAction::Theme { target, mode } } if target == "both" && mode == "dark"));
-        assert!(matches!(p(&["asusdisplay", "snap", "7", "2", "--screen", "1"]).command, Command::Snap { layout: 7, zone: 2, screen: 1 }));
         assert!(matches!(p(&["asusdisplay", "update", "--check"]).command, Command::Update { check: true }));
         assert!(can_use_daemon(&p(&["asusdisplay", "list"])) && can_use_daemon(&p(&["asusdisplay", "status", "--json"])));
         for b in [&["asusdisplay", "list", "-b", "4"][..], &["asusdisplay", "status", "--no-cache"], &["asusdisplay", "get", "brightness", "-v"], &["asusdisplay", "set", "brightness", "50", "--sleep-mult", "2"]] {

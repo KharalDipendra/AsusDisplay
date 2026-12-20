@@ -3,7 +3,7 @@
 use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled};
 
 use crate::state::DaemonState;
-use crate::theme::{AppTheme, i18n::UiLanguage};
+use crate::theme::{AppTheme, TextRendering, i18n::UiLanguage};
 use crate::ui::builders::{button_row, dropdown_row, hbox, hint, opts, segmented_row, slider_row, switch_row};
 use crate::ui::components::{Variant, button, card, row};
 use crate::ui::shell::{MainView, menu_toggle, on_daemon, on_daemon_val};
@@ -15,10 +15,17 @@ pub fn render(vr: &MainView, state: &DaemonState, view: &Entity<MainView>) -> Ve
     let d = &vr.daemon;
 
     let theme_opts: Vec<(&str, &str)> = AppTheme::ALL.iter().map(|t| (t.id(), t.label())).collect();
+    let text_opts: Vec<(&str, &str)> = TextRendering::ALL.iter().map(|r| (r.id(), r.label())).collect();
     let lang_opts: Vec<(&str, &str)> = UiLanguage::ALL.iter().map(|l| (l.id(), l.label())).collect();
     let sync_osd = state.settings.sync_osd_language;
     let appearance = vec![
         segmented_row("app-theme", "App Theme", hint("Auto matches ROG, ProArt, or Standard to the active monitor."), &theme_opts, Some(state.settings.theme.id()), false, on_daemon_val(d, |v: String, s, cx| { s.mutate_settings(|c| c.theme = AppTheme::parse(&v), cx); s.sync_theme(); })),
+        segmented_row("text-rendering", "Text Rendering", hint("Smooth avoids color fringing on OLED and dark themes; ClearType uses LCD subpixels."), &text_opts, Some(state.settings.text_rendering.id()), false, on_daemon_val(d, |v: String, s, cx| {
+            let mode = TextRendering::parse(&v);
+            s.mutate_settings(|c| c.text_rendering = mode, cx);
+            cx.set_text_rendering_mode(mode.to_gpui());
+            cx.refresh_windows();
+        })),
         dropdown_row("ui-lang-menu", "Language", hint("UI display language across navigation and settings."), &lang_opts, Some(state.settings.ui_language.id()), vr.is_menu_open("ui-lang-menu"), false, menu_toggle(view, "ui-lang-menu"), on_daemon_val(d, |v: String, s, cx| {
             let lang = UiLanguage::parse(&v); s.mutate_settings(|c| c.ui_language = lang, cx);
             if s.settings.sync_osd_language { s.write("language", lang.osd_choice_name().into(), false, cx); }
@@ -62,13 +69,13 @@ pub fn render(vr: &MainView, state: &DaemonState, view: &Entity<MainView>) -> Ve
 
     let d_quit = d.clone();
     let advanced = vec![
-        segmented_row("appsync-poll-ms", "AppSync poll interval", hint("How often active windows are checked for AppSync rules."), &poll_opts, Some(cur_poll.as_str()), false, on_daemon_val(d, |v: String, s, cx| if let Ok(ms) = v.parse::<u64>() { s.mutate_settings(|c| c.appsync_poll_ms = ms, cx); s.worker.config(ConfigCmd::AppSyncPollMs(ms)); })),
+        segmented_row("appsync-poll-ms", "AppSync poll interval", hint("How often AsusDisplay checks which app is in front."), &poll_opts, Some(cur_poll.as_str()), false, on_daemon_val(d, |v: String, s, cx| if let Ok(ms) = v.parse::<u64>() { s.mutate_settings(|c| c.appsync_poll_ms = ms, cx); s.worker.config(ConfigCmd::AppSyncPollMs(ms)); })),
         segmented_row("sleep-mult", "DDC/CI timing", hint("Raise this if your monitor occasionally drops reads or writes."), &timings, Some(cur_timing.as_str()), false, on_daemon_val(d, |v: String, s, cx| if let Ok(m) = v.parse::<f64>() { s.mutate_settings(|c| c.sleep_multiplier = m, cx); s.worker.monitor(MonitorCmd::SetSleepMultiplier { multiplier: m }); })),
         button_row("report", "Support report", hint("Copies this monitor's details so you can paste them into a bug report."), "Copy report", Variant::Normal, state.monitors.is_empty(), on_daemon(d, |s, _| s.worker.monitor(MonitorCmd::GenerateReport { index: s.active }))),
         switch_row("auto-check-updates", "Check for updates automatically", hint("Checks GitHub Releases in the background on startup and every 6 hours."), auto_upd, false, on_daemon(d, move |s, cx| { s.worker.update(UpdateCmd::SetAutoCheck { enabled: !auto_upd }); s.mutate_settings(|c| c.auto_check_updates = !auto_upd, cx); })),
         row("App updates", hint(update_hint), upd_btns).into_any_element(),
         button_row("github", format!("AsusDisplay {}", env!("CARGO_PKG_VERSION")), hint("Free and open source. A star on GitHub helps other people find it."), "Open GitHub", Variant::Primary, false, |_, cx| cx.open_url(REPO_URL)),
-        button_row("quit", "Quit AsusDisplay", hint("Closing the window keeps it running in the tray. This stops it."), "Quit", Variant::Normal, false, move |_, cx| crate::shutdown_app(&d_quit, cx)),
+        button_row("quit", "Quit AsusDisplay", hint("Closing the window keeps it running in the tray. This stops it."), "Quit", Variant::Normal, false, move |_, cx| { crate::request_quit_app(&d_quit, cx); }),
     ];
 
     vec![card("Appearance & Language", appearance).into_any_element(), card("Behavior & Power", behavior).into_any_element(), card("Advanced & Diagnostics", advanced).into_any_element()]

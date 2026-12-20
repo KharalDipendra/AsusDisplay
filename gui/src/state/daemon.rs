@@ -4,14 +4,14 @@ use std::{collections::{HashMap, HashSet}, path::PathBuf, time::{Duration, Insta
 use asusdisplay::{
     Kind, ProductLine, appsync::{AppSyncConfig, InstalledApp}, color_report::FactoryColorReport, dial::DialInfo,
     firmware::FirmwareCheckResult, hotkeys_config::{self, HotkeyConfig}, lightbar::{LightBarAutoConfig, LightBarHwState},
-    multiframe::MultiFrameConfig, os_controls::{DisplayOsInfo, OsThemes}, profiles::MonitorProfile,
+    os_controls::{DisplayOsInfo, OsThemes}, profiles::MonitorProfile,
     schedule::{ScheduleConfig, ScheduleEntry}, updater::UpdateInfo, zenscreen::ZenScreenConfig,
 };
 use gpui::{ClipboardItem, Context};
 use crate::state::{page::{Page, PageScope, compute_visible_mask}, settings::{self, GuiSettings}};
-use crate::system::{autostart, gamepad::GamepadManager, hotkeys::HotkeyManager, ipc, overlays::{MultiFrameHookManager, TargetModeManager, flash_monitor_numbers}, tray::{SystemTrayHandle, TrayAction, TrayStateSnapshot}};
+use crate::system::{autostart, gamepad::GamepadManager, hotkeys::HotkeyManager, ipc, overlays::{TargetModeManager, flash_monitor_numbers}, tray::{SystemTrayHandle, TrayAction, TrayStateSnapshot}};
 use crate::theme::{self, i18n::UiLanguage};
-use crate::worker::{ConfigCmd, FeatureState, LightBarCmd, LightBarSnapshot, LockReason, MonitorCmd, MonitorInfo, ProfileCmd, UpdateCmd, WorkerCommand, WorkerEvent, WorkerHandle};
+use crate::worker::{BaselineValue, ConfigCmd, FeatureState, LightBarCmd, LightBarSnapshot, LockReason, MonitorCmd, MonitorInfo, ProfileCmd, UpdateCmd, WorkerCommand, WorkerEvent, WorkerHandle};
 
 #[derive(Debug, Clone)]
 pub enum UndoAction { Profile(MonitorProfile), Schedule(ScheduleConfig), AppSync(AppSyncConfig), Hotkeys(HotkeyConfig) }
@@ -31,13 +31,15 @@ fn parse_trailing_id_num(id: &str) -> Option<u64> { id.rsplit('-').next()?.parse
 
 pub struct DaemonState {
     pub worker: WorkerHandle, tray: Option<SystemTrayHandle>, hotkeys: HotkeyManager, pub hotkeys_cfg: HotkeyConfig,
-    gamepad: GamepadManager, target_mode: TargetModeManager, multiframe_hooks: MultiFrameHookManager,
+    gamepad: GamepadManager, target_mode: TargetModeManager,
     pub settings: GuiSettings, window_visible: bool, pub monitors: Vec<MonitorInfo>, pub active: usize,
     pub scanning: bool, pub discovery_hint: Option<String>, features: HashMap<usize, MonitorFeatures>,
+    baselines: HashMap<usize, HashMap<&'static str, BaselineValue>>, idle_dim_active: bool,
+    pub quit_prompt: bool, pub reverting_for_quit: bool,
     pub failed: HashSet<usize>, pub lightbar: Option<LightBarSnapshot>, lightbar_loaded: bool,
     pub profiles: Vec<MonitorProfile>, pub appsync: AppSyncConfig, pub appsync_match: Option<String>,
     pub installed_apps: Vec<InstalledApp>, pub schedule: ScheduleConfig, pub schedule_active: Option<String>,
-    pub multiframe: MultiFrameConfig, pub zenscreen: ZenScreenConfig, pub fw_checks: HashMap<usize, FirmwareCheckResult>,
+    pub zenscreen: ZenScreenConfig, pub fw_checks: HashMap<usize, FirmwareCheckResult>,
     pub color_reports: HashMap<usize, FactoryColorReport>, pub icc_profiles: Vec<PathBuf>, pub dial: Option<DialInfo>,
     dial_loaded: bool, pub os_displays: Vec<DisplayOsInfo>, pub os_themes: OsThemes,
     #[cfg_attr(not(windows), allow(dead_code))] pub taskbar_autohide: Option<bool>,
@@ -51,15 +53,16 @@ impl DaemonState {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         worker: WorkerHandle, tray: Option<SystemTrayHandle>, hotkeys: HotkeyManager, hotkeys_cfg: HotkeyConfig,
-        gamepad: GamepadManager, target_mode: TargetModeManager, multiframe_hooks: MultiFrameHookManager,
+        gamepad: GamepadManager, target_mode: TargetModeManager,
         settings: GuiSettings, window_visible: bool, initial_monitor: Option<usize>, initial_page: Option<Page>, _cx: &mut Context<Self>,
     ) -> Self {
         let mut s = Self {
-            worker, tray, hotkeys, hotkeys_cfg, gamepad, target_mode, multiframe_hooks, settings, window_visible,
+            worker, tray, hotkeys, hotkeys_cfg, gamepad, target_mode, settings, window_visible,
             monitors: Vec::new(), active: initial_monitor.unwrap_or(0), scanning: true, discovery_hint: None,
-            features: HashMap::new(), failed: HashSet::new(), lightbar: None, lightbar_loaded: false, profiles: Vec::new(),
+            features: HashMap::new(), baselines: HashMap::new(), idle_dim_active: false, quit_prompt: false, reverting_for_quit: false,
+            failed: HashSet::new(), lightbar: None, lightbar_loaded: false, profiles: Vec::new(),
             appsync: AppSyncConfig::default(), appsync_match: None, installed_apps: Vec::new(), schedule: ScheduleConfig::default(),
-            schedule_active: None, multiframe: MultiFrameConfig::default(), zenscreen: ZenScreenConfig::default(),
+            schedule_active: None, zenscreen: ZenScreenConfig::default(),
             fw_checks: HashMap::new(), color_reports: HashMap::new(), icc_profiles: Vec::new(), dial: None, dial_loaded: false,
             os_displays: Vec::new(), os_themes: OsThemes { system_light: false, app_light: false }, taskbar_autohide: None,
             comparing: HashMap::new(), requested_page: initial_page, toast: None, toast_seq: 0,
@@ -69,7 +72,7 @@ impl DaemonState {
         s.recompute_visible_pages(); s
     }
 
-    pub fn stop_background_managers(&mut self) { self.hotkeys.stop(); self.gamepad.stop(); self.target_mode.stop(); self.multiframe_hooks.stop(); }
+    pub fn stop_background_managers(&mut self) { self.hotkeys.stop(); self.gamepad.stop(); self.target_mode.stop(); }
     pub fn sync_window_visible(&mut self, v: bool) { if self.window_visible != v { self.window_visible = v; self.sync_tray(); } }
     pub fn request_page(&mut self, name: &str, cx: &mut Context<Self>) { if let Some(p) = Page::parse(name) { self.requested_page = Some(p); cx.notify(); } }
     fn recompute_visible_pages(&mut self) { self.visible_pages_mask = compute_visible_mask(self.monitors.get(self.active), self.active_features(), self.lightbar.is_some(), self.dial.is_some()); }
@@ -86,7 +89,60 @@ impl DaemonState {
     pub fn visible_pages_for(&self, s: PageScope) -> Vec<Page> { Page::ALL.into_iter().filter(|&p| p.scope() == s && self.is_page_visible(p)).collect() }
     pub fn active_os_display_index(&self) -> Option<usize> { let m = self.monitors.get(self.active)?; self.os_displays.iter().position(|d| same_display_id(&d.id, &m.id)) }
     pub fn active_os_display(&self) -> Option<&DisplayOsInfo> { self.active_os_display_index().and_then(|i| self.os_displays.get(i)) }
-    pub fn can_validate_page(&self, p: Page) -> bool { match p { Page::Picture | Page::MultiScreen | Page::HotKeys | Page::Profiles | Page::Settings => true, Page::LightBar => self.lightbar_loaded, Page::ProArt => self.has_active_features() && self.dial_loaded, _ => self.has_active_features() } }
+    pub fn can_validate_page(&self, p: Page) -> bool { match p { Page::Picture | Page::HotKeys | Page::Profiles | Page::Settings => true, Page::LightBar => self.lightbar_loaded, Page::ProArt => self.has_active_features() && self.dial_loaded, _ => self.has_active_features() } }
+
+    #[inline] pub fn is_comparing(&self, index: usize) -> bool { self.comparing.get(&index).copied().unwrap_or(false) }
+
+    pub fn is_feature_changed(&self, index: usize, f: &FeatureState) -> bool {
+        if self.is_comparing(index) || (self.idle_dim_active && f.key == "brightness") { return false; }
+        self.baselines.get(&index).and_then(|b| b.get(f.key)).is_some_and(|base| base.differs_from(f))
+    }
+
+    pub fn changed_count(&self, index: usize) -> usize {
+        if self.is_comparing(index) { return 0; }
+        self.features.get(&index).map_or(0, |mf| mf.list.iter().filter(|f| self.is_feature_changed(index, f)).count())
+    }
+
+    pub fn total_changed_count(&self) -> usize { (0..self.monitors.len()).map(|i| self.changed_count(i)).sum() }
+
+    pub fn changed_monitors_summary(&self) -> String {
+        let parts: Vec<String> = self.monitors.iter().enumerate().filter_map(|(i, m)| {
+            let n = self.changed_count(i);
+            (n > 0).then(|| format!("{} ({} {})", m.model_name, n, if n == 1 { "change" } else { "changes" }))
+        }).collect();
+        parts.join(", ")
+    }
+
+    pub fn revert_feature(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        if let Some(input) = self.baselines.get(&self.active).and_then(|b| b.get(key)).map(BaselineValue::write_input) {
+            self.write(key, input, false, cx);
+        }
+    }
+
+    pub fn revert_all(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.worker.monitor(MonitorCmd::RevertCompareBaseline { index });
+        cx.notify();
+    }
+
+    pub fn keep_baseline(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.worker.monitor(MonitorCmd::CommitCompareBaseline { index });
+        cx.notify();
+    }
+
+    /// Returns `true` if quitting can proceed immediately, or `false` if the confirmation prompt was shown.
+    pub fn request_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.total_changed_count() == 0 { return true; }
+        self.quit_prompt = true;
+        cx.notify();
+        false
+    }
+
+    pub fn revert_all_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.quit_prompt = false;
+        self.reverting_for_quit = true;
+        self.worker.monitor(MonitorCmd::RevertAllAndShutdown);
+        cx.notify();
+    }
 
     fn mark_pending(&mut self, index: usize, key: &'static str, cx: &mut Context<Self>) {
         let now = Instant::now(); self.pending_writes.insert((index, key), now);
@@ -102,6 +158,14 @@ impl DaemonState {
     }
 
     pub fn write(&mut self, key: &'static str, input: String, force: bool, cx: &mut Context<Self>) {
+        self.write_inner(key, input, force, false, cx);
+    }
+
+    fn write_inner(&mut self, key: &'static str, input: String, force: bool, auto_keep: bool, cx: &mut Context<Self>) {
+        let send = |w: &WorkerHandle, index, key, input, force| {
+            if auto_keep { w.monitor(MonitorCmd::WriteAutoKeep { index, key, input, force }); }
+            else { w.monitor(MonitorCmd::Write { index, key, input, force }); }
+        };
         if self.settings.sync_brightness && key == "brightness" && self.monitors.len() > 1 && let Ok(v) = input.parse::<i32>() {
             let (active, af) = (self.active, self.feature("brightness"));
             let (amax, delta) = (i32::from(af.map_or(100, |f| f.max.max(1))), af.map(|f| v - i32::from(f.current)));
@@ -110,7 +174,7 @@ impl DaemonState {
                     else if let (Some(d), Some(f)) = (delta, self.feature_on(index, "brightness")) { (i32::from(f.current) + d).clamp(0, i32::from(f.max.max(1))) as u16 }
                     else { v.clamp(0, 100) as u16 };
                 if let Some(f) = self.features.get_mut(&index).and_then(|mf| mf.get_mut("brightness")) { f.set_current(target); }
-                self.mark_pending(index, key, cx); self.worker.monitor(MonitorCmd::Write { index, key, input: target.to_string(), force });
+                self.mark_pending(index, key, cx); send(&self.worker, index, key, target.to_string(), force);
             }
         } else {
             let (index, proart) = (self.active, self.monitors.get(self.active).is_some_and(|m| m.product_line == ProductLine::ProArt));
@@ -128,7 +192,7 @@ impl DaemonState {
                     for g in ["red", "green", "blue"] { if let Some(f) = mf.get_mut(g) { if !user { f.lock_reason = Some(LockReason::ColorTempNotUser); } else if matches!(f.lock_reason, Some(LockReason::ColorTempNotUser)) { f.lock_reason = None; } } }
                 }
             }
-            self.mark_pending(index, key, cx); self.worker.monitor(MonitorCmd::Write { index, key, input, force });
+            self.mark_pending(index, key, cx); send(&self.worker, index, key, input, force);
         }
         self.sync_tray(); cx.notify();
     }
@@ -140,7 +204,6 @@ impl DaemonState {
         self.hotkeys.reload(self.hotkeys_cfg.clone()); self.gamepad.set_enabled(self.hotkeys_cfg.gamepad_osd_enabled); cx.notify();
     }
     pub fn mutate_hotkeys(&mut self, f: impl FnOnce(&mut HotkeyConfig), cx: &mut Context<Self>) { f(&mut self.hotkeys_cfg); self.apply_hotkeys(cx); }
-    pub fn mutate_multiframe(&mut self, f: impl FnOnce(&mut MultiFrameConfig), cx: &mut Context<Self>) { f(&mut self.multiframe); self.multiframe_hooks.reload(self.multiframe.clone()); self.worker.config(ConfigCmd::MultiFrame(self.multiframe.clone())); cx.notify(); }
     pub fn mutate_zenscreen(&mut self, f: impl FnOnce(&mut ZenScreenConfig), cx: &mut Context<Self>) { f(&mut self.zenscreen); self.worker.config(ConfigCmd::ZenScreen(self.zenscreen.clone())); cx.notify(); }
     pub fn mutate_appsync(&mut self, f: impl FnOnce(&mut AppSyncConfig), cx: &mut Context<Self>) { f(&mut self.appsync); self.worker.config(ConfigCmd::AppSync(self.appsync.clone())); cx.notify(); }
     pub fn mutate_schedule(&mut self, f: impl FnOnce(&mut ScheduleConfig), cx: &mut Context<Self>) { f(&mut self.schedule); self.schedule.entries.sort_by_key(ScheduleEntry::minutes_of_day); self.worker.config(ConfigCmd::Schedule(self.schedule.clone())); cx.notify(); }
@@ -188,7 +251,7 @@ impl DaemonState {
                 E::MonitorsDiscovered { monitors, hint } => {
                     let prev = self.monitors.get(self.active).map(|m| m.id.clone());
                     (self.monitors, self.scanning, self.discovery_hint) = (monitors, false, hint);
-                    self.features.clear(); self.failed.clear(); self.fw_checks.clear(); self.comparing.clear(); self.pending_writes.clear(); self.reloading_mode.clear();
+                    self.features.clear(); self.baselines.clear(); self.idle_dim_active = false; self.failed.clear(); self.fw_checks.clear(); self.comparing.clear(); self.pending_writes.clear(); self.reloading_mode.clear();
                     if let Some(i) = prev.and_then(|id| self.monitors.iter().position(|m| m.id == id)) { self.active = i; }
                     if self.active >= self.monitors.len() { self.active = 0; }
                     self.sync_theme(); self.sync_target_mode_overlay();
@@ -214,11 +277,14 @@ impl DaemonState {
                 E::ColorReportLoaded { index, report } => { self.color_reports.insert(index, report); }
                 E::IccProfilesUpdated { profiles } => self.icc_profiles = profiles,
                 E::DialUpdated { info } => { self.dial_loaded = true; self.dial = info; pages_dirty = true; }
-                E::OsInfoUpdated { displays, themes, taskbar_autohide } => { self.multiframe_hooks.update_displays(displays.clone()); (self.os_displays, self.os_themes, self.taskbar_autohide) = (displays, themes, taskbar_autohide); self.sync_target_mode_overlay(); }
-                E::MultiFrameUpdated { config } => self.multiframe = config,
+                E::OsInfoUpdated { displays, themes, taskbar_autohide } => { (self.os_displays, self.os_themes, self.taskbar_autohide) = (displays, themes, taskbar_autohide); self.sync_target_mode_overlay(); }
                 E::ZenScreenUpdated { config } => self.zenscreen = config,
                 E::ReportGenerated { markdown } => { cx.write_to_clipboard(ClipboardItem::new_string(markdown)); self.set_status("Support report copied to the clipboard", false, cx); }
                 E::CompareStateChanged { index, comparing } => { self.comparing.insert(index, comparing); }
+                E::BaselineUpdated { index, baseline } => { self.baselines.insert(index, baseline); }
+                E::BaselineFeatureUpdated { index, key, value } => { self.baselines.entry(index).or_default().insert(key, value); }
+                E::IdleDimChanged { active } => { self.idle_dim_active = active; }
+                E::ReadyToQuit => { self.stop_background_managers(); self.worker.send(WorkerCommand::Shutdown); ipc::cleanup_ipc_file(); cx.quit(); return; }
                 E::UpdateChecked { info, manual } => { self.update_checking = false; let (ok, cur) = (!info.update_available, info.current_version.clone()); if manual && info.update_available { self.update_dismissed = None; } self.update_info = Some(info); if manual && ok { self.set_status(format!("AsusDisplay {cur} is up to date"), false, cx); } }
                 E::UpdateApplying { status } => self.update_applying = Some(status),
                 E::UpdateApplyFailed { error } => { self.update_applying = None; self.set_status(format!("Update failed: {error}"), true, cx); }
@@ -235,12 +301,12 @@ impl DaemonState {
     pub fn handle_tray_action(&mut self, action: TrayAction, cx: &mut Context<Self>) {
         use TrayAction as A;
         match action {
-            A::SelectMonitor(i) => self.select_monitor(i, cx), A::Write { key, input } => self.write(key, input, false, cx),
+            A::SelectMonitor(i) => self.select_monitor(i, cx), A::Write { key, input } => self.write_inner(key, input, false, true, cx),
             A::StepBrightness(delta) if self.settings.sync_brightness && self.monitors.len() > 1 => for index in 0..self.monitors.len() { self.worker.monitor(MonitorCmd::StepBrightness { index, delta }); },
             A::StepBrightness(delta) => self.worker.monitor(MonitorCmd::StepBrightness { index: self.active, delta }),
             A::HotkeyTriggered(action) => self.worker.monitor(MonitorCmd::ExecuteHotkey { action, target_under_cursor: self.hotkeys_cfg.target_under_cursor }),
             A::OsdOperate(op) => self.worker.monitor(MonitorCmd::OsdOperate { index: self.active, op }),
-            A::ApplyProfile(name) => self.worker.profile(ProfileCmd::Apply { index: self.active, name }),
+            A::ApplyProfile(name) => self.worker.profile(ProfileCmd::Apply { index: self.active, name, auto_keep: true }),
             A::SetLightBarPower(on) => self.update_lightbar(LightBarCmd::SetPower { on }, |s| { s.front_on = on; s.rgb_on = on && s.rgb_on; }, cx),
             A::SetLightBarBrightness(level) => self.update_lightbar(LightBarCmd::SetBrightness { level }, |s| { s.front_on = level > 0; s.brightness = level; }, cx),
             A::Standby => self.write("power", "standby".into(), true, cx), A::Refresh => self.discover(cx),

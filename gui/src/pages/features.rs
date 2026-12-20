@@ -6,9 +6,9 @@ use asusdisplay::Kind;
 use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
 
 use crate::state::{DaemonState, HIDDEN_FEATURES, Page, page_of, section_of};
-use crate::theme::{self, i18n::UiLanguage, tokens};
+use crate::theme::{self, assets::ICON_UNDO, i18n::UiLanguage, tokens};
 use crate::ui::builders::{DEFAULT_DROPDOWN_WIDTH, hbox, hint, opts, segmented_row, switch_row, value_row, vbox, warn_hint};
-use crate::ui::components::{Callback, Variant, button, card, dropdown, row, row_badged, segmented, slider, switch};
+use crate::ui::components::{Callback, Variant, button, card, dropdown, icon_button, row, row_badged, segmented, slider, switch};
 use crate::ui::shell::{MainView, menu_toggle, on_daemon, on_daemon_val, on_view_val, prompt_pick};
 use crate::worker::{FeatureState, LockReason, MonitorCmd, OsCmd};
 
@@ -58,6 +58,10 @@ fn feature_row(vr: &MainView, state: &DaemonState, f: &FeatureState, view: &Enti
         hbox(tokens::SPACE_2).flex_wrap().justify_end()
             .child(button(SharedString::from(format!("{key}-switch-user")), "Switch to User", Variant::Primary, false, on_daemon(&vr.daemon, |s, cx| s.write("color-temp", "user".into(), false, cx))))
             .child(raw_ctrl).into_any_element()
+    } else if state.is_feature_changed(state.active, f) {
+        hbox(tokens::SPACE_2).justify_end()
+            .child(icon_button(SharedString::from(format!("{key}-undo")), ICON_UNDO, false, on_daemon(&vr.daemon, move |s, cx| s.revert_feature(key, cx))))
+            .child(raw_ctrl).into_any_element()
     } else { raw_ctrl };
     let sub = f.lock_reason.as_ref().map(|r| (SharedString::from(r.display_text()), theme::gold())).or_else(|| f.note.and_then(hint));
     let badge = state.is_pending(state.active, key).then(|| (SharedString::new_static("Syncing…"), theme::foam()));
@@ -69,7 +73,7 @@ pub fn render(vr: &MainView, state: &DaemonState, page: Page, view: &Entity<Main
     if state.is_reloading_mode(state.active) && matches!(page, Page::Picture | Page::Color | Page::Gaming | Page::OledCare) {
         cards.push(hbox(tokens::SPACE_2).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_2)).rounded(px(tokens::R_MD)).bg(theme::surface()).border_1().border_color(theme::border_subtle())
             .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(theme::foam()))
-            .child(div().text_size(px(tokens::TYPE_NUM)).text_color(theme::foam()).child("Updating picture controls…")).into_any_element());
+            .child(div().text_size(px(tokens::TYPE_NUM)).text_color(theme::foam()).child("Updating controls…")).into_any_element());
     }
     match page {
         Page::Picture => render_picture(vr, state, view, &mut cards),
@@ -113,11 +117,10 @@ fn render_picture(vr: &MainView, state: &DaemonState, view: &Entity<MainView>, c
     if let Some(p) = feats.iter().find(|f| f.key == "hdr-preview") { hdr_rows.push(feature_row(vr, state, p, view)); }
     if !hdr_rows.is_empty() { cards.push(card("HDR", hdr_rows).into_any_element()); }
 
-    let comparing = state.comparing.get(&active).copied().unwrap_or(false);
+    let comparing = state.is_comparing(active);
     let same = state.monitors.get(active).map_or(0, |cur| state.monitors.iter().filter(|m| m.model_name.eq_ignore_ascii_case(&cur.model_name)).count());
-    let mut cmp = vec![row("Before / After Compare", hint("Preview your saved baseline settings or capture the current settings as your new baseline."), hbox(6.)
-        .child(button("compare-toggle", if comparing { "Restore Edited" } else { "Preview Saved" }, if comparing { Variant::Primary } else { Variant::Normal }, false, on_daemon(d, move |s, _| s.worker.monitor(MonitorCmd::CompareHold { index: active, active: !comparing }))))
-        .child(button("compare-commit", "Save as Baseline", Variant::Normal, false, on_daemon(d, move |s, _| s.worker.monitor(MonitorCmd::CommitCompareBaseline { index: active }))))).into_any_element()];
+    let mut cmp = vec![row("Before / After Compare", hint("Temporarily preview your saved baseline, or flip back to compare with your recent edits."), hbox(6.)
+        .child(button("compare-toggle", if comparing { "Restore Edited" } else { "Preview Saved" }, if comparing { Variant::Primary } else { Variant::Normal }, false, on_daemon(d, move |s, _| s.worker.monitor(MonitorCmd::CompareHold { index: active, active: !comparing }))))).into_any_element()];
     if same > 1 {
         let ms = state.settings.mode_sync;
         cmp.push(switch_row("mode-sync", "Same-model Mode Sync", hint("Replicates Picture/Color changes and Reset across connected monitors of the same model."), ms, false, on_daemon(d, move |s, cx| { s.worker.monitor(MonitorCmd::SetModeSync { enabled: !ms }); s.mutate_settings(|c| c.mode_sync = !ms, cx); })));
@@ -129,7 +132,7 @@ fn render_oled_care(vr: &MainView, state: &DaemonState, view: &Entity<MainView>,
     let (d, tm) = (&vr.daemon, state.settings.target_mode);
     let mut top = Vec::new();
     if let Some(u) = state.feature("usage-hours").filter(|f| !f.is_locked()) { top.push(value_row("Panel usage time", hint("Reported directly by the monitor."), u.text.clone(), theme::text())); }
-    let tm_hint = if cfg!(windows) { "Dims everything outside the active foreground window with a click-through black veil." } else { "Overlay dimmer requires Windows or an X11 compositor; Wayland restricts global overlays." };
+    let tm_hint = if cfg!(windows) { "Dims everything behind your active window to reduce OLED wear." } else { "Overlay dimmer requires Windows or an X11 compositor; Wayland restricts global overlays." };
     top.push(switch_row("oled-target-mode", "OLED Target Mode", hint(tm_hint), tm, !cfg!(windows), on_daemon(d, move |s, cx| { s.mutate_settings(|c| c.target_mode = !tm, cx); s.sync_target_mode_overlay(); })));
     cards.push(card("Panel Usage & Target Mode", top).into_any_element());
     let (mut prot, mut maint) = (Vec::new(), Vec::new());

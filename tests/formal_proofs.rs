@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, HashSet};
 use asusdisplay::automation::hotkeys::{
     HotkeyAction, HotkeyConfig, KeyCombo, default_bindings, normalize_key,
 };
-use asusdisplay::automation::multiframe::{layout_name, layout_zones};
 use asusdisplay::automation::schedule::{ScheduleConfig, ScheduleEntry, active_entry};
 use asusdisplay::device::color_report::{
     FactoryColorReport, SRGB_PRIMARIES, gamut_coverage_ratio, parse_report_json, render_html_report,
@@ -15,7 +14,7 @@ use asusdisplay::device::dial::{DialEvent, DialMode, parse_input_report};
 use asusdisplay::device::lightbar::{
     Effect, LightBarScheduleSlot, duty_to_brightness_kelvin, rgb_report, white_duty, white_report,
 };
-use asusdisplay::platform::os_controls::{ScreenRect, vcp_aa_to_degrees};
+use asusdisplay::platform::os_controls::vcp_aa_to_degrees;
 use asusdisplay::protocol::caps::{Capabilities, fallback, step_to_nits};
 use asusdisplay::protocol::catalog::{
     self, Kind, ProductLine, TOGGLES, Table, UsageTimeUnit, all_for_table, format_usage_time,
@@ -604,89 +603,6 @@ fn p09_exhaustive_edid_pnp_id_and_totality() {
             assert!(parsed.is_none(), "len={len} < 128 must return None");
         } else {
             assert!(parsed.is_some(), "len={len} >= 128 with valid header must parse");
-        }
-    }
-}
-
-/// P10: Exhaustive small-grid `(5..=50) x (3..=30)` across all 13 `multiframe::layout_zones`
-/// exact pixel-for-pixel disjoint partition + `i32::MAX` overflow immunity.
-#[test]
-fn p10_exhaustive_multiframe_partition_and_overflow_immunity() {
-    let assert_exact_partition = |layout: u8, wa: ScreenRect| {
-        let zones = layout_zones(layout, wa);
-        assert!(!zones.is_empty(), "layout {layout} produced 0 zones for {wa:?}");
-        let wa_x2 = i64::from(wa.x) + i64::from(wa.width);
-        let wa_y2 = i64::from(wa.y) + i64::from(wa.height);
-        let mut area_sum = 0i64;
-
-        for (i, z) in zones.iter().enumerate() {
-            assert!(z.width >= 1 && z.height >= 1, "non-positive zone {z:?} in layout {layout}");
-            let zx1 = i64::from(z.x);
-            let zy1 = i64::from(z.y);
-            let zx2 = zx1 + i64::from(z.width);
-            let zy2 = zy1 + i64::from(z.height);
-            assert!(
-                zx1 >= i64::from(wa.x) && zy1 >= i64::from(wa.y) && zx2 <= wa_x2 && zy2 <= wa_y2,
-                "zone {z:?} escapes work area {wa:?} in layout {layout}"
-            );
-            area_sum += i64::from(z.width) * i64::from(z.height);
-
-            for other in &zones[i + 1..] {
-                let ox1 = i64::from(other.x);
-                let oy1 = i64::from(other.y);
-                let ox2 = ox1 + i64::from(other.width);
-                let oy2 = oy1 + i64::from(other.height);
-                let disjoint = zx2 <= ox1 || ox2 <= zx1 || zy2 <= oy1 || oy2 <= zy1;
-                assert!(
-                    disjoint,
-                    "overlapping zones {z:?} and {other:?} in layout {layout} for {wa:?}"
-                );
-            }
-        }
-        assert_eq!(
-            area_sum,
-            i64::from(wa.width) * i64::from(wa.height),
-            "area sum mismatch in layout {layout} for {wa:?}"
-        );
-    };
-
-    // Exhaustive small grid (5..=50) x (3..=30) across all 13 layouts + fallback 0/255.
-    for w in 5..=50 {
-        for h in 3..=30 {
-            let wa = ScreenRect { x: -1920, y: 120, width: w, height: h };
-            for layout in 1..=13 {
-                assert_exact_partition(layout, wa);
-                assert!(!layout_name(layout).is_empty());
-            }
-            assert_exact_partition(0, wa);
-            assert_exact_partition(255, wa);
-        }
-    }
-
-    // Standard & ultrawide resolutions (16:9, 21:9, 32:9).
-    for (w, h) in [(1920, 1080), (2560, 1440), (3440, 1440), (5120, 1440), (3840, 2160)] {
-        let wa = ScreenRect { x: 0, y: 0, width: w, height: h };
-        for layout in 1..=13 {
-            assert_exact_partition(layout, wa);
-        }
-    }
-
-    // Degenerate tiny / negative dimensions & i32::MAX overflow immunity.
-    let extreme_rects = [
-        ScreenRect { x: 0, y: 0, width: 0, height: 0 },
-        ScreenRect { x: 0, y: 0, width: 4, height: 2 },
-        ScreenRect { x: -50, y: -50, width: -10, height: -10 },
-        ScreenRect { x: 0, y: 0, width: i32::MAX, height: i32::MAX },
-        ScreenRect { x: i32::MAX - 10, y: i32::MAX - 10, width: i32::MAX, height: i32::MAX },
-        ScreenRect { x: i32::MIN, y: i32::MIN, width: i32::MAX, height: i32::MAX },
-    ];
-    for wa in extreme_rects {
-        for layout in 0..=14 {
-            let zones = layout_zones(layout, wa);
-            assert!(!zones.is_empty());
-            for z in zones {
-                assert!(z.width >= 1 && z.height >= 1);
-            }
         }
     }
 }

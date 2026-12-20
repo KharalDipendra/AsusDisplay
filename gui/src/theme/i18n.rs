@@ -19,24 +19,24 @@ const META: [(&str, &str); 12] = [
 ];
 
 #[cfg(test)]
-pub const KEYS: [&str; 14] = [
-    "picture", "color", "gaming", "oled", "spatial", "inputs", "multiscreen",
+pub const KEYS: [&str; 13] = [
+    "picture", "color", "gaming", "oled", "spatial", "inputs",
     "hotkeys", "system", "lightbar", "proart", "zenscreen", "profiles", "settings",
 ];
 
-const TABLE: [[&str; 14]; 12] = [
-    ["Picture", "Color", "Gaming", "OLED Care", "Spatial", "Inputs", "MultiScreen", "HotKeys", "System", "Light Bar", "ProArt & Dial", "ZenScreen", "Profiles", "Settings"],
-    ["Image", "Couleur", "Jeu", "Soin OLED", "Spatial 3D", "Entrées", "Multi-écran", "Raccourcis", "Système", "Barre lumineuse", "ProArt et Dial", "ZenScreen", "Profils", "Paramètres"],
-    ["Bild", "Farbe", "Spiele", "OLED-Schutz", "Räumlich", "Eingänge", "Mehrbildschirm", "Tastenkürzel", "System", "Lichtleiste", "ProArt & Rad", "ZenScreen", "Profile", "Einstellungen"],
-    ["Imagen", "Color", "Juegos", "Cuidado OLED", "Espacial", "Entradas", "Multipantalla", "Atajos", "Sistema", "Barra de luz", "ProArt y Dial", "ZenScreen", "Perfiles", "Ajustes"],
-    ["Immagine", "Colore", "Gioco", "Cura OLED", "Spaziale", "Ingressi", "Multischermo", "Scorciatoie", "Sistema", "Barra luminosa", "ProArt e Dial", "ZenScreen", "Profili", "Impostazioni"],
-    ["Imagem", "Cor", "Jogos", "Cuidado OLED", "Espacial", "Entradas", "Multiecrã", "Atalhos", "Sistema", "Barra de luz", "ProArt e Dial", "ZenScreen", "Perfis", "Definições"],
-    ["Изображение", "Цвет", "Игры", "Защита OLED", "Пространство", "Входы", "Мультиэкран", "Клавиши", "Система", "Подсветка", "ProArt и Dial", "ZenScreen", "Профили", "Настройки"],
-    ["Obraz", "Kolor", "Granie", "Ochrona OLED", "Przestrzenny", "Wejścia", "Wiele ekranów", "Skróty", "System", "Listwa LED", "ProArt i Dial", "ZenScreen", "Profile", "Ustawienia"],
-    ["映像", "カラー", "ゲーミング", "OLEDケア", "空間3D", "入力", "マルチ画面", "ホットキー", "システム", "ライトバー", "ProArt・ダイヤル", "ZenScreen", "プロファイル", "設定"],
-    ["图像", "色彩", "游戏", "OLED 保护", "空间 3D", "输入源", "多屏分屏", "快捷键", "系统", "屏幕挂灯", "ProArt 与旋钮", "ZenScreen", "配置文件", "设置"],
-    ["影像", "色彩", "遊戲", "OLED 護眼", "空間 3D", "輸入訊號", "多螢幕分割", "快捷鍵", "系統", "螢幕掛燈", "ProArt 與旋鈕", "ZenScreen", "設定檔", "設定"],
-    ["화면", "색상", "게이밍", "OLED 관리", "공간 3D", "입력", "멀티 스크린", "단축키", "시스템", "라이트 바", "ProArt 및 다이얼", "ZenScreen", "프로필", "설정"],
+const TABLE: [[&str; 13]; 12] = [
+    ["Picture", "Color", "Gaming", "OLED Care", "Spatial", "Inputs", "HotKeys", "System", "Light Bar", "ProArt & Dial", "ZenScreen", "Profiles", "Settings"],
+    ["Image", "Couleur", "Jeu", "Soin OLED", "Spatial 3D", "Entrées", "Raccourcis", "Système", "Barre lumineuse", "ProArt et Dial", "ZenScreen", "Profils", "Paramètres"],
+    ["Bild", "Farbe", "Spiele", "OLED-Schutz", "Räumlich", "Eingänge", "Tastenkürzel", "System", "Lichtleiste", "ProArt & Rad", "ZenScreen", "Profile", "Einstellungen"],
+    ["Imagen", "Color", "Juegos", "Cuidado OLED", "Espacial", "Entradas", "Atajos", "Sistema", "Barra de luz", "ProArt y Dial", "ZenScreen", "Perfiles", "Ajustes"],
+    ["Immagine", "Colore", "Gioco", "Cura OLED", "Spaziale", "Ingressi", "Scorciatoie", "Sistema", "Barra luminosa", "ProArt e Dial", "ZenScreen", "Profili", "Impostazioni"],
+    ["Imagem", "Cor", "Jogos", "Cuidado OLED", "Espacial", "Entradas", "Atalhos", "Sistema", "Barra de luz", "ProArt e Dial", "ZenScreen", "Perfis", "Definições"],
+    ["Изображение", "Цвет", "Игры", "Защита OLED", "Пространство", "Входы", "Клавиши", "Система", "Подсветка", "ProArt и Dial", "ZenScreen", "Профили", "Настройки"],
+    ["Obraz", "Kolor", "Granie", "Ochrona OLED", "Przestrzenny", "Wejścia", "Skróty", "System", "Listwa LED", "ProArt i Dial", "ZenScreen", "Profile", "Ustawienia"],
+    ["映像", "カラー", "ゲーミング", "OLEDケア", "空間3D", "入力", "ホットキー", "システム", "ライトバー", "ProArt・ダイヤル", "ZenScreen", "プロファイル", "設定"],
+    ["图像", "色彩", "游戏", "OLED 保护", "空间 3D", "输入源", "快捷键", "系统", "屏幕挂灯", "ProArt 与旋钮", "ZenScreen", "配置文件", "设置"],
+    ["影像", "色彩", "遊戲", "OLED 護眼", "空間 3D", "輸入訊號", "快捷鍵", "系統", "螢幕掛燈", "ProArt 與旋鈕", "ZenScreen", "設定檔", "設定"],
+    ["화면", "색상", "게이밍", "OLED 관리", "공간 3D", "입력", "단축키", "시스템", "라이트 바", "ProArt 및 다이얼", "ZenScreen", "프로필", "설정"],
 ];
 
 impl UiLanguage {

@@ -35,11 +35,10 @@ It's free and open source, lightweight, with no account and no telemetry.
 - **OLED care:** panel usage time, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil (Windows), pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
 - **Colour:** colour temperature, gamma, RGB gain, 6-axis saturation & hue, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
 - **Input switching & Spatial:** HDMI / DisplayPort / USB-C / SDI switching, KVM, picture-in-picture, full virtual OSD remote, plus **AirVision / XREAL R1 Dock** spatial controls.
-- **MultiScreen (MultiFrame):** 13 adaptive snap layouts (Windows, X11, Hyprland; including ultrawide 21:9 / 32:9 templates), plus monitor number badges & drag-to-snap on Windows.
 - **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (Windows & X11; use the CLI on Wayland), cursor-monitor targeting (Windows & Hyprland), conflict detection, keyboard EZ-OSD navigation (Windows), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
 - **Profiles & automation:** save, import and export DisplayWidget Center profiles, switch automatically per app (**AppSync**, with foreground-monitor filtering on Windows) or by **Day/Night Schedule**.
 - **Peripherals & portable displays:** dual-zone **ASUS Light Bar** (Front White + Back Aura RGB, 7 presets, AppSync/Schedule/standby auto-off), **ProArt CaliContrO MCA02** USB HID Dial (`0b05:1ce0`), and **ZenScreen** battery / USB-PD charging automation.
-- **Themes, languages & updates:** 5 UI themes (Rosé Pine, ROG, Standard, ProArt, Auto), 12 navigation languages (with optional monitor OSD language sync), OS rotation (Windows, X11, KDE, Hyprland; including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle (Windows, GNOME, KDE), ASUS CDN **Firmware** checks, and built-in **auto-updates** (SHA-256 verified).
+- **Themes, languages & updates:** 6 UI themes (Rosé Pine, Rosé Pine Light, ROG, Standard, ProArt, Auto), configurable text rendering (Grayscale / Subpixel / Auto), 12 navigation languages (with optional monitor OSD language sync), OS rotation (Windows, X11, KDE, Hyprland; including pivot auto-rotate), Windows taskbar auto-hide, OS light/dark theme toggle (Windows, GNOME, KDE), ASUS CDN **Firmware** checks, and built-in **auto-updates** (SHA-256 verified).
 
 ## Why AsusDisplay?
 
@@ -48,7 +47,7 @@ It's free and open source, lightweight, with no account and no telemetry.
 | **OS** | Linux & Windows | Windows only | Windows or Linux |
 | **Footprint** | ~9–15 MB download (~22 MB GUI, ~2 MB CLI, Rust / GPUI) | ~600 MB (.NET + PyTorch) | Electron / CLI |
 | **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
-| **MultiFrame, HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
+| **HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
 | **AppSync, Schedules, OLED Idle Dim & Target Mode** | Yes | No idle dim / schedule | Schedules / brightness only |
 | **Account / Telemetry** | None | Yes | None |
 
@@ -65,20 +64,18 @@ controls your monitor doesn't have.
     <td align="center"><em>Adaptive-Sync / VRR &amp; GamePlus</em></td>
   </tr>
   <tr>
-    <td><img src="docs/images/gui-multiscreen.png" alt="MultiScreen page showing 13 MultiFrame snap layout templates and Monitor Identify"></td>
     <td><img src="docs/images/gui-hotkeys.png" alt="HotKeys page showing 21 global shortcuts, conflict detection, and Gamepad EZ-OSD"></td>
-  </tr>
-  <tr>
-    <td align="center"><em>MultiFrame Window Snapping</em></td>
-    <td align="center"><em>Global HotKeys &amp; EZ-OSD</em></td>
-  </tr>
-  <tr>
     <td><img src="docs/images/gui-profiles.png" alt="Profiles page showing Saved Profiles, Day/Night Schedule, and AppSync"></td>
-    <td><img src="docs/images/gui-settings.png" alt="Settings page showing theme, language, brightness sync, idle dimming, and diagnostics"></td>
   </tr>
   <tr>
+    <td align="center"><em>Global HotKeys &amp; EZ-OSD</em></td>
     <td align="center"><em>Profiles, Day / Night Schedule &amp; AppSync</em></td>
-    <td align="center"><em>Themes, Languages &amp; Settings</em></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/gui-settings.png" width="460" alt="Settings page showing theme, language, brightness sync, idle dimming, and diagnostics"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><em>Themes, Languages &amp; Settings</em></td>
   </tr>
 </table>
 

@@ -211,7 +211,6 @@ fn cli_contract_help_subcommands_and_waybar_json() {
         "dial",
         "zenscreen",
         "os",
-        "snap",
         "update",
         "lightbar",
         "--display",

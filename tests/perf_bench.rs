@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use asusdisplay::automation::appsync::{AppRule, AppSyncConfig, match_active_rule};
-use asusdisplay::automation::multiframe::layout_zones;
 use asusdisplay::automation::profiles::{apply_profile, capture_profile};
 use asusdisplay::automation::schedule::{ScheduleConfig, ScheduleEntry, active_entry};
 use asusdisplay::device::color_report::{
@@ -18,7 +17,6 @@ use asusdisplay::device::color_report::{
 };
 use asusdisplay::device::monitor::Monitor;
 use asusdisplay::platform::config_dir;
-use asusdisplay::platform::os_controls::ScreenRect;
 use asusdisplay::platform::report::generate_device_report;
 use asusdisplay::protocol::caps::Capabilities;
 use asusdisplay::protocol::catalog::{Kind, ProductLine};
@@ -304,17 +302,7 @@ fn run_all_benchmarks() {
         active_entry(black_box(&sched_cfg), black_box(14), black_box(30)).map(|e| e.id.as_str())
     });
 
-    // 9. multiframe_all_13
-    let wa = ScreenRect { x: 0, y: 0, width: 3440, height: 1440 };
-    bench_cpu("multiframe_all_13", 10_000, || {
-        let mut total = 0usize;
-        for id in 1..=13u8 {
-            total += layout_zones(id, black_box(wa)).len();
-        }
-        total
-    });
-
-    // 10. config_dir
+    // 9. config_dir
     bench_cpu("config_dir", 20_000, config_dir);
 
     // 11. monitor_feature_lookup

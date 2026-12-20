@@ -1,9 +1,9 @@
 //! Worker command/event protocol, `MonitorInfo`, `FeatureState`, structured `LockReason`, and 16-bit caps choice filtering.
-use std::{path::PathBuf, sync::mpsc::SyncSender};
+use std::{collections::HashMap, path::PathBuf, sync::mpsc::SyncSender};
 use asusdisplay::{
     Choice, Feature, Kind, Monitor, ProductLine, Reading, appsync::{AppSyncConfig, InstalledApp}, color_report::FactoryColorReport,
     daemon_ipc::{DaemonReply, DaemonRequest}, dial::{DialInfo, DialMode}, firmware::FirmwareCheckResult, hotkeys_config::HotkeyAction,
-    lightbar::{Effect, LightBarAutoConfig, LightBarHwState, LightBarPreset}, multiframe::MultiFrameConfig,
+    lightbar::{Effect, LightBarAutoConfig, LightBarHwState, LightBarPreset},
     os_controls::{DisplayOsInfo, OsThemes}, profiles::MonitorProfile, schedule::ScheduleConfig, updater::UpdateInfo, zenscreen::ZenScreenConfig,
 };
 
@@ -79,16 +79,53 @@ pub(crate) fn declared_choices(f: &Feature, declared: Option<&[u16]>) -> Vec<Cho
     if out.is_empty() { f.choices.to_vec() } else { out }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaselineValue {
+    Continuous(u16),
+    Toggle(bool),
+    Enum(String),
+}
+impl BaselineValue {
+    pub fn from_feature(f: &FeatureState) -> Option<Self> {
+        if !f.supported || f.is_locked() || f.force || Monitor::is_undo_excluded_key(f.key) { return None; }
+        match f.kind {
+            Kind::Continuous => Some(Self::Continuous(f.current)),
+            Kind::Toggle => Some(Self::Toggle(f.on)),
+            Kind::Enum => f.selected.clone().map(Self::Enum),
+            Kind::Action | Kind::Info => None,
+        }
+    }
+    pub fn differs_from(&self, f: &FeatureState) -> bool {
+        if !f.supported || f.is_locked() { return false; }
+        match (self, f.kind) {
+            (Self::Continuous(v), Kind::Continuous) => f.current != *v,
+            (Self::Toggle(v), Kind::Toggle) => f.on != *v,
+            (Self::Enum(v), Kind::Enum) => f.selected.as_deref() != Some(v.as_str()),
+            _ => false,
+        }
+    }
+    pub fn write_input(&self) -> String {
+        match self {
+            Self::Continuous(v) => v.to_string(),
+            Self::Toggle(on) => if *on { "on" } else { "off" }.into(),
+            Self::Enum(s) => s.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum MonitorCmd {
-    Discover { fresh: bool }, Load { index: usize }, SetActive { index: usize }, Write { index: usize, key: &'static str, input: String, force: bool },
+    Discover { fresh: bool }, Load { index: usize }, SetActive { index: usize },
+    Write { index: usize, key: &'static str, input: String, force: bool },
+    WriteAutoKeep { index: usize, key: &'static str, input: String, force: bool },
     StepBrightness { index: usize, delta: i16 }, ExecuteHotkey { action: HotkeyAction, target_under_cursor: bool }, OsdOperate { index: usize, op: u16 },
-    CompareHold { index: usize, active: bool }, CommitCompareBaseline { index: usize }, SetModeSync { enabled: bool }, SetSleepMultiplier { multiplier: f64 },
+    CompareHold { index: usize, active: bool }, CommitCompareBaseline { index: usize }, RevertCompareBaseline { index: usize }, RevertAllAndShutdown,
+    SetModeSync { enabled: bool }, SetSleepMultiplier { multiplier: f64 },
     SetIdleDim { minutes: u16, level: u16 }, SetAutoRotate { enabled: bool }, GenerateReport { index: usize }, CheckFirmware { index: usize }, DownloadFirmware { url: String, dest_dir: PathBuf },
 }
 #[derive(Debug, Clone)]
 pub enum ProfileCmd {
-    Save { index: usize, name: String }, Apply { index: usize, name: String }, Delete { name: String },
+    Save { index: usize, name: String }, Apply { index: usize, name: String, auto_keep: bool }, Delete { name: String },
     Restore { profile: MonitorProfile }, Export { name: String, path: PathBuf, dwc_format: bool }, Import { path: PathBuf },
 }
 #[derive(Debug, Clone)]
@@ -106,10 +143,10 @@ pub enum ProArtCmd {
 pub enum OsCmd {
     RefreshInfo, SetHdr { index: usize, enable: bool }, RotateDisplay { index: usize, degrees: u16 },
     #[cfg_attr(not(windows), allow(dead_code))] SetTaskbarAutoHide { enable: bool },
-    SetThemes { system_light: bool, app_light: bool }, SnapActiveZone { display_idx: usize, layout: u8, zone: usize },
+    SetThemes { system_light: bool, app_light: bool },
 }
 #[derive(Debug, Clone)]
-pub enum ConfigCmd { AppSync(AppSyncConfig), AppSyncPollMs(u64), RefreshInstalledApps, Schedule(ScheduleConfig), MultiFrame(MultiFrameConfig), ZenScreen(ZenScreenConfig), LightBarAuto(LightBarAutoConfig) }
+pub enum ConfigCmd { AppSync(AppSyncConfig), AppSyncPollMs(u64), RefreshInstalledApps, Schedule(ScheduleConfig), ZenScreen(ZenScreenConfig), LightBarAuto(LightBarAutoConfig) }
 #[derive(Debug, Clone)]
 pub enum UpdateCmd { Check { manual: bool }, Apply { info: Box<UpdateInfo> }, SetAutoCheck { enabled: bool } }
 #[derive(Debug, Clone)]
@@ -125,8 +162,10 @@ pub enum WorkerEvent {
     ScheduleUpdated { config: ScheduleConfig, active_entry: Option<String> }, FirmwareChecked { index: usize, result: FirmwareCheckResult },
     ColorReportLoaded { index: usize, report: FactoryColorReport }, IccProfilesUpdated { profiles: Vec<PathBuf> },
     DialUpdated { info: Option<DialInfo> }, OsInfoUpdated { displays: Vec<DisplayOsInfo>, themes: OsThemes, taskbar_autohide: Option<bool> },
-    MultiFrameUpdated { config: MultiFrameConfig }, ZenScreenUpdated { config: ZenScreenConfig }, ReportGenerated { markdown: String },
-    CompareStateChanged { index: usize, comparing: bool }, UpdateChecked { info: UpdateInfo, manual: bool }, UpdateApplying { status: String },
+    ZenScreenUpdated { config: ZenScreenConfig }, ReportGenerated { markdown: String },
+    CompareStateChanged { index: usize, comparing: bool }, BaselineUpdated { index: usize, baseline: HashMap<&'static str, BaselineValue> },
+    BaselineFeatureUpdated { index: usize, key: &'static str, value: BaselineValue }, IdleDimChanged { active: bool }, ReadyToQuit,
+    UpdateChecked { info: UpdateInfo, manual: bool }, UpdateApplying { status: String },
     UpdateApplyFailed { error: String }, UpdateManualRequired { message: String, url: String }, UpdateRestarting { message: String }, StatusMessage { message: String, is_error: bool },
 }
 
@@ -153,6 +192,21 @@ mod tests {
         assert!(s.is_scaled_readout());
         s.set_current(70);
         assert_eq!((s.current, s.text.as_str()), (70, "400 / 1000"));
+    }
+    #[test]
+    fn baseline_value_tracks_continuous_toggle_enum_and_excludes_system_keys() {
+        let mut br = slider_state(50, 100, "50 / 100");
+        let b = BaselineValue::from_feature(&br).unwrap();
+        assert!(!b.differs_from(&br));
+        br.set_current(75);
+        assert!(b.differs_from(&br) && b.write_input() == "50");
+        let vol = FeatureState { key: "volume", ..slider_state(50, 100, "50 / 100") };
+        assert!(BaselineValue::from_feature(&vol).is_none());
+        let mut vrr = FeatureState { key: "vrr", label: "VRR", group: "Gaming", kind: Kind::Toggle, note: None, force: false, choices: Vec::new(), current: 1, max: 1, text: "on".into(), on: true, selected: None, lock_reason: None, supported: true };
+        let vb = BaselineValue::from_feature(&vrr).unwrap();
+        assert!(!vb.differs_from(&vrr));
+        vrr.on = false;
+        assert!(vb.differs_from(&vrr) && vb.write_input() == "on");
     }
     #[test]
     fn declared_choices_rejects_false_hdr_high_byte_matches() {

@@ -1,4 +1,4 @@
-//! Dynamic WCAG 2.1 AA + SC 1.4.11 verified UI themes (Rosé Pine, ROG, Standard, ProArt, Auto).
+//! Dynamic WCAG 2.1 AA + SC 1.4.11 verified UI themes (Rosé Pine, Rosé Pine Light, ROG, Standard, ProArt, Auto) and text rendering modes.
 
 pub mod assets;
 pub mod i18n;
@@ -7,7 +7,7 @@ pub mod tokens;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use asusdisplay::ProductLine;
-use gpui::{Rgba, rgb, rgba};
+use gpui::{Rgba, TextRenderingMode, rgb, rgba};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub enum AppTheme {
     #[default]
     RosePine,
+    #[serde(rename = "rose-pine-light", alias = "rose-pine-dawn", alias = "dawn")]
+    RosePineLight,
     Rog,
     Standard,
     #[serde(rename = "proart", alias = "pro-art")]
@@ -23,20 +25,52 @@ pub enum AppTheme {
 }
 
 impl AppTheme {
-    pub const ALL: [Self; 5] = [Self::RosePine, Self::Rog, Self::Standard, Self::ProArt, Self::Auto];
+    pub const ALL: [Self; 6] = [Self::RosePine, Self::RosePineLight, Self::Rog, Self::Standard, Self::ProArt, Self::Auto];
 
     pub fn id(self) -> &'static str {
-        match self { Self::RosePine => "rose-pine", Self::Rog => "rog", Self::Standard => "standard", Self::ProArt => "proart", Self::Auto => "auto" }
+        match self { Self::RosePine => "rose-pine", Self::RosePineLight => "rose-pine-light", Self::Rog => "rog", Self::Standard => "standard", Self::ProArt => "proart", Self::Auto => "auto" }
     }
 
     pub fn parse(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
+            "rose-pine-light" | "rose-pine-dawn" | "dawn" => Self::RosePineLight,
             "rog" => Self::Rog, "standard" => Self::Standard, "proart" | "pro-art" => Self::ProArt, "auto" => Self::Auto, _ => Self::RosePine,
         }
     }
 
     pub fn label(self) -> &'static str {
-        match self { Self::RosePine => "Rosé Pine", Self::Rog => "ROG", Self::Standard => "Standard", Self::ProArt => "ProArt", Self::Auto => "Auto" }
+        match self { Self::RosePine => "Rosé Pine", Self::RosePineLight => "Rosé Light", Self::Rog => "ROG", Self::Standard => "Standard", Self::ProArt => "ProArt", Self::Auto => "Auto" }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextRendering {
+    Auto,
+    #[default]
+    Grayscale,
+    Subpixel,
+}
+
+impl TextRendering {
+    pub const ALL: [Self; 3] = [Self::Grayscale, Self::Subpixel, Self::Auto];
+
+    pub fn id(self) -> &'static str {
+        match self { Self::Auto => "auto", Self::Grayscale => "grayscale", Self::Subpixel => "subpixel" }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" | "default" => Self::Auto, "subpixel" | "cleartype" => Self::Subpixel, _ => Self::Grayscale,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self { Self::Auto => "System", Self::Grayscale => "Smooth", Self::Subpixel => "ClearType" }
+    }
+
+    pub fn to_gpui(self) -> TextRenderingMode {
+        match self { Self::Auto => TextRenderingMode::PlatformDefault, Self::Grayscale => TextRenderingMode::Grayscale, Self::Subpixel => TextRenderingMode::Subpixel }
     }
 }
 
@@ -47,7 +81,7 @@ struct Palette {
     foam: u32, gold: u32, love: u32, love_soft: u32, love_hover: u32,
 }
 
-const PALETTES: [Palette; 4] = [
+const PALETTES: [Palette; 5] = [
     // 0: Rosé Pine
     Palette {
         base: 0x161420, surface: 0x1f1d2e, overlay: 0x28253d, hover: 0x312e4a, border_subtle: 0x343148, border_control: 0x726e8c,
@@ -72,6 +106,12 @@ const PALETTES: [Palette; 4] = [
         text: 0xf2f2f2, subtle: 0xb0b0b0, muted: 0x949494, accent: 0xdcb848, accent_soft: 0xd4af3724, accent_hover: 0xd4af3738,
         foam: 0x9ccfd8, gold: 0xf6c177, love: 0xf48ba9, love_soft: 0xf48ba924, love_hover: 0xf48ba938,
     },
+    // 4: Rosé Pine Light (Dawn)
+    Palette {
+        base: 0xfaf4ed, surface: 0xfffaf3, overlay: 0xf2e9e1, hover: 0xebe0d6, border_subtle: 0xdfdad9, border_control: 0x8b849e,
+        text: 0x332e4a, subtle: 0x575279, muted: 0x625c82, accent: 0x6b4f91, accent_soft: 0x6b4f911c, accent_hover: 0x6b4f912c,
+        foam: 0x286983, gold: 0x945b0b, love: 0xa52b50, love_soft: 0xa52b5018, love_hover: 0xa52b5026,
+    },
 ];
 
 static ACTIVE_PALETTE: AtomicU8 = AtomicU8::new(0);
@@ -79,6 +119,7 @@ static ACTIVE_PALETTE: AtomicU8 = AtomicU8::new(0);
 pub fn set_active_theme(theme: AppTheme, line: ProductLine) {
     let idx = match theme {
         AppTheme::RosePine => 0,
+        AppTheme::RosePineLight => 4,
         AppTheme::Rog => 1,
         AppTheme::Standard => 2,
         AppTheme::ProArt => 3,
@@ -109,7 +150,7 @@ pal_colors!(
     love => rgb(love), love_soft => rgba(love_soft), love_hover => rgba(love_hover),
 );
 
-pub fn backdrop() -> Rgba { rgba(0x0e0d16b3) }
+pub fn backdrop() -> Rgba { if ACTIVE_PALETTE.load(Ordering::Relaxed) == 4 { rgba(0x332e4a52) } else { rgba(0x0e0d16b3) } }
 
 #[cfg(test)]
 mod tests {
@@ -130,7 +171,7 @@ mod tests {
 
     #[test]
     fn theme_round_trip_serde_and_auto_mapping() {
-        assert_eq!(AppTheme::ALL.len(), 5);
+        assert_eq!(AppTheme::ALL.len(), 6);
         for t in AppTheme::ALL {
             assert_eq!(AppTheme::parse(t.id()), t);
             assert!(!t.label().is_empty());
@@ -139,16 +180,24 @@ mod tests {
             assert_eq!(serde_json::from_str::<AppTheme>(&j).unwrap(), t);
         }
         assert_eq!(AppTheme::parse("pro-art"), AppTheme::ProArt);
+        assert_eq!(AppTheme::parse("dawn"), AppTheme::RosePineLight);
         assert_eq!(serde_json::from_str::<AppTheme>("\"pro-art\"").unwrap(), AppTheme::ProArt);
-        for (t, l, idx) in [(AppTheme::Auto, ProductLine::Gaming, 1), (AppTheme::Auto, ProductLine::ProArt, 3), (AppTheme::Auto, ProductLine::MainStream, 2), (AppTheme::RosePine, ProductLine::Unknown, 0)] {
+        assert_eq!(serde_json::from_str::<AppTheme>("\"rose-pine-dawn\"").unwrap(), AppTheme::RosePineLight);
+        for (t, l, idx) in [(AppTheme::Auto, ProductLine::Gaming, 1), (AppTheme::Auto, ProductLine::ProArt, 3), (AppTheme::Auto, ProductLine::MainStream, 2), (AppTheme::RosePine, ProductLine::Unknown, 0), (AppTheme::RosePineLight, ProductLine::Unknown, 4)] {
             set_active_theme(t, l);
             assert_eq!(palette_rgb_u32(), (PALETTES[idx].surface, PALETTES[idx].text, PALETTES[idx].accent));
+        }
+        for r in TextRendering::ALL {
+            assert_eq!(TextRendering::parse(r.id()), r);
+            assert!(!r.label().is_empty());
+            let j = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<TextRendering>(&j).unwrap(), r);
         }
     }
 
     #[test]
     fn wcag_2_1_aa_and_sc_1_4_11_exhaustive_contrast() {
-        let names = ["RosePine", "Rog", "Standard", "ProArt"];
+        let names = ["RosePine", "Rog", "Standard", "ProArt", "RosePineLight"];
         for (idx, p) in PALETTES.iter().enumerate() {
             let n = names[idx];
             for (fnm, fg) in [("text", p.text), ("subtle", p.subtle), ("muted", p.muted), ("accent", p.accent), ("foam", p.foam), ("gold", p.gold), ("love", p.love)] {

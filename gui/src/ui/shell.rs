@@ -25,7 +25,7 @@ pub struct MainView {
     _sub: Subscription, page: Page, pub(crate) open_menu: Option<SharedString>, confirm: Option<Confirm>,
     pub(crate) profile_name: TextInput, pub(crate) export_dwc: bool,
     pub(crate) rule_process: TextInput, pub(crate) rule_mode: Option<String>,
-    pub(crate) schedule_time: TextInput, pub(crate) schedule_target: Option<String>,
+    pub(crate) schedule_hour: u8, pub(crate) schedule_minute: u8, pub(crate) schedule_target: Option<String>,
     pub(crate) lb_rule_process: TextInput, pub(crate) lb_rule_preset: Option<String>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     move_pending: bool,
@@ -39,7 +39,7 @@ impl MainView {
             daemon, page: initial_page.unwrap_or(Page::Picture), open_menu: None, confirm: None,
             profile_name: TextInput::new("Profile name, e.g. Night", cx), export_dwc: false,
             rule_process: TextInput::new("App name, e.g. cs2 or mpv", cx), rule_mode: None,
-            schedule_time: TextInput::new("Time (24h), e.g. 21:00", cx), schedule_target: Some("bright:40".into()),
+            schedule_hour: 21, schedule_minute: 0, schedule_target: Some("bright:40".into()),
             lb_rule_process: TextInput::new("App name for Light Bar preset", cx), lb_rule_preset: None, move_pending: false,
         }
     }
@@ -116,7 +116,7 @@ impl MainView {
             let active = p == self.page;
             div().id(SharedString::from(p.i18n_key())).relative().h(px(36.)).pl(px(tokens::SPACE_3)).pr(px(10.)).rounded(px(tokens::R_SM))
                 .flex().items_center().gap(px(10.)).text_size(px(tokens::TYPE_BODY)).text_color(if active { theme::text() } else { theme::subtle() })
-                .when(active, |d| d.bg(theme::overlay()).font_weight(FontWeight::MEDIUM).child(div().absolute().left_0().top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(theme::accent())))
+                .when(active, |d| d.bg(theme::overlay()).font_weight(FontWeight::MEDIUM))
                 .cursor_pointer().hover(|s| s.bg(theme::hover()).text_color(theme::text()))
                 .on_click(on_view(view, move |t, _| { t.page = p; t.open_menu = None; }).pipe_click())
                 .child(icon(p.icon(), 16., if active { theme::accent() } else { theme::muted() })).child(p.label(lang))
@@ -154,6 +154,58 @@ impl MainView {
             .child(hbox(6.).flex_shrink_0().child(primary)
                 .child(button("update-banner-notes", "Notes", Variant::Normal, false, move |_, cx| cx.open_url(&notes_url)))
                 .child(button("update-banner-dismiss", "Dismiss", Variant::Normal, applying, on_daemon(&self.daemon, move |s, cx| { s.update_dismissed = Some(dismiss_tag.clone()); cx.notify(); })))))
+    }
+
+    fn changes_banner(&self, state: &DaemonState) -> Option<impl IntoElement> {
+        if self.page.scope() != PageScope::Monitor || !state.has_active_features() { return None; }
+        let active = state.active;
+        if state.is_comparing(active) {
+            return Some(div().flex().items_center().justify_between().gap(px(tokens::SPACE_4)).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
+                .rounded(px(tokens::R_LG)).bg(theme::surface()).border_1().border_color(theme::accent())
+                .child(hbox(10.).flex_1().min_w(px(140.)).child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(theme::accent())).child(
+                    vbox(2.).flex_1().child(div().text_size(px(tokens::TYPE_BODY)).font_weight(FontWeight::SEMIBOLD).child("Previewing saved baseline"))
+                        .child(div().text_size(px(tokens::TYPE_META)).text_color(theme::subtle()).child("Your edits are paused while comparing.")),
+                ))
+                .child(hbox(6.).flex_shrink_0().child(button("banner-restore-edited", "Restore Edited", Variant::Primary, false, on_daemon(&self.daemon, move |s, _| s.worker.monitor(crate::worker::MonitorCmd::CompareHold { index: active, active: false }))))));
+        }
+        let n = state.changed_count(active);
+        if n == 0 { return None; }
+        let title = if n == 1 { "1 changed setting".to_string() } else { format!("{n} changed settings") };
+        Some(div().flex().items_center().justify_between().gap(px(tokens::SPACE_4)).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
+            .rounded(px(tokens::R_LG)).bg(theme::surface()).border_1().border_color(theme::border_control())
+            .child(hbox(10.).flex_1().min_w(px(140.)).child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(theme::gold())).child(
+                vbox(2.).flex_1().child(div().text_size(px(tokens::TYPE_BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(px(tokens::TYPE_META)).text_color(theme::subtle()).child("Applied live — keep as your new baseline or revert.")),
+            ))
+            .child(hbox(6.).flex_shrink_0()
+                .child(button("banner-revert-all", "Revert all", Variant::Normal, false, on_daemon(&self.daemon, move |s, cx| s.revert_all(active, cx))))
+                .child(button("banner-keep", "Keep", Variant::Primary, false, on_daemon(&self.daemon, move |s, cx| s.keep_baseline(active, cx))))))
+    }
+
+    fn quit_dialog(&self, state: &DaemonState) -> Option<impl IntoElement> {
+        if !state.quit_prompt && !state.reverting_for_quit { return None; }
+        let (d_cancel, d_revert, d_keep) = (self.daemon.clone(), self.daemon.clone(), self.daemon.clone());
+        let reverting = state.reverting_for_quit;
+        let body = if reverting {
+            "Restoring your saved monitor baseline before quitting…".to_string()
+        } else {
+            let summary = state.changed_monitors_summary();
+            if summary.is_empty() {
+                "Your monitor already has these changes applied. Keep them or revert before quitting?".to_string()
+            } else {
+                format!("Changed on {summary}. Your monitor already has these applied — keep them or revert before quitting?")
+            }
+        };
+        Some(div().id("quit-confirm").absolute().top_0().left_0().size_full().occlude().bg(theme::backdrop()).flex().items_center().justify_center()
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| if !reverting { d_cancel.update(cx, |s, cx| { s.quit_prompt = false; cx.notify(); }); })
+            .child(vbox(tokens::SPACE_3).w(px(440.)).p(px(20.)).rounded(px(tokens::R_XL)).bg(theme::surface()).border_1().border_color(theme::border_control()).shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(if reverting { "Reverting changes…" } else { "Keep monitor changes?" }))
+                .child(div().text_size(px(tokens::TYPE_NUM)).text_color(theme::subtle()).child(body))
+                .when(!reverting, |el| el.child(hbox(tokens::SPACE_2).pt(px(tokens::SPACE_2)).justify_end()
+                    .child(button("quit-cancel", "Cancel", Variant::Normal, false, on_daemon(&self.daemon, |s, cx| { s.quit_prompt = false; cx.notify(); })))
+                    .child(button("quit-revert", "Revert & Quit", Variant::Danger, false, move |_, cx| d_revert.update(cx, |s, cx| s.revert_all_and_quit(cx))))
+                    .child(button("quit-keep", "Keep & Quit", Variant::Primary, false, move |_, cx| crate::shutdown_app(&d_keep, cx)))))))
     }
 
     fn toast(&self, state: &DaemonState) -> Option<impl IntoElement> {
@@ -206,7 +258,6 @@ impl Render for MainView {
         if state.can_validate_page(self.page) && !state.is_page_visible(self.page) { self.page = Page::Picture; }
         let body = match self.page {
             Page::LightBar => pages::lightbar::render(self, state, &view, window),
-            Page::MultiScreen => pages::multiframe::render(self, state),
             Page::HotKeys => pages::hotkeys::render(self, state, &view),
             Page::ProArt => pages::proart::render(self, state),
             Page::ZenScreen => pages::zenscreen::render(self, state),
@@ -217,6 +268,7 @@ impl Render for MainView {
         let content = div().id("content").flex_1().h_full().overflow_y_scroll().child(
             vbox(tokens::SPACE_6).w_full().max_w(px(860.)).mx_auto().px(px(tokens::SPACE_8)).py(px(tokens::SPACE_6))
                 .children(self.update_banner(state))
+                .children(self.changes_banner(state))
                 .child(div().text_size(px(tokens::TYPE_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.page.label(lang)))
                 .children(body),
         );
@@ -225,14 +277,18 @@ impl Render for MainView {
             .when(cfg!(target_os = "linux") && client_dec, |d| d.border_1().border_color(theme::border_subtle()))
             .on_key_down(cx.listener(|t, ev: &KeyDownEvent, _, cx| {
                 let ks = &ev.keystroke;
-                if ks.key == "escape" { (t.open_menu, t.confirm) = (None, None); cx.notify(); }
+                if ks.key == "escape" {
+                    (t.open_menu, t.confirm) = (None, None);
+                    t.daemon.update(cx, |s, cx| if s.quit_prompt { s.quit_prompt = false; cx.notify(); });
+                    cx.notify();
+                }
                 else if (ks.modifiers.control || ks.modifiers.platform) && !ks.modifiers.alt && !ks.modifiers.shift && let Ok(n @ 1..=9) = ks.key.parse::<usize>() {
                     t.daemon.update(cx, |s, cx| s.select_monitor(n - 1, cx));
                 }
             }))
             .child(self.titlebar(state, &view, window))
             .child(div().flex_1().min_h(px(0.)).flex().child(self.sidebar(state, lang, &view)).child(content))
-            .children(self.toast(state)).children(self.confirm_dialog(&view)).children(resize_handles(window))
+            .children(self.toast(state)).children(self.confirm_dialog(&view)).children(self.quit_dialog(state)).children(resize_handles(window))
     }
 }
 

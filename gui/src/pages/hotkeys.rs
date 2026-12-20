@@ -20,7 +20,7 @@ pub fn render(vr: &MainView, state: &DaemonState, view: &Entity<MainView>) -> Ve
     let header_note = if cfg!(windows) { "Trigger monitor actions and OSD navigation from anywhere using global keyboard shortcuts." } else { "Works natively on X11; on Wayland bind `asusdisplay` CLI commands in your compositor." };
     let general = vec![
         switch_row("hk-enabled", "Enable global hotkeys", hint(header_note), on, false, on_daemon(d, move |st, cx| st.mutate_hotkeys(|c| c.enabled = !on, cx))),
-        switch_row("hk-cursor", "Target monitor under mouse cursor", hint("Applies hotkey changes to whichever monitor contains the cursor."), under_cursor, !on, on_daemon(d, move |st, cx| st.mutate_hotkeys(|c| c.target_under_cursor = !under_cursor, cx))),
+        switch_row("hk-cursor", "Target monitor under mouse cursor", hint("Controls whichever monitor your mouse cursor is currently on."), under_cursor, !on, on_daemon(d, move |st, cx| st.mutate_hotkeys(|c| c.target_under_cursor = !under_cursor, cx))),
         switch_row("hk-ez-nav", "EZ OSD keyboard navigation", hint("When OSD is opened with the EZ OSD hotkey, Ctrl + Arrows / Enter / Backspace drives the menu."), ez_nav, !on, on_daemon(d, move |st, cx| st.mutate_hotkeys(|c| c.ez_osd_nav_enabled = !ez_nav, cx))),
         switch_row("hk-gamepad", "Gamepad EZ OSD control", hint("Press LB+RB+LT+RT on a controller, START to open OSD, and D-pad/A/B to navigate."), gamepad, false, on_daemon(d, move |st, cx| st.mutate_hotkeys(|c| c.gamepad_osd_enabled = !gamepad, cx))),
         button_row("hk-reset", "Reset keybindings", hint("Restores all shortcut combinations to their factory defaults."), "Reset Defaults", Variant::Normal, false, on_daemon(d, |st, cx| st.reset_hotkeys(cx))),

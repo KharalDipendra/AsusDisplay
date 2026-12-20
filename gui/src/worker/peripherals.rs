@@ -1,7 +1,7 @@
 //! Cached USB HID peripherals (Light Bar, CaliContrO Dial), firmware, color reports, ICC, OS controls, and updater.
 
 use std::{path::Path, thread, time::Duration};
-use asusdisplay::{color_report, dial::{self, DialMode}, firmware, icc, lightbar, multiframe, os_controls::{self, DisplayOsInfo}, updater::{self, ApplyOutcome, UpdateInfo}};
+use asusdisplay::{color_report, dial::{self, DialMode}, firmware, icc, lightbar, os_controls::{self, DisplayOsInfo}, updater::{self, ApplyOutcome, UpdateInfo}};
 use crate::worker::{WorkerState, monitor_ops::display_signature, protocol::{LightBarCmd, LightBarSnapshot, OsCmd, ProArtCmd, UpdateCmd, WorkerEvent}};
 
 #[derive(Clone, Copy)]
@@ -57,7 +57,6 @@ impl WorkerState {
             O::RotateDisplay { index, degrees } => if let Some(m) = self.monitors.get(index) { let r = os_controls::rotate_display(&m.id, m.connector.as_deref(), degrees); self.finish_os(r); },
             O::SetTaskbarAutoHide { enable } => self.finish_os(os_controls::set_taskbar_autohide(enable)),
             O::SetThemes { system_light, app_light } => self.finish_os(os_controls::set_os_theme(system_light, app_light)),
-            O::SnapActiveZone { display_idx, layout, zone } => if let Some(d) = os_controls::query_displays().get(display_idx) { self.emit_res(multiframe::snap_active_zone(d.work_area, layout, zone).map(|_| format!("Snapped window to {} zone {}", multiframe::layout_name(layout), zone + 1)), ""); },
         }
     }
 

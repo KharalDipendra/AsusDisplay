@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use asusdisplay::os_controls::ScreenRect;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, DispatchPhase, Div, ElementId, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
@@ -44,6 +43,14 @@ pub fn toolbar_button(id: impl Into<ElementId>, data: &'static [u8], label: impl
     div().id(id).min_h(px(tokens::BUTTON_MIN_HEIGHT)).px(px(10.)).rounded(px(tokens::R_SM)).flex().items_center().gap(px(6.))
         .text_size(px(tokens::TYPE_NUM)).text_color(theme::subtle()).cursor_pointer().hover(|s| s.bg(theme::hover()).text_color(theme::text()))
         .on_click(move |_, w, cx| on_click(w, cx)).child(icon(data, 14., theme::subtle())).child(label.into())
+}
+
+pub fn icon_button(id: impl Into<ElementId>, data: &'static [u8], disabled: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    div().id(id).flex_shrink_0().size(px(tokens::BUTTON_MIN_HEIGHT)).rounded(px(tokens::R_SM))
+        .bg(theme::overlay()).border_1().border_color(theme::border_subtle()).flex().items_center().justify_center()
+        .child(icon(data, 13., theme::subtle()))
+        .when(disabled, |d| d.opacity(0.4))
+        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(theme::hover()).border_color(theme::border_control())).on_click(move |_, w, cx| on_click(w, cx)))
 }
 
 pub fn switch(id: impl Into<ElementId>, on: bool, disabled: bool, on_toggle: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
@@ -173,17 +180,6 @@ pub fn card(title: &str, rows: Vec<AnyElement>) -> Div {
         .children((!title.is_empty()).then(|| div().px(px(tokens::SPACE_1)).text_size(px(tokens::TYPE_SECTION)).font_weight(FontWeight::SEMIBOLD).text_color(theme::subtle()).child(title.to_uppercase())))
         .child(div().flex().flex_col().rounded(px(tokens::R_LG)).bg(theme::surface()).border_1().border_color(theme::border_subtle())
             .children(rows.into_iter().enumerate().map(|(i, r)| div().when(i + 1 < count, |d| d.border_b_1().border_color(theme::border_subtle())).child(r))))
-}
-
-pub fn zone_thumbnail(zones: &[ScreenRect], work_area: ScreenRect) -> Div {
-    const W: f32 = 48.0; const H: f32 = 30.0; const PAD: f32 = 2.0; const IW: f32 = W - PAD * 2.0; const IH: f32 = H - PAD * 2.0;
-    let (valid, wa_w, wa_h) = (!zones.is_empty() && work_area.width > 0 && work_area.height > 0, work_area.width.max(1) as f32, work_area.height.max(1) as f32);
-    div().relative().flex_shrink_0().w(px(W)).h(px(H)).rounded(px(4.)).bg(theme::base()).border_1().border_color(theme::border_subtle()).overflow_hidden()
-        .when(!valid, |d| d.child(div().absolute().top(px(PAD)).left(px(PAD)).w(px(IW)).h(px(IH)).rounded(px(2.)).bg(theme::overlay()).border_1().border_color(theme::border_control())))
-        .when(valid, |d| d.children(zones.iter().map(|z| {
-            let (l, t) = (PAD + ((z.x - work_area.x) as f32 / wa_w).clamp(0.0, 1.0) * IW, PAD + ((z.y - work_area.y) as f32 / wa_h).clamp(0.0, 1.0) * IH);
-            div().absolute().left(px(l)).top(px(t)).w(px(((z.width as f32 / wa_w) * IW - 1.5).max(3.0))).h(px(((z.height as f32 / wa_h) * IH - 1.5).max(3.0))).rounded(px(2.)).bg(theme::overlay()).border_1().border_color(theme::border_control())
-        })))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

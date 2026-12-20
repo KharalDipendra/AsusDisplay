@@ -10,7 +10,7 @@ pub mod protocol;
 pub mod transport;
 pub mod update;
 
-pub use automation::{appsync, hotkeys as hotkeys_config, multiframe, profiles, schedule};
+pub use automation::{appsync, hotkeys as hotkeys_config, profiles, schedule};
 pub use device::monitor::{Monitor, Reading, Support};
 pub use device::{color_report, dial, firmware, lightbar, zenscreen};
 pub use platform::{config_dir, daemon_ipc, icc, os_controls, report};
