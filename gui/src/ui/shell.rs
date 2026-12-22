@@ -156,6 +156,7 @@ impl MainView {
                 .child(button("update-banner-dismiss", "Dismiss", Variant::Normal, applying, on_daemon(&self.daemon, move |s, cx| { s.update_dismissed = Some(dismiss_tag.clone()); cx.notify(); })))))
     }
 
+    /// Unsaved-changes footer on monitor pages; always shown there (greyed when nothing changed) at this height.
     fn changes_banner(&self, state: &DaemonState) -> Option<impl IntoElement> {
         if self.page.scope() != PageScope::Monitor || !state.has_active_features() { return None; }
         let active = state.active;
@@ -169,17 +170,16 @@ impl MainView {
                 .child(hbox(6.).flex_shrink_0().child(button("banner-restore-edited", "Restore Edited", Variant::Primary, false, on_daemon(&self.daemon, move |s, _| s.worker.monitor(crate::worker::MonitorCmd::CompareHold { index: active, active: false }))))));
         }
         let n = state.changed_count(active);
-        if n == 0 { return None; }
-        let title = if n == 1 { "1 changed setting".to_string() } else { format!("{n} changed settings") };
+        let title = match n { 0 => "No changed settings".to_string(), 1 => "1 changed setting".to_string(), _ => format!("{n} changed settings") };
         Some(div().flex().items_center().justify_between().gap(px(tokens::SPACE_4)).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
             .rounded(px(tokens::R_LG)).bg(theme::surface()).border_1().border_color(theme::border_control())
-            .child(hbox(10.).flex_1().min_w(px(140.)).child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(theme::gold())).child(
+            .child(hbox(10.).flex_1().min_w(px(140.)).child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(if n == 0 { theme::border_control() } else { theme::gold() })).child(
                 vbox(2.).flex_1().child(div().text_size(px(tokens::TYPE_BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(tokens::TYPE_META)).text_color(theme::subtle()).child("Applied live — keep as your new baseline or revert.")),
+                    .child(div().text_size(px(tokens::TYPE_META)).text_color(theme::subtle()).child(if n == 0 { "Changes apply live. You can keep or revert them here." } else { "Applied live — keep as your new baseline or revert." })),
             ))
             .child(hbox(6.).flex_shrink_0()
-                .child(button("banner-revert-all", "Revert all", Variant::Normal, false, on_daemon(&self.daemon, move |s, cx| s.revert_all(active, cx))))
-                .child(button("banner-keep", "Keep", Variant::Primary, false, on_daemon(&self.daemon, move |s, cx| s.keep_baseline(active, cx))))))
+                .child(button("banner-revert-all", "Revert all", Variant::Normal, n == 0, on_daemon(&self.daemon, move |s, cx| s.revert_all(active, cx))))
+                .child(button("banner-keep", "Keep", Variant::Primary, n == 0, on_daemon(&self.daemon, move |s, cx| s.keep_baseline(active, cx))))))
     }
 
     fn quit_dialog(&self, state: &DaemonState) -> Option<impl IntoElement> {
@@ -210,7 +210,8 @@ impl MainView {
 
     fn toast(&self, state: &DaemonState) -> Option<impl IntoElement> {
         let toast = state.toast.as_ref()?;
-        Some(div().absolute().bottom(px(tokens::SPACE_4)).right(px(tokens::SPACE_4)).max_w(px(460.)).px(px(14.)).py(px(10.))
+        let lift = if self.page.scope() == PageScope::Monitor && state.has_active_features() { CHANGES_FOOTER_H + tokens::SPACE_4 } else { tokens::SPACE_4 };
+        Some(div().absolute().bottom(px(lift)).right(px(tokens::SPACE_4)).max_w(px(460.)).px(px(14.)).py(px(10.))
             .rounded(px(tokens::R_MD)).bg(theme::overlay()).border_1().border_color(if toast.is_error { theme::love() } else { theme::border_control() }).shadow_lg()
             .flex().items_center().gap(px(10.)).text_size(px(tokens::TYPE_NUM))
             .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(if toast.is_error { theme::love() } else { theme::foam() }))
@@ -265,13 +266,16 @@ impl Render for MainView {
             Page::Settings => pages::settings::render(self, state, &view),
             page => self.placeholder(state).map_or_else(|| pages::features::render(self, state, page, &view), |el| vec![el]),
         };
-        let content = div().id("content").flex_1().h_full().overflow_y_scroll().child(
+        let scroll = div().id("content").flex_1().min_h(px(0.)).overflow_y_scroll().child(
             vbox(tokens::SPACE_6).w_full().max_w(px(860.)).mx_auto().px(px(tokens::SPACE_8)).py(px(tokens::SPACE_6))
                 .children(self.update_banner(state))
-                .children(self.changes_banner(state))
                 .child(div().text_size(px(tokens::TYPE_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.page.label(lang)))
                 .children(body),
         );
+        // Docked below the scrolling page at a fixed height: it never pushes a control down or covers one while dragging.
+        let footer = self.changes_banner(state).map(|b| div().flex_shrink_0().h(px(CHANGES_FOOTER_H)).w_full().flex().items_center().border_t_1().border_color(theme::border_subtle()).bg(theme::base())
+            .child(div().w_full().max_w(px(860.)).mx_auto().px(px(tokens::SPACE_8)).child(b)));
+        let content = div().flex_1().h_full().min_w(px(0.)).flex().flex_col().child(scroll).children(footer);
         let client_dec = matches!(window.window_decorations(), Decorations::Client { .. });
         div().id("root").relative().size_full().flex().flex_col().bg(theme::base()).text_color(theme::text()).text_size(px(tokens::TYPE_BODY))
             .when(cfg!(target_os = "linux") && client_dec, |d| d.border_1().border_color(theme::border_subtle()))
@@ -291,6 +295,8 @@ impl Render for MainView {
             .children(self.toast(state)).children(self.confirm_dialog(&view)).children(self.quit_dialog(state)).children(resize_handles(window))
     }
 }
+
+const CHANGES_FOOTER_H: f32 = 84.0;
 
 pub(crate) fn on_view(v: &Entity<MainView>, f: impl Fn(&mut MainView, &mut Context<MainView>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static { let v = v.clone(); move |_, cx| v.update(cx, |t, cx| { f(t, cx); cx.notify(); }) }
 pub(crate) fn on_view_val<T: 'static>(v: &Entity<MainView>, f: impl Fn(T, &mut MainView, &mut Context<MainView>) + 'static) -> Callback<T> { let v = v.clone(); Rc::new(move |val, _, cx| v.update(cx, |t, cx| { f(val, t, cx); cx.notify(); })) }
