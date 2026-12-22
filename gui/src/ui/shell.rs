@@ -156,9 +156,9 @@ impl MainView {
                 .child(button("update-banner-dismiss", "Dismiss", Variant::Normal, applying, on_daemon(&self.daemon, move |s, cx| { s.update_dismissed = Some(dismiss_tag.clone()); cx.notify(); })))))
     }
 
-    /// Unsaved-changes footer on monitor pages; always shown there (greyed when nothing changed) at this height.
+    /// Unsaved-changes footer on monitor pages; hidden when clean, lingering briefly when changes clear so dragging never flickers.
     fn changes_banner(&self, state: &DaemonState) -> Option<impl IntoElement> {
-        if self.page.scope() != PageScope::Monitor || !state.has_active_features() { return None; }
+        if self.page.scope() != PageScope::Monitor || !state.is_changes_footer_visible(state.active) { return None; }
         let active = state.active;
         if state.is_comparing(active) {
             return Some(div().flex().items_center().justify_between().gap(px(tokens::SPACE_4)).px(px(tokens::SPACE_4)).py(px(tokens::SPACE_3))
@@ -210,7 +210,7 @@ impl MainView {
 
     fn toast(&self, state: &DaemonState) -> Option<impl IntoElement> {
         let toast = state.toast.as_ref()?;
-        let lift = if self.page.scope() == PageScope::Monitor && state.has_active_features() { CHANGES_FOOTER_H + tokens::SPACE_4 } else { tokens::SPACE_4 };
+        let lift = if self.page.scope() == PageScope::Monitor && state.is_changes_footer_visible(state.active) { CHANGES_FOOTER_H + tokens::SPACE_4 } else { tokens::SPACE_4 };
         Some(div().absolute().bottom(px(lift)).right(px(tokens::SPACE_4)).max_w(px(460.)).px(px(14.)).py(px(10.))
             .rounded(px(tokens::R_MD)).bg(theme::overlay()).border_1().border_color(if toast.is_error { theme::love() } else { theme::border_control() }).shadow_lg()
             .flex().items_center().gap(px(10.)).text_size(px(tokens::TYPE_NUM))
@@ -272,7 +272,7 @@ impl Render for MainView {
                 .child(div().text_size(px(tokens::TYPE_TITLE)).font_weight(FontWeight::SEMIBOLD).child(self.page.label(lang)))
                 .children(body),
         );
-        // Docked below the scrolling page at a fixed height: it never pushes a control down or covers one while dragging.
+        // Docked below the scrolling page only while changes/compare are active (or briefly lingering): never pushes controls down.
         let footer = self.changes_banner(state).map(|b| div().flex_shrink_0().h(px(CHANGES_FOOTER_H)).w_full().flex().items_center().border_t_1().border_color(theme::border_subtle()).bg(theme::base())
             .child(div().w_full().max_w(px(860.)).mx_auto().px(px(tokens::SPACE_8)).child(b)));
         let content = div().flex_1().h_full().min_w(px(0.)).flex().flex_col().child(scroll).children(footer);

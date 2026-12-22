@@ -29,12 +29,38 @@ impl MonitorFeatures {
 pub fn same_display_id(a: &str, b: &str) -> bool { a.split('#').next().unwrap_or(a).eq_ignore_ascii_case(b.split('#').next().unwrap_or(b)) }
 fn parse_trailing_id_num(id: &str) -> Option<u64> { id.rsplit('-').next()?.parse().ok() }
 
+#[derive(Default)]
+struct FooterVisibility { active: HashSet<usize>, linger: HashSet<usize>, skip_linger: HashSet<usize> }
+impl FooterVisibility {
+    fn is_visible(&self, i: usize, active_now: bool) -> bool { active_now || self.linger.contains(&i) }
+    fn clear(&mut self) { self.active.clear(); self.linger.clear(); self.skip_linger.clear(); }
+    fn dismiss_on_clear(&mut self, i: usize) { self.skip_linger.insert(i); self.linger.remove(&i); }
+    fn note_edit(&mut self, i: usize) { self.skip_linger.remove(&i); }
+    fn hide_linger(&mut self, i: usize) { self.linger.remove(&i); }
+    fn clear_all_linger(&mut self) -> bool { let had = !self.linger.is_empty(); self.linger.clear(); had }
+    fn sync(&mut self, count: usize, mut is_active: impl FnMut(usize) -> bool) -> bool {
+        let mut schedule_hide = false;
+        for i in 0..count {
+            if is_active(i) {
+                self.active.insert(i);
+                self.linger.remove(&i);
+            } else {
+                let was_active = self.active.remove(&i);
+                if self.skip_linger.remove(&i) { self.linger.remove(&i); }
+                else if was_active { self.linger.insert(i); schedule_hide = true; }
+            }
+        }
+        schedule_hide
+    }
+}
+
 pub struct DaemonState {
     pub worker: WorkerHandle, tray: Option<SystemTrayHandle>, hotkeys: HotkeyManager, pub hotkeys_cfg: HotkeyConfig,
     gamepad: GamepadManager, target_mode: TargetModeManager,
     pub settings: GuiSettings, window_visible: bool, pub monitors: Vec<MonitorInfo>, pub active: usize,
     pub scanning: bool, pub discovery_hint: Option<String>, features: HashMap<usize, MonitorFeatures>,
     baselines: HashMap<usize, HashMap<&'static str, BaselineValue>>, idle_dim_active: bool,
+    footer_vis: FooterVisibility, footer_seq: u64,
     pub quit_prompt: bool, pub reverting_for_quit: bool,
     pub failed: HashSet<usize>, pub lightbar: Option<LightBarSnapshot>, lightbar_loaded: bool,
     pub profiles: Vec<MonitorProfile>, pub appsync: AppSyncConfig, pub appsync_match: Option<String>,
@@ -59,7 +85,7 @@ impl DaemonState {
         let mut s = Self {
             worker, tray, hotkeys, hotkeys_cfg, gamepad, target_mode, settings, window_visible,
             monitors: Vec::new(), active: initial_monitor.unwrap_or(0), scanning: true, discovery_hint: None,
-            features: HashMap::new(), baselines: HashMap::new(), idle_dim_active: false, quit_prompt: false, reverting_for_quit: false,
+            features: HashMap::new(), baselines: HashMap::new(), idle_dim_active: false, footer_vis: FooterVisibility::default(), footer_seq: 0, quit_prompt: false, reverting_for_quit: false,
             failed: HashSet::new(), lightbar: None, lightbar_loaded: false, profiles: Vec::new(),
             appsync: AppSyncConfig::default(), appsync_match: None, installed_apps: Vec::new(), schedule: ScheduleConfig::default(),
             schedule_active: None, zenscreen: ZenScreenConfig::default(),
@@ -122,12 +148,31 @@ impl DaemonState {
         }
     }
 
+    pub fn is_changes_footer_visible(&self, index: usize) -> bool {
+        self.has_features(index) && self.footer_vis.is_visible(index, self.is_comparing(index) || self.changed_count(index) > 0)
+    }
+
+    fn sync_changes_footer(&mut self, cx: &mut Context<Self>) {
+        let count = self.monitors.len();
+        let active_flags: Vec<bool> = (0..count).map(|i| self.is_comparing(i) || self.changed_count(i) > 0).collect();
+        if self.footer_vis.sync(count, |i| active_flags[i]) {
+            self.footer_seq = self.footer_seq.wrapping_add(1);
+            let seq = self.footer_seq;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = this.update(cx, |s, cx| if s.footer_seq == seq && s.footer_vis.clear_all_linger() { cx.notify(); });
+            }).detach();
+        }
+    }
+
     pub fn revert_all(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.footer_vis.dismiss_on_clear(index);
         self.worker.monitor(MonitorCmd::RevertCompareBaseline { index });
         cx.notify();
     }
 
     pub fn keep_baseline(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.footer_vis.dismiss_on_clear(index);
         self.worker.monitor(MonitorCmd::CommitCompareBaseline { index });
         cx.notify();
     }
@@ -156,7 +201,7 @@ impl DaemonState {
     pub fn discover(&mut self, cx: &mut Context<Self>) { self.scanning = true; self.worker.monitor(MonitorCmd::Discover { fresh: true }); self.worker.lightbar(LightBarCmd::Refresh); cx.notify(); }
     pub fn select_monitor(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.monitors.len() { return; }
-        self.active = index; self.recompute_visible_pages(); self.sync_theme(); self.sync_target_mode_overlay();
+        self.active = index; self.footer_vis.hide_linger(index); self.recompute_visible_pages(); self.sync_theme(); self.sync_target_mode_overlay();
         self.worker.monitor(MonitorCmd::SetActive { index }); self.worker.monitor(MonitorCmd::Load { index }); self.sync_tray(); cx.notify();
     }
 
@@ -177,7 +222,7 @@ impl DaemonState {
                     else if let (Some(d), Some(f)) = (delta, self.feature_on(index, "brightness")) { (i32::from(f.current) + d).clamp(0, i32::from(f.max.max(1))) as u16 }
                     else { v.clamp(0, 100) as u16 };
                 if let Some(f) = self.features.get_mut(&index).and_then(|mf| mf.get_mut("brightness")) { f.set_current(target); }
-                self.mark_pending(index, key, cx); send(&self.worker, index, key, target.to_string(), force);
+                self.footer_vis.note_edit(index); self.mark_pending(index, key, cx); send(&self.worker, index, key, target.to_string(), force);
             }
         } else {
             let (index, proart) = (self.active, self.monitors.get(self.active).is_some_and(|m| m.product_line == ProductLine::ProArt));
@@ -195,9 +240,9 @@ impl DaemonState {
                     for g in ["red", "green", "blue"] { if let Some(f) = mf.get_mut(g) { if !user { f.lock_reason = Some(LockReason::ColorTempNotUser); } else if matches!(f.lock_reason, Some(LockReason::ColorTempNotUser)) { f.lock_reason = None; } } }
                 }
             }
-            self.mark_pending(index, key, cx); send(&self.worker, index, key, input, force);
+            self.footer_vis.note_edit(index); self.mark_pending(index, key, cx); send(&self.worker, index, key, input, force);
         }
-        self.sync_tray(); cx.notify();
+        self.sync_changes_footer(cx); self.sync_tray(); cx.notify();
     }
 
     pub fn mutate_settings(&mut self, f: impl FnOnce(&mut GuiSettings), cx: &mut Context<Self>) { f(&mut self.settings); if let Err(e) = settings::save(&self.settings) { self.set_status(format!("Couldn't save settings: {e}"), true, cx); } cx.notify(); }
@@ -254,7 +299,7 @@ impl DaemonState {
                 E::MonitorsDiscovered { monitors, hint } => {
                     let prev = self.monitors.get(self.active).map(|m| m.id.clone());
                     (self.monitors, self.scanning, self.discovery_hint) = (monitors, false, hint);
-                    self.features.clear(); self.baselines.clear(); self.idle_dim_active = false; self.failed.clear(); self.fw_checks.clear(); self.comparing.clear(); self.pending_writes.clear(); self.reloading_mode.clear();
+                    self.features.clear(); self.baselines.clear(); self.idle_dim_active = false; self.footer_vis.clear(); self.failed.clear(); self.fw_checks.clear(); self.comparing.clear(); self.pending_writes.clear(); self.reloading_mode.clear();
                     if let Some(i) = prev.and_then(|id| self.monitors.iter().position(|m| m.id == id)) { self.active = i; }
                     if self.active >= self.monitors.len() { self.active = 0; }
                     self.sync_theme(); self.sync_target_mode_overlay();
@@ -296,6 +341,7 @@ impl DaemonState {
                 E::StatusMessage { message, is_error } => { if is_error && message.starts_with("Update check failed:") { self.update_checking = false; } self.set_status(message, is_error, cx); }
             }
         }
+        self.sync_changes_footer(cx);
         if pages_dirty { self.recompute_visible_pages(); }
         if tray_dirty { self.sync_tray(); }
         cx.notify();
@@ -343,5 +389,33 @@ mod tests {
     fn display_id_matching_and_trailing_id_parsing() {
         assert!(same_display_id(r"\\.\DISPLAY1#0", r"\\.\display1") && !same_display_id(r"\\.\DISPLAY1", r"\\.\DISPLAY2"));
         assert_eq!((parse_trailing_id_num("rule-42"), parse_trailing_id_num("sched-2100-7"), parse_trailing_id_num("x")), (Some(42), Some(7), None));
+    }
+
+    #[test]
+    fn changes_footer_stays_hidden_when_clean_lingers_after_undo_and_hides_immediately_on_keep() {
+        let mut fv = FooterVisibility::default();
+        // Clean on startup: hidden, no hide timer scheduled.
+        assert!(!fv.sync(1, |_| false));
+        assert!(!fv.is_visible(0, false));
+
+        // User edits a setting: visible immediately.
+        assert!(!fv.sync(1, |_| true));
+        assert!(fv.is_visible(0, true));
+
+        // Slider dragged back to baseline: lingers briefly and asks for auto-hide timer.
+        assert!(fv.sync(1, |_| false));
+        assert!(fv.is_visible(0, false));
+
+        // Timer expires: disappears cleanly.
+        assert!(fv.clear_all_linger());
+        assert!(!fv.is_visible(0, false));
+
+        // Explicit Keep / Revert all: hides immediately once changes clear, even if unrelated events arrive first.
+        fv.note_edit(0);
+        assert!(!fv.sync(1, |_| true));
+        fv.dismiss_on_clear(0);
+        assert!(!fv.sync(1, |_| true));
+        assert!(!fv.sync(1, |_| false));
+        assert!(!fv.is_visible(0, false));
     }
 }
