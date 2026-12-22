@@ -1,6 +1,6 @@
 # Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
 pkgname=asusdisplay
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Free ASUS DisplayWidget Center alternative for Linux (CLI and native GPUI app)"
 arch=('x86_64')

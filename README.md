@@ -31,10 +31,10 @@ It's free and open source, lightweight, with no account and no telemetry.
 
 - **Brightness, contrast & Picture Compare:** instant sliders, Same-Model Mode Sync across paired displays, hold-to-compare snapshots, and OS HDR toggling (Windows & KDE Plasma).
 - **GameVisual and Splendid picture modes:** FPS, Racing, Cinema, sRGB, Scenery, ProArt presets (including PQ/HLG & DICOM), and customizable shortcuts.
-- **Gaming settings:** HDR mode, Adaptive-Sync / VRR, Shadow Boost, Dynamic Dimming, Variable Overdrive, and GamePlus crosshair, timer and FPS counter.
-- **OLED care:** panel usage time, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil (Windows), pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
-- **Colour:** colour temperature, gamma, RGB gain, 6-axis saturation & hue, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
-- **Input switching & Spatial:** HDMI / DisplayPort / USB-C / SDI switching, KVM, picture-in-picture, full virtual OSD remote, plus **AirVision / XREAL R1 Dock** spatial controls.
+- **Gaming settings:** HDR mode, Adaptive-Sync / VRR, ELMB, Shadow Boost, Dynamic Dimming, Variable Overdrive, and GamePlus crosshair, timer and FPS counter.
+- **OLED care:** panel usage time, Neo Proximity Sensor, idle dimming (dims without triggering DisplayPort sleep), **Target Mode** click-through dimmer veil (Windows), pixel cleaning, screen move, uniform brightness, logo/taskbar detection, and quick screen standby from the tray.
+- **Colour:** Display Color Space (Wide Gamut / sRGB / DCI-P3), colour temperature, gamma, RGB gain, 6-axis saturation & hue, and ProArt **Factory Color Calibration Reports** (with printable HTML+SVG export) plus built-in `.icc`/`.icm` profile installation.
+- **Input switching, System & Spatial:** HDMI / DisplayPort / USB-C / SDI switching, KVM, picture-in-picture, mute, power LED, key locks, auto input detection, OSD timeout & transparency, full virtual OSD remote, plus **AirVision / XREAL R1 Dock** spatial controls.
 - **HotKeys & Gamepad EZ-OSD:** 21 customizable global shortcuts (Windows & X11; use the CLI on Wayland), cursor-monitor targeting (Windows & Hyprland), conflict detection, keyboard EZ-OSD navigation (Windows), and controller EZ-OSD (`LB+RB+LT+RT`, XInput / Linux joystick).
 - **Profiles & automation:** save, import and export DisplayWidget Center profiles, switch automatically per app (**AppSync**, with foreground-monitor filtering on Windows) or by **Day/Night Schedule**.
 - **Peripherals & portable displays:** dual-zone **ASUS Light Bar** (Front White + Back Aura RGB, 7 presets, AppSync/Schedule/standby auto-off), **ProArt CaliContrO MCA02** USB HID Dial (`0b05:1ce0`), and **ZenScreen** battery / USB-PD charging automation.
@@ -89,6 +89,7 @@ rest of the ASUS range.
 | Monitor | Tested |
 |---|---|
 | ROG Strix XG27ACDMS (QD-OLED) | yes |
+| ROG Strix XG27AQDMES (OLED) | yes |
 | ROG Swift OLED PG32UCDP (WOLED) | yes |
 | TUF Gaming VG27AQL1A (IPS) | yes |
 | TUF Gaming VG259QM5A (Fast IPS) | yes |
@@ -107,15 +108,15 @@ it just works. **Copy report** in the app's Settings page copies everything I ne
 ## Install
 
 <!-- DOWNLOAD_LINKS_START -->
-Latest release: **[v1.1.0](https://github.com/KharalDipendra/AsusDisplay/releases/tag/v1.1.0)**
+Latest release: **[v1.2.0](https://github.com/KharalDipendra/AsusDisplay/releases/tag/v1.2.0)**
 
 | Platform | Download | Notes |
 |---|---|---|
-| **Windows (Installer)** | [`AsusDisplay-1.1.0-Setup-x86_64.exe`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.1.0/AsusDisplay-1.1.0-Setup-x86_64.exe) | Recommended for most Windows users |
-| **Windows (Portable)** | [`asusdisplay-v1.1.0-windows-x86_64.zip`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.1.0/asusdisplay-v1.1.0-windows-x86_64.zip) | GUI + CLI binaries |
-| **Debian / Ubuntu** | [`asusdisplay_1.1.0_amd64.deb`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.1.0/asusdisplay_1.1.0_amd64.deb) | Sets up `i2c-dev` + udev automatically |
-| **Linux (AppImage)** | [`AsusDisplay-1.1.0-x86_64.AppImage`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.1.0/AsusDisplay-1.1.0-x86_64.AppImage) | Portable (glibc 2.35+, no `libfuse2` needed) |
-| **Linux (Tarball)** | [`asusdisplay-v1.1.0-linux-x86_64.tar.gz`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.1.0/asusdisplay-v1.1.0-linux-x86_64.tar.gz) | Extract & run `./install.sh` |
+| **Windows (Installer)** | [`AsusDisplay-1.2.0-Setup-x86_64.exe`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.2.0/AsusDisplay-1.2.0-Setup-x86_64.exe) | Recommended for most Windows users |
+| **Windows (Portable)** | [`asusdisplay-v1.2.0-windows-x86_64.zip`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.2.0/asusdisplay-v1.2.0-windows-x86_64.zip) | GUI + CLI binaries |
+| **Debian / Ubuntu** | [`asusdisplay_1.2.0_amd64.deb`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.2.0/asusdisplay_1.2.0_amd64.deb) | Sets up `i2c-dev` + udev automatically |
+| **Linux (AppImage)** | [`AsusDisplay-1.2.0-x86_64.AppImage`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.2.0/AsusDisplay-1.2.0-x86_64.AppImage) | Portable (glibc 2.35+, no `libfuse2` needed) |
+| **Linux (Tarball)** | [`asusdisplay-v1.2.0-linux-x86_64.tar.gz`](https://github.com/KharalDipendra/AsusDisplay/releases/download/v1.2.0/asusdisplay-v1.2.0-linux-x86_64.tar.gz) | Extract & run `./install.sh` |
 <!-- DOWNLOAD_LINKS_END -->
 
 Or browse all releases on [Releases](https://github.com/KharalDipendra/AsusDisplay/releases), or build from source below.
@@ -142,7 +143,7 @@ You can keep DisplayWidget Center installed, just don't run both at the same tim
 module and udev permissions automatically):
 
 ```sh
-sudo apt install ./asusdisplay_1.1.0_amd64.deb
+sudo apt install ./asusdisplay_1.2.0_amd64.deb
 ```
 
 **AppImage (any distro, glibc 2.35+):** download the AppImage above, make it executable, and run
@@ -150,12 +151,12 @@ sudo apt install ./asusdisplay_1.1.0_amd64.deb
 `ddcutil`):
 
 ```sh
-chmod +x AsusDisplay-1.1.0-x86_64.AppImage
-./AsusDisplay-1.1.0-x86_64.AppImage --setup-udev
-./AsusDisplay-1.1.0-x86_64.AppImage
+chmod +x AsusDisplay-1.2.0-x86_64.AppImage
+./AsusDisplay-1.2.0-x86_64.AppImage --setup-udev
+./AsusDisplay-1.2.0-x86_64.AppImage
 ```
 
-You can also run the bundled CLI with `./AsusDisplay-1.1.0-x86_64.AppImage --cli list`.
+You can also run the bundled CLI with `./AsusDisplay-1.2.0-x86_64.AppImage --cli list`.
 
 **Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 
