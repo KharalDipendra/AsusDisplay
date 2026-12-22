@@ -342,7 +342,7 @@ impl Monitor {
         let (part, shift) = (packed_slider_part(f, raw), f.mask.trailing_zeros());
         let cur = i64::from(part.current);
         let n = match input.strip_prefix('+').map(|s| (true, s)).or_else(|| input.strip_prefix('-').map(|s| (false, s))) {
-            Some((add, step)) => { let d = parse_number(step).filter(|&n| n >= 0).ok_or_else(bad)?; (if add { cur + d } else { cur - d }).clamp(0, i64::from(part.max)) }
+            Some((add, step)) => { let d = parse_number(step).filter(|&n| n >= 0).ok_or_else(bad)?; (if add { cur.saturating_add(d) } else { cur.saturating_sub(d) }).clamp(0, i64::from(part.max)) }
             None => { let n = parse_number(input).ok_or_else(bad)?; if n < 0 || n > i64::from(part.max) { return Err(format!("{} goes from 0 to {}", f.key, part.max)); } n }
         };
         Ok((raw.current & !f.mask) | (((n as u16) << shift) & f.mask))
@@ -371,7 +371,12 @@ impl Monitor {
     }
 
     fn write_choice(&mut self, f: &Feature, value: u16) -> Result<()> {
-        if f.packed { let cur = self.raw_get(f.code)?.current; return self.raw_set(f.code, (cur & !f.mask) | (value & f.mask)); }
+        if f.packed {
+            let cur = self.raw_get(f.code)?.current;
+            self.raw_set(f.code, (cur & !f.mask) | (value & f.mask))?;
+            if f.code == catalog::MODE { self.delay(150); }
+            return Ok(());
+        }
         let proart_mode = f.code == catalog::PROART_PRESET && f.key == "mode";
         if proart_mode && matches!(value, 0x11FF | 0x12FF) { self.raw_set(f.code, value & 0xFF00)?; self.delay(100); }
         self.raw_set(f.code, value)?;
@@ -433,6 +438,7 @@ pub fn is_locked_vcp(f: &Feature, vcp: Vcp) -> bool {
     if matches!(f.kind, Kind::Toggle | Kind::Info | Kind::Action) || f.key == "mcu-firmware" { return false; }
     let b254 = |v: u16| (f.mask & 0x00FF != 0 && (v & 0xFF) == 0xFE) || (f.mask & 0xFF00 != 0 && (v >> 8) == 0xFE);
     if f.packed {
+        if f.kind == Kind::Continuous && matches!(packed_slider_part(f, vcp).max, 0 | 0xFE) { return true; }
         return b254(vcp.current) || (vcp.current == 0x00FE && vcp.max == 0x00FE && f.choice_for(vcp.current).is_none());
     }
     if f.kind == Kind::Continuous {

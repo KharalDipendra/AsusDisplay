@@ -105,3 +105,27 @@ fn an_osd_byte_reading_0xfe_shows_as_unavailable_on_its_own() {
     assert!(!m.read(&timeout).unwrap().unavailable);
     assert!(m.read(&transparency).unwrap().unavailable);
 }
+
+#[test]
+fn osd_sliders_saturate_extreme_deltas_and_lock_on_zero_max() {
+    let (mut m, values) = xg27aqdmes();
+    let e9 = |v: &Values| v.lock().unwrap()[&0xE9].current;
+    set(&mut m, "osd-timeout", "+9223372036854775807");
+    assert_eq!(e9(&values), 0x1478);
+    set(&mut m, "osd-timeout", "-9223372036854775807");
+    assert_eq!(e9(&values), 0x1400);
+
+    // If firmware reports max=0 for one packed byte, only that slider becomes unavailable.
+    values.lock().unwrap().get_mut(&0xE9).unwrap().max = 0x0078;
+    let (timeout, transparency) = (m.feature("osd-timeout").unwrap(), m.feature("osd-transparency").unwrap());
+    assert!(!m.read(&timeout).unwrap().unavailable);
+    assert!(m.read(&transparency).unwrap().unavailable);
+
+    // PG49WCD-style enum E9(00 01) must not expose 2-byte OSD sliders.
+    let caps = "(prot(monitor)type(LCD)model(PG49WCD)vcp(10 E9(00 01) EF FF)mccs_ver(2.5))";
+    let vals: HashMap<u8, Vcp> = [(0x10, 50, 100), (0xE9, 0, 1), (0xEF, 0x00B1, 0x0217), (0xFF, 1, 1)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+    let edid = Edid { manufacturer: "AUS".into(), name: Some("PG49WCD".into()), serial: None };
+    let mut pg = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(vals)), caps: caps.into() }), "fake".into(), None, Some(edid), None);
+    let keys: Vec<&str> = pg.features(false).iter().map(|f| f.key).collect();
+    assert!(!keys.contains(&"osd-timeout") && !keys.contains(&"osd-transparency"), "{keys:?}");
+}

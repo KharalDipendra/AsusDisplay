@@ -21,7 +21,6 @@ This file records only reverse-engineered DWC protocol details **not yet mapped 
 
 ## Unmapped VCP codes & caps tokens (do not write blindly on live hardware)
 
-- `0x5F` (`HDRAdjustment`), `0x61` (`DisplayPortStream`), `0xE9` (`OSDSettings`, unused by DWC), `0xFA` (`CustomizedSetting`), `0xF7`, `0xDD`.
-- `0xFC` (`ToggleSettings1`): DWC never reads or writes individual bits; caps low-byte bits `0x08` = Audio Mute, `0x10` = Auto Source Detection.
-- `0xDC` caps high-byte tokens `0x0100`, `0x0200` (meaning unknown).
+- `0x5F` (`HDRAdjustment`), `0x61` (`DisplayPortStream`), `0xFA` (`CustomizedSetting`), `0xF7`, `0xDD`.
+- `0xFC` (`ToggleSettings1`, ROG new-table): bits `0x01`/`0x02`/`0x04`/`0x10` are mapped in `src/protocol/catalog.rs`; unmapped low-byte bit `0x08` = Audio Mute (use standard MCCS `0x8D` instead) and higher bits vary by model.
 - Safe probing on hardware: `asusdisplay raw 0xNN`, change setting in OSD, read `0xNN` again.

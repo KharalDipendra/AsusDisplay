@@ -312,7 +312,7 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
     }
     if gaming_mon {
         push(c("color-space", "Display Color Space", MODE, "Color", COLOR_SPACES).packed(0xFF00).only(New).need(&[0x0100, 0x0200]));
-        push(c("elmb", "ELMB", 0xEE, "Gaming", OFF_ON).only(New).note("Extreme Low Motion Blur. Only works at 120 Hz; turning it on switches Adaptive-Sync off."));
+        push(c("elmb", "ELMB", 0xEE, "Gaming", OFF_ON).only(New).avoid(&[0x1E]).note("Extreme Low Motion Blur. Requires a supported fixed refresh rate (e.g. 120 Hz on OLEDs) and HDR off; turning it on switches Adaptive-Sync off."));
     }
     if proart { push(t("preset-lock", "Preset Lock", 0x0004, "Picture")); }
     push(t("screen-saver", "Screen Dimming", 0x0008, "OLED Care"));
@@ -328,8 +328,8 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
             t("power-key-lock", "Power Key Lock", 0x0002, "System").on_code(SYSTEM_SWITCHES).note("Stops the power button from turning the monitor off."),
             t("key-lock", "Key Lock", 0x0004, "System").on_code(SYSTEM_SWITCHES).note("Locks the monitor's joystick and buttons. Turn it off here, or with the monitor's buttons."),
             t("auto-input", "Auto Input Detection", 0x0010, "System").on_code(SYSTEM_SWITCHES),
-            s("osd-timeout", "OSD Timeout (seconds)", 0xE9, "OSD").packed(0x00FF).only(New),
-            s("osd-transparency", "OSD Transparency", 0xE9, "OSD").packed(0xFF00).only(New),
+            s("osd-timeout", "OSD Timeout (seconds)", 0xE9, "OSD").packed(0x00FF).only(New).avoid(&[0x01]),
+            s("osd-transparency", "OSD Transparency", 0xE9, "OSD").packed(0xFF00).only(New).avoid(&[0x01]),
         ] { push(f); }
     }
     if !dock { push(i("mcu-firmware", "MCU Firmware", MCU_FIRMWARE, "Info")); }

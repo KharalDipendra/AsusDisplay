@@ -76,3 +76,62 @@ fn a_refused_elmb_says_why() {
     let msgs: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| match e { WorkerEvent::StatusMessage { message, .. } => Some(message), _ => None }).collect();
     assert!(msgs.iter().any(|m| m.contains("120 Hz")), "{msgs:?}");
 }
+
+#[test]
+fn daemon_cli_elmb_and_color_space_sync_partner_baselines() {
+    use asusdisplay::daemon_ipc::DaemonRequest;
+    use crate::worker::protocol::BaselineValue;
+
+    let (mut st, _rx) = worker(0, 0x7829);
+    st.load_monitor(0);
+    assert_eq!(st.compare_feature_baselines[&0].get("vrr"), Some(&BaselineValue::Toggle(true)));
+    assert_eq!(st.compare_feature_baselines[&0].get("brightness"), Some(&BaselineValue::Continuous(40)));
+
+    // Turning ELMB on via CLI flips VRR off in firmware: both baselines must stay in sync.
+    let reply = st.handle_daemon_cli(DaemonRequest::Set { display: None, feature: "elmb".into(), value: "on".into(), force: false });
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(st.compare_feature_baselines[&0].get("elmb"), Some(&BaselineValue::Enum("on".into())));
+    assert_eq!(st.compare_feature_baselines[&0].get("vrr"), Some(&BaselineValue::Toggle(false)));
+
+    // Changing colour space via CLI remaps brightness in firmware: the baseline must pick up brightness=80.
+    let reply = st.handle_daemon_cli(DaemonRequest::Set { display: None, feature: "color-space".into(), value: "srgb".into(), force: false });
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(st.compare_feature_baselines[&0].get("color-space"), Some(&BaselineValue::Enum("srgb".into())));
+    assert_eq!(st.compare_feature_baselines[&0].get("brightness"), Some(&BaselineValue::Continuous(80)));
+}
+
+#[test]
+fn toggle_batch_with_vrr_skips_unadvertised_elmb() {
+    use std::collections::VecDeque;
+    use std::sync::mpsc;
+    use crate::worker::protocol::{MonitorCmd, WorkerCommand};
+
+    struct StrictDdc { values: Arc<Mutex<HashMap<u8, Vcp>>>, gets: Arc<Mutex<Vec<u8>>> }
+    impl Ddc for StrictDdc {
+        fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> {
+            self.gets.lock().unwrap().push(code);
+            self.values.lock().unwrap().get(&code).copied().ok_or_else(|| format!("0x{code:02X} unsupported"))
+        }
+        fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> {
+            self.values.lock().unwrap().get_mut(&code).ok_or_else(|| format!("0x{code:02X} unsupported"))?.current = value;
+            Ok(())
+        }
+        fn capabilities(&mut self) -> asusdisplay::Result<String> {
+            Ok("(prot(monitor)type(LCD)model(PG34WCDM)vcp(10 DC(04 05) EF FD(0029) FF)mccs_ver(2.5))".into())
+        }
+    }
+
+    let values = Arc::new(Mutex::new([(0x10, 40, 100), (0xDC, 5, 10), (0xEF, 0x00B1, 0x0217), (0xFD, 0x0029, 0x0029), (0xFF, 1, 1)]
+        .into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect()));
+    let gets = Arc::new(Mutex::new(Vec::new()));
+    let edid = Edid { manufacturer: "AUS".into(), name: Some("PG34WCDM".into()), serial: None };
+    let mut m = Monitor::new(Box::new(StrictDdc { values, gets: Arc::clone(&gets) }), "fake".into(), None, Some(edid), None);
+    m.set_skip_sleeps(true);
+    let (tx, _rx) = async_channel::unbounded();
+    let mut st = WorkerState::new(&GuiSettings::default(), tx);
+    st.monitors = vec![m];
+    let (_cmd_tx, cmd_rx) = mpsc::channel();
+    let mut pending = VecDeque::from([WorkerCommand::Monitor(MonitorCmd::Write { index: 0, key: "auto-logo-brightness", input: "off".into(), force: false })]);
+    st.handle_monitor_cmd(MonitorCmd::Write { index: 0, key: "vrr", input: "off".into(), force: false }, &cmd_rx, &mut pending);
+    assert!(!gets.lock().unwrap().contains(&0xEE), "must not read unadvertised 0xEE: {:?}", gets.lock().unwrap());
+}

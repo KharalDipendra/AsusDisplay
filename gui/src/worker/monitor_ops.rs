@@ -10,7 +10,7 @@ use crate::state::daemon::same_display_id;
 use crate::worker::{WorkerState, check_interrupt, has_pending_write, mode_matches, protocol::{BaselineValue, FeatureState, MonitorCmd, MonitorInfo, ProfileCmd, WorkerCommand, WorkerEvent, declared_choices}};
 
 fn is_syncable_picture_key(k: &str) -> bool {
-    matches!(k, "mode" | "brightness" | "contrast" | "sharpness" | "saturation" | "hue" | "color-temp" | "red" | "green" | "blue" | "gamma" | "blue-light" | "shadow-boost" | "dynamic-dimming" | "ascr" | "od" | "offset-red" | "offset-green" | "offset-blue" | "signal" | "backlight" | "input-range" | "rest-reminder" | "reset")
+    matches!(k, "mode" | "color-space" | "brightness" | "contrast" | "sharpness" | "saturation" | "hue" | "color-temp" | "red" | "green" | "blue" | "gamma" | "blue-light" | "shadow-boost" | "dynamic-dimming" | "ascr" | "od" | "offset-red" | "offset-green" | "offset-blue" | "signal" | "backlight" | "input-range" | "rest-reminder" | "reset")
 }
 pub(crate) fn display_signature(displays: &[os_controls::DisplayOsInfo]) -> Vec<(String, u32, u32)> { displays.iter().map(|d| (d.id.clone(), d.width, d.height)).collect() }
 fn declared(m: &mut Monitor, code: u8) -> Option<Vec<u16>> { m.capabilities().ok().and_then(|c| c.values(code).map(|s| s.to_vec())) }
@@ -136,7 +136,6 @@ impl WorkerState {
         match f.key {
             // Colour space re-maps the picture, and ELMB / Adaptive-Sync switch each other off: re-read what moved with them.
             "color-space" => {
-                thread::sleep(Duration::from_millis(150));
                 if let Some((rx, p)) = interrupt.as_mut() && check_interrupt(index, rx, p) { return; }
                 let Some(m) = self.monitors.get_mut(index) else { return };
                 let defs: Vec<_> = m.features(false).into_iter().filter(|x| x.key == "mode" || matches!(x.group, "Picture" | "Color" | "HDR" | "Gaming")).collect();
@@ -145,11 +144,12 @@ impl WorkerState {
             "elmb" | "vrr" => {
                 let Some(m) = self.monitors.get_mut(index) else { return };
                 let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "elmb" | "vrr")).collect();
-                // The monitor silently ignores ELMB outside 120 Hz: say so instead of just flipping the switch back.
-                let refused = f.key == "elmb" && input.trim().eq_ignore_ascii_case("on")
-                    && defs.iter().find(|x| x.key == "elmb").and_then(|e| m.read(e).ok()).is_some_and(|r| r.selected.as_deref() == Some("off"));
-                self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
-                if refused { self.emit_status("The monitor didn't turn ELMB on. It only works at 120 Hz: set your display to 120 Hz in your system settings first.", true); }
+                let mut cache = HashMap::new();
+                // The monitor silently ignores ELMB when refresh rate or HDR disallows it: say so instead of just flipping back.
+                let refused = f.key == "elmb" && asusdisplay::protocol::parse_bool(input) == Some(true)
+                    && defs.iter().find(|x| x.key == "elmb").and_then(|e| m.read_cached(e, &mut cache).ok()).is_some_and(|r| r.selected.as_deref() == Some("off"));
+                self.reload_subset(index, &defs, &mut cache, interrupt);
+                if refused { self.emit_status("The monitor didn't turn ELMB on. It requires a supported fixed refresh rate (e.g. 120 Hz on OLEDs) and HDR off.", true); }
             }
             "mode" => {
                 let mut cache = HashMap::new();
@@ -198,7 +198,7 @@ impl WorkerState {
             if let Some(m) = self.monitors.get_mut(index) {
                 let mut cache = HashMap::new();
                 let mut keys: Vec<&'static str> = batch.iter().map(|&(k, _, _)| k).collect();
-                if keys.contains(&"vrr") { keys.push("elmb"); }
+                if keys.contains(&"vrr") && m.features(false).iter().any(|f| f.key == "elmb") { keys.push("elmb"); }
                 let updated: Vec<_> = keys.into_iter().filter_map(|k| m.feature(k).map(|f| Self::read_state_cached(m, &f, &mut cache, os_hdr, None))).filter(|s| s.supported).collect();
                 if !updated.is_empty() { self.emit(WorkerEvent::FeaturesUpdated { index, features: updated }); }
             }
@@ -221,19 +221,22 @@ impl WorkerState {
     #[cfg(test)]
     pub(crate) fn write(&mut self, index: usize, key: &'static str, input: &str, force: bool) { self.write_with_interrupt(index, key, input, force, false, None); }
 
+    fn sync_baseline_after_write(&mut self, index: usize, key: &'static str) {
+        match key {
+            "mode" | "color-space" | "reset" => self.commit_compare_baseline(index, false),
+            "color-temp" => for k in ["color-temp", "red", "green", "blue"] { self.sync_baseline_key(index, k); },
+            "blue-light" => for k in ["blue-light", "brightness", "blue"] { self.sync_baseline_key(index, k); },
+            "elmb" | "vrr" => for k in ["elmb", "vrr"] { self.sync_baseline_key(index, k); },
+            _ => self.sync_baseline_key(index, key),
+        }
+    }
+
     pub(crate) fn write_and_keep(&mut self, index: usize, key: &'static str, input: &str, force: bool) {
         let sibs = self.sync_siblings(index, key);
         if !self.write_with_interrupt(index, key, input, force, true, None) { return; }
         let mut affected = vec![index];
         affected.extend(sibs);
-        for idx in affected {
-            match key {
-                "mode" | "reset" => self.commit_compare_baseline(idx, false),
-                "color-temp" => for k in ["color-temp", "red", "green", "blue"] { self.sync_baseline_key(idx, k); },
-                "blue-light" => for k in ["blue-light", "brightness", "blue"] { self.sync_baseline_key(idx, k); },
-                _ => self.sync_baseline_key(idx, key),
-            }
-        }
+        for idx in affected { self.sync_baseline_after_write(idx, key); }
     }
 
     fn sync_siblings(&self, index: usize, key: &str) -> Vec<usize> {
@@ -254,7 +257,7 @@ impl WorkerState {
     pub(crate) fn sync_baseline_key(&mut self, index: usize, key: &'static str) {
         let os_hdr = self.os_hdr_for(index);
         let Some(m) = self.monitors.get_mut(index) else { return };
-        let Some(f) = m.feature(key) else { return };
+        let Some(f) = m.features(false).into_iter().find(|x| x.key == key) else { return };
         if !m.is_undoable_feature(&f) { return; }
         let mut cache = HashMap::new();
         let mode_lbl = Self::current_mode_label(m, &mut cache);
@@ -266,6 +269,9 @@ impl WorkerState {
                 let prev = entry.get(&f.code).copied().unwrap_or(vcp.current);
                 let next = if feat.on { prev | f.bit } else { prev & !f.bit };
                 entry.insert(f.code, next & !asusdisplay::device::monitor::PIXEL_CLEANING_BIT);
+            } else if f.packed {
+                let prev = entry.get(&f.code).copied().unwrap_or(vcp.current);
+                entry.insert(f.code, (prev & !f.mask) | (vcp.current & f.mask));
             } else {
                 entry.insert(f.code, vcp.current);
             }
@@ -426,12 +432,7 @@ impl WorkerState {
                 s.monitors[i].write(&f, &value, force)?;
                 let item = daemon_feat_item(&s.monitors[i], &f, value.clone(), false, None);
                 s.refresh_after_write(i, &f, &value, true, None);
-                match f.key {
-                    "mode" | "reset" => s.commit_compare_baseline(i, false),
-                    "color-temp" => for k in ["color-temp", "red", "green", "blue"] { s.sync_baseline_key(i, k); },
-                    "blue-light" => for k in ["blue-light", "brightness", "blue"] { s.sync_baseline_key(i, k); },
-                    k => s.sync_baseline_key(i, k),
-                }
+                s.sync_baseline_after_write(i, f.key);
                 Ok(item)
             }),
             R::ApplyProfile { display, name } => match profiles::load_profile(&name) {

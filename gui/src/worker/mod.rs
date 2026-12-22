@@ -93,7 +93,7 @@ pub(crate) fn mode_matches(f: &Feature, r: &Reading, input: &str) -> bool {
 pub(crate) fn check_interrupt(index: usize, rx: &Receiver<WorkerCommand>, pending: &mut VecDeque<WorkerCommand>) -> bool {
     coalesce(rx, pending);
     pending.iter().any(|c| matches!(c, WorkerCommand::Shutdown | WorkerCommand::Monitor(MonitorCmd::Discover { .. }))
-        || matches!(c, WorkerCommand::Monitor(MonitorCmd::Write { index: i, key, .. }) if *i == index && matches!(*key, "mode" | "color-temp" | "blue-light" | "reset"))
+        || matches!(c, WorkerCommand::Monitor(MonitorCmd::Write { index: i, key, .. }) if *i == index && matches!(*key, "mode" | "color-space" | "color-temp" | "blue-light" | "reset"))
         || matches!(c, WorkerCommand::Profile(ProfileCmd::Apply { index: i, .. }) if *i == index))
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn coalesce(rx: &Receiver<WorkerCommand>, pending: &mut VecDeque<Work
     for cmd in pending.drain(..) {
         if is_barrier(&cmd) { out.push_back(cmd); seg = out.len(); continue; }
         match coalesce_key(&cmd) {
-            Some(ck @ CoalesceKey::MonitorWrite(_, "mode" | "color-temp")) => { if out.back().and_then(coalesce_key) == Some(ck) { out.pop_back(); } out.push_back(cmd); seg = out.len(); }
+            Some(ck @ CoalesceKey::MonitorWrite(_, "mode" | "color-space" | "color-temp")) => { if out.back().and_then(coalesce_key) == Some(ck) { out.pop_back(); } out.push_back(cmd); seg = out.len(); }
             Some(ck) => { if let Some(rel) = out.range(seg..).position(|c| coalesce_key(c) == Some(ck)) { out.remove(seg + rel); } out.push_back(cmd); }
             None => { let after = matches!(cmd, WorkerCommand::Monitor(MonitorCmd::Write { .. })); out.push_back(cmd); if after { seg = out.len(); } }
         }
@@ -196,6 +196,9 @@ mod tests {
         let ((tx, rx), mut p) = (mpsc::channel(), VecDeque::new());
         tx.send(w("brightness", "65")).unwrap();
         assert!(!check_interrupt(0, &rx, &mut p) && has_pending_write(0, "brightness", &p) && !has_pending_write(0, "contrast", &p));
+        tx.send(w("color-space", "srgb")).unwrap();
+        assert!(check_interrupt(0, &rx, &mut p) && !check_interrupt(1, &rx, &mut p));
+        p.clear();
         tx.send(w("mode", "fps")).unwrap();
         assert!(check_interrupt(0, &rx, &mut p) && !check_interrupt(1, &rx, &mut p));
     }

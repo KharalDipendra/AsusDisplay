@@ -141,7 +141,7 @@ pub fn dropdown<V: AsRef<str>, L: AsRef<str>>(id: &str, options: &[(V, L)], sele
     let trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let tb = trigger_bounds.clone();
     let trigger = div().id(SharedString::from(format!("{id}-trigger"))).relative().min_w(width).min_h(px(tokens::BUTTON_MIN_HEIGHT))
-        .child(canvas(move |b, _, _| tb.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+        .child(canvas(move |b, _, _| tb.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
         .px(px(tokens::SPACE_3)).py(px(6.)).rounded(px(tokens::R_SM)).bg(theme::overlay())
         .border_1().border_color(if open { theme::focus_ring() } else { theme::border_control() })
         .flex().items_center().justify_between().gap(px(tokens::SPACE_2))

@@ -684,8 +684,10 @@ fn prop_class_b_gating_and_locked_vcp() {
                 if f.packed {
                     let cur_is_fe = (f.mask == 0x00FF && (c.sample_cur & 0xFF) == 0xFE)
                         || (f.mask == 0xFF00 && (c.sample_cur >> 8) == 0xFE);
+                    let max_part = (c.sample_max & f.mask) >> f.mask.trailing_zeros();
+                    let slider_max_lock = f.kind == Kind::Continuous && matches!(max_part, 0 | 0xFE);
                     let whole_lock = c.sample_cur == 0x00FE && c.sample_max == 0x00FE && f.choice_for(c.sample_cur).is_none();
-                    if locked != (cur_is_fe || whole_lock) {
+                    if locked != (cur_is_fe || slider_max_lock || whole_lock) {
                         return Err(format!("packed '{}' lock mismatch on {vcp:?}: got {locked}", f.key));
                     }
                 }

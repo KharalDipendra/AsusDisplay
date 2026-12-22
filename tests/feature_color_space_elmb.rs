@@ -92,3 +92,11 @@ fn undo_restores_mode_colour_space_and_elmb_together() {
     let v = values.lock().unwrap();
     assert_eq!((v[&0xDC].current, v[&0xEE].current), (0x0105, 0));
 }
+
+#[test]
+fn pg49wcd_non_binary_0xee_is_not_exposed_as_elmb() {
+    let caps = "(prot(monitor)type(LCD)model(PG49WCD)vcp(10 DC(03 0B) EE(00 1E 28 32 3C 5A) EF FF)mccs_ver(2.5))";
+    let (mut m, _) = monitor("PG49WCD", caps, &[(0x10, 50, 100), (0xDC, 3, 0x20), (0xEE, 0x1E, 0x5A), (0xEF, 0x00B1, 0x0217), (0xFF, 1, 1)]);
+    let keys: Vec<&str> = m.features(false).iter().map(|f| f.key).collect();
+    assert!(!keys.contains(&"elmb"), "non-binary 0xEE values must not expose ELMB: {keys:?}");
+}
