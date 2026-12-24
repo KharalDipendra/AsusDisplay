@@ -73,13 +73,13 @@ impl Monitor {
     fn raw_set(&mut self, code: u8, value: u16) -> Result<()> {
         self.ddc.set(code, value)?;
         let (is_mode, idx) = (code == catalog::MODE || (code == catalog::PROART_PRESET && self.product_line == ProductLine::ProArt), usize::from(code));
-        if is_mode || matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0x0A | catalog::RESET_MODE) {
+        if is_mode || matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0x0A) || (code == catalog::RESET_MODE && !self.old_layout()) {
             let max = self.shadow[idx].map_or(0, |p| p.max);
             self.shadow = [None; 256];
             if is_mode && !(code == catalog::PROART_PRESET && matches!(value, 0x1100 | 0x1200)) { self.shadow[idx] = Some(Vcp { current: value, max }); }
         } else {
             self.shadow[idx] = Some(Vcp { current: value, max: self.shadow[idx].map_or(0, |p| p.max) });
-            for &c in match code { catalog::BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..], _ => &[] } {
+            for &c in match code { catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..], _ => &[] } {
                 self.shadow[usize::from(c)] = None;
             }
         }
@@ -105,13 +105,25 @@ impl Monitor {
     pub fn mcu_firmware_raw(&mut self) -> Option<u16> { (!self.is_dock).then(|| self.raw_get(catalog::MCU_FIRMWARE).ok().map(|v| v.current).filter(|&v| v != 0 && v != 254)).flatten() }
     fn version(&mut self) -> Option<Vcp> { *self.version.get_or_insert_with(|| self.ddc.get(catalog::TABLE_VERSION).ok().inspect(|&v| self.shadow[usize::from(catalog::TABLE_VERSION)] = Some(v))) }
     pub fn new_table(&mut self) -> bool { self.version().is_some_and(|v| v.max >> 8 == 2) }
+    /// The older DisplayWidget code layout (see [`catalog::old_layout_features`]). An unreadable 0xEF never selects it: on a current
+    /// monitor its crosshair code is Reset Mode.
+    pub fn old_layout(&mut self) -> bool {
+        self.product_line == ProductLine::Gaming && self.edid.as_ref().is_some_and(|e| e.manufacturer == "AUS") && self.version().is_some_and(|v| !catalog::is_asus_vendor(v.current))
+            && self.capabilities().is_ok_and(|c| c.values(catalog::MODE).is_some_and(catalog::has_old_layout_modes))
+    }
+    /// Codes that undo, compare and profiles must not write. On the old layout only its own settings pass, since other codes mean something else there.
+    pub fn is_blocked(&mut self, code: u8) -> bool {
+        if self.old_layout() { self.ensure_catalog(); return !self.table_features.as_ref().expect("catalog").iter().any(|f| f.code == code && !f.force && !matches!(f.kind, Kind::Action | Kind::Info)); }
+        let nt = self.new_table();
+        Self::is_blocked_code(code, nt)
+    }
     pub fn is_asus_vcp(&mut self) -> bool { self.version().is_some_and(|v| catalog::is_asus_vendor(v.current)) }
     pub fn get_vcp(&mut self, code: u8) -> Result<Vcp> { self.raw_get(code) }
     pub fn set_vcp(&mut self, code: u8, value: u16) -> Result<()> { self.raw_set(code, value) }
 
     pub fn read_vcp_cached(&mut self, code: u8, cache: &mut HashMap<u8, Result<Vcp>>) -> Result<Vcp> {
         if let Some(res) = cache.get(&code) { return res.clone(); }
-        let res = if code == catalog::TABLE_VERSION && let Some(Some(v)) = self.version { Ok(v) } else { self.raw_get(code) };
+        let res = if code == catalog::TABLE_VERSION && let Some(Some(v)) = self.version && !self.old_layout() { Ok(v) } else { self.raw_get(code) };
         cache.insert(code, res.clone());
         res
     }
@@ -137,14 +149,13 @@ impl Monitor {
 
     fn ensure_catalog(&mut self) {
         if self.table_features.is_some() { return; }
-        let nt = self.new_table();
-        let mut feats = catalog::all_for_table(&self.model, nt);
+        let mut feats = if self.old_layout() { catalog::old_layout_features(&self.model) } else { let nt = self.new_table(); catalog::all_for_table(&self.model, nt) };
         feats.sort_by_key(Feature::group_rank);
         self.feature_index = feats.iter().enumerate().map(|(i, f)| (f.key, i)).collect();
         self.table_features = Some(feats);
     }
 
-    fn support_context(&mut self) -> (bool, bool) { let a = self.is_asus_vcp(); let _ = self.capabilities(); (a, self.is_oled) }
+    fn support_context(&mut self) -> (bool, bool) { let a = self.is_asus_vcp() || self.old_layout(); let _ = self.capabilities(); (a, self.is_oled) }
 
     pub fn feature_ref(&mut self, key: &str) -> Option<&Feature> {
         self.ensure_catalog();
@@ -210,7 +221,7 @@ impl Monitor {
         let input = input.trim();
         match f.kind {
             Kind::Continuous if f.packed => { let v = self.packed_slider_raw(f, input)?; self.raw_set(f.code, v)?; }
-            Kind::Continuous => { let v = self.slider_value(f, input)?; self.raw_set(f.code, v)?; if f.code == catalog::BLUE_LIGHT { self.delay(100); } }
+            Kind::Continuous => { let v = self.slider_value(f, input)?; self.raw_set(f.code, v)?; if f.key == "blue-light" { self.delay(100); } }
             Kind::Toggle => { if !force && self.support_reason(f).is_some() { return Err(format!("{} does not support {}", self.model, f.key)); } let v = self.toggle_value(f, input)?; self.raw_set(f.code, v)?; }
             _ => { let v = self.choice_value(f, input, force)?; self.write_choice(f, v)?; }
         }
@@ -226,8 +237,7 @@ impl Monitor {
     }
 
     pub fn apply_vcp_batch(&mut self, values: &BTreeMap<u8, u16>, skip_unchanged: bool) -> Result<usize> {
-        let nt = self.new_table();
-        let mut pending: BTreeMap<u8, u16> = values.iter().filter(|&(&c, _)| !Self::is_blocked_code(c, nt)).map(|(&c, &v)| (c, v)).collect();
+        let mut pending: BTreeMap<u8, u16> = values.iter().filter(|&(&c, _)| !self.is_blocked(c)).map(|(&c, &v)| (c, v)).collect();
         let (mut applied, mode_code) = (0usize, if self.product_line == ProductLine::ProArt { catalog::PROART_PRESET } else { catalog::MODE });
         if let Some(target) = pending.remove(&mode_code) {
             let cur = self.shadow[usize::from(mode_code)].map(|v| v.current).or_else(|| self.raw_get(mode_code).ok().map(|v| v.current));
@@ -254,7 +264,7 @@ impl Monitor {
             }
             let safe = if code == catalog::TOGGLES { value & !PIXEL_CLEANING_BIT } else { value };
             if skip_unchanged && self.shadow_eq(code, safe) { continue; }
-            self.raw_set(code, safe)?; applied += 1; wrote_blf |= code == catalog::BLUE_LIGHT;
+            self.raw_set(code, safe)?; applied += 1; wrote_blf |= matches!(code, catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT);
         }
         if wrote_blf && (saved_b.is_some() || saved_blue.is_some()) {
             self.delay(150);
@@ -277,19 +287,18 @@ impl Monitor {
     }
 
     pub fn is_undoable_feature(&mut self, f: &Feature) -> bool {
-        let nt = self.new_table();
         !matches!(f.kind, Kind::Action | Kind::Info)
             && !f.force
-            && !Self::is_blocked_code(f.code, nt)
+            && !self.is_blocked(f.code)
             && !Self::is_undo_excluded_key(f.key)
     }
 
     pub fn capture_undo_snapshot(&mut self) -> BTreeMap<u8, u16> { self.capture_undo_snapshot_cached(&mut HashMap::new()) }
 
     pub fn capture_undo_snapshot_cached(&mut self, cache: &mut HashMap<u8, Result<Vcp>>) -> BTreeMap<u8, u16> {
-        let (nt, mut snap, mut locked_codes) = (self.new_table(), BTreeMap::new(), [false; 256]);
+        let (mut snap, mut locked_codes) = (BTreeMap::new(), [false; 256]);
         for f in self.features(false) {
-            if matches!(f.kind, Kind::Action | Kind::Info) || f.force || Self::is_blocked_code(f.code, nt) || Self::is_undo_excluded_key(f.key) { continue; }
+            if matches!(f.kind, Kind::Action | Kind::Info) || f.force || self.is_blocked(f.code) || Self::is_undo_excluded_key(f.key) { continue; }
             if f.code == catalog::TOGGLES {
                 if let Ok(v) = self.read_vcp_cached(catalog::TOGGLES, cache) { snap.insert(catalog::TOGGLES, v.current & !PIXEL_CLEANING_BIT); }
                 continue;
@@ -305,9 +314,9 @@ impl Monitor {
     pub fn capture_compare_snapshot(&mut self) -> BTreeMap<u8, u16> { self.capture_compare_snapshot_cached(&mut HashMap::new()) }
 
     pub fn capture_compare_snapshot_cached(&mut self, cache: &mut HashMap<u8, Result<Vcp>>) -> BTreeMap<u8, u16> {
-        let (nt, mut snap, mut locked_codes) = (self.new_table(), BTreeMap::new(), [false; 256]);
+        let (mut snap, mut locked_codes) = (BTreeMap::new(), [false; 256]);
         for f in self.features(false) {
-            if matches!(f.kind, Kind::Action | Kind::Info) || f.force || matches!(f.code, catalog::INPUT_SOURCE | 0xF3 | catalog::TOGGLES | 0xFC) || Self::is_blocked_code(f.code, nt) { continue; }
+            if matches!(f.kind, Kind::Action | Kind::Info) || f.force || matches!(f.code, catalog::INPUT_SOURCE | 0xF3 | catalog::TOGGLES | 0xFC) || self.is_blocked(f.code) { continue; }
             if let Ok(v) = self.read_vcp_cached(f.code, cache) {
                 if is_locked_vcp(&f, v) { locked_codes[usize::from(f.code)] = true; snap.remove(&f.code); }
                 else if !locked_codes[usize::from(f.code)] { snap.insert(f.code, v.current); }
@@ -501,5 +510,19 @@ mod tests {
         assert_eq!(m.get_vcp(0x10).unwrap().current, 50);
         // Managed bits 0x0001 | 0x0008 | 0x0020 restored to 0x0029, unmanaged bit 0x0080 preserved, pixel cleaning 0x0010 stays 0.
         assert_eq!(m.get_vcp(0xFD).unwrap().current, 0x00A9);
+    }
+
+    /// Some EDIDs put the brand in the name (the XG27UQ's is "ROG XG27UQ"), which used to give Splendid modes instead of GameVisual.
+    #[test]
+    fn edid_brand_prefix_does_not_hide_the_product_line() {
+        for name in ["XG27UQ", "ROG XG27UQ", "ASUS XG27UQ", "asus  XG27UQ "] {
+            let (ddc, log) = MockDdc::new(&[(0x10, 50, 100), (0xDC, 4, 8), (0xEF, 0xB1, 0x0110)], "(vcp(10 DC(01 02 03 04 05 06 07 08) EF))");
+            let mut m = Monitor::new(Box::new(ddc), "fake".into(), None, Some(Edid { manufacturer: "AUS".into(), name: Some(name.into()), serial: None }), None);
+            m.set_skip_sleeps(true);
+            let mode = m.feature("mode").unwrap();
+            assert_eq!((m.product_line(), mode.label, m.read(&mode).unwrap().text.as_str()), (ProductLine::Gaming, "GameVisual", "User"), "{name}");
+            m.write(&mode, "fps", false).unwrap();
+            assert_eq!(log.sets(), vec![(0xDC, 7)], "{name}");
+        }
     }
 }

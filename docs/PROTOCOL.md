@@ -24,3 +24,20 @@ This file records only reverse-engineered DWC protocol details **not yet mapped 
 - `0x5F` (`HDRAdjustment`), `0x61` (`DisplayPortStream`), `0xFA` (`CustomizedSetting`), `0xF7`, `0xDD`.
 - `0xFC` (`ToggleSettings1`, ROG new-table): bits `0x01`/`0x02`/`0x04`/`0x10` are mapped in `src/protocol/catalog.rs`; unmapped low-byte bit `0x08` = Audio Mute (use standard MCCS `0x8D` instead) and higher bits vary by model.
 - Safe probing on hardware: `asusdisplay raw 0xNN`, change setting in OSD, read `0xNN` again.
+
+## Old DisplayWidget layout (ROG XG27UQ)
+
+ROG monitors made for the older "ASUS DisplayWidget" app reuse the private codes with different meanings, and `0xEF` isn't an ASUS vendor ID there.
+The mapped codes are in `old_layout_features` in `src/protocol/catalog.rs`. These are known from DisplayWidget 4.0.0.461 but left unmapped:
+
+| Code | Old layout | Current layout |
+|---|---|---|
+| `0xE9` | Key lock (0/1) | OSD timeout / transparency |
+| `0xEA` | Power indicator (0/1) | FPS counter |
+| `0xEB` | Power key lock (0/1) | OSD remote |
+| `0xF3` | Dynamic dimming (0/1) | KVM |
+| `0xF4` | USB hub (0/1) | PIP/PBP layout |
+| `0xF5` / `0xF7` | Sniper / Sniper Night Vision (not on the XG27UQ) | PIP sources / unmapped |
+| `0xE6` / `0xF2` | Listed by the XG27UQ, meaning unknown | Blue light filter / black level signal (ProArt) |
+
+Not yet confirmed on hardware: `0x95`/`0x96` (crosshair position) and `0x97`/`0x98` (timer and FPS position, shared) were only found in DisplayWidget's native code.

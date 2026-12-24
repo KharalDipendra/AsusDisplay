@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
-use super::catalog::ProductLine;
+use super::catalog::{ProductLine, bare_model};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -125,7 +125,7 @@ fn vcp_section(raw: &[u8]) -> &[u8] {
 }
 
 pub fn fallback(model: &str) -> Option<&'static str> {
-    let model = model.trim();
+    let model = bare_model(model);
     if let Some((_, caps)) = FALLBACKS.iter().find(|(n, _)| model.eq_ignore_ascii_case(n)) { return Some(caps); }
     (ProductLine::from_model(model) == ProductLine::ProArt).then(|| if model.bytes().any(|b| b == b'v' || b == b'V') { PROART } else { PROART_WITHOUT_V })
 }

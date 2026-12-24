@@ -38,7 +38,7 @@ impl WorkerState {
                 self.step_feature(index, "brightness", delta, true);
             }
             M::ExecuteHotkey { action, target_under_cursor } => self.execute_hotkey(action, target_under_cursor),
-            M::OsdOperate { index, op } => self.osd_operate(index, op),
+            M::OsdOperate { index, op } => { self.osd_operate(index, op); }
             M::CompareHold { index, active } => self.compare_hold(index, active),
             M::CommitCompareBaseline { index } => self.commit_compare_baseline(index, true),
             M::RevertCompareBaseline { index } => self.revert_compare_baseline(index),
@@ -179,6 +179,11 @@ impl WorkerState {
                 let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "blue-light" | "brightness" | "blue")).collect();
                 self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
             }
+            // Like DisplayWidget: on old-layout monitors one GamePlus item can switch another off.
+            "crosshair" | "timer" | "fps-counter" if self.monitors.get_mut(index).is_some_and(|m| m.old_layout()) => {
+                let defs: Vec<_> = self.monitors[index].features(false).into_iter().filter(|x| matches!(x.key, "crosshair" | "timer" | "fps-counter")).collect();
+                self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
+            }
             _ if f.kind == Kind::Action || (f.kind == Kind::Continuous && !force_slider_reload) => {}
             _ if f.packed => {
                 let Some(m) = self.monitors.get_mut(index) else { return };
@@ -299,10 +304,10 @@ impl WorkerState {
         if let Some((k, d)) = step { return self.step_feature(idx, k, d, true); }
         match action {
             H::EzOsdToggle => if self.ez_osd_open == Some(idx) {
-                if let Some(m) = self.monitors.get_mut(idx) { let _ = m.set_vcp(0xEB, 0); } self.ez_osd_open = None;
+                self.osd_operate(idx, 0); self.ez_osd_open = None;
             } else {
-                if let Some(prev) = self.ez_osd_open.filter(|&p| p != idx) && let Some(m) = self.monitors.get_mut(prev) { let _ = m.set_vcp(0xEB, 0); }
-                if let Some(m) = self.monitors.get_mut(idx) { let _ = m.set_vcp(0xEB, 1); } self.ez_osd_open = Some(idx);
+                if let Some(prev) = self.ez_osd_open.take() { self.osd_operate(prev, 0); }
+                if self.osd_operate(idx, 1) { self.ez_osd_open = Some(idx); }
             },
             H::ShadowBoostUp => self.nudge_enum(idx, "shadow-boost", 1, false), H::ShadowBoostDown => self.nudge_enum(idx, "shadow-boost", -1, false),
             H::CycleFpsCounter => self.nudge_enum(idx, "fps-counter", 1, true), H::CycleInput => self.nudge_enum(idx, "input", 1, true),
@@ -330,8 +335,12 @@ impl WorkerState {
         self.write_and_keep(index, key, &choices[if wrap { (pos + step).rem_euclid(len) } else { (pos + step).clamp(0, len - 1) } as usize].name, false);
     }
 
-    pub(crate) fn osd_operate(&mut self, index: usize, op: u16) {
-        if let Some(m) = self.monitors.get_mut(index) && let Err(e) = m.set_vcp(0xEB, op) { self.emit_status(format!("OSD command failed: {e}"), true); }
+    /// Sends an OSD key, only where 0xEB is the OSD remote: on old-layout monitors it is the power key lock.
+    pub(crate) fn osd_operate(&mut self, index: usize, op: u16) -> bool {
+        let Some(m) = self.monitors.get_mut(index) else { return false };
+        let res = if m.feature("osd").is_some() { m.set_vcp(0xEB, op) } else { Err("this monitor has no on-screen menu remote".into()) };
+        if let Err(e) = &res { self.emit_status(format!("OSD command failed: {e}"), true); }
+        res.is_ok()
     }
 
     fn compare_hold(&mut self, index: usize, active: bool) {
@@ -476,6 +485,29 @@ mod tests {
         let mut m = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects }), id.into(), None, Some(edid), None);
         m.set_skip_sleeps(true);
         m
+    }
+
+    #[test]
+    fn osd_keys_reach_current_monitors_but_never_an_old_layout_one() {
+        // 0xEB is the OSD remote on current monitors but the power key lock on the XG27UQ (issue #11).
+        struct Caps(FakeDdc);
+        impl Ddc for Caps {
+            fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
+            fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> { self.0.set(code, value) }
+            fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 DC(03 0B 0D 0E 11 12 13 14) EB(00 01) EF(00 01 02 03)))".into()) }
+        }
+        let values = [(0x10, 50, 100), (0xDC, 0x0E, 0x14), (0xEB, 0, 1), (0xEF, 0, 3)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+        let edid = Edid { manufacturer: "AUS".into(), name: Some("ROG XG27UQ".into()), serial: None };
+        let old = Monitor::new(Box::new(Caps(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] })), "old".into(), None, Some(edid), None);
+        let values = [(0x10, 50, 100), (0xEB, 0, 1), (0xEF, 0xB1, 0x0217)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+        let edid = Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None };
+        let current = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] }), "current".into(), None, Some(edid), None);
+        let (mut st, _rx) = worker(vec![old, current]);
+        assert!(st.osd_operate(1, 1));
+        assert_eq!(st.monitors[1].get_vcp(0xEB).unwrap().current, 1);
+        st.execute_hotkey(asusdisplay::hotkeys_config::HotkeyAction::EzOsdToggle, false);
+        assert!(!st.osd_operate(0, 1) && st.ez_osd_open.is_none());
+        assert_eq!(st.monitors[0].get_vcp(0xEB).unwrap().current, 0);
     }
 
     fn worker(monitors: Vec<Monitor>) -> (WorkerState, async_channel::Receiver<WorkerEvent>) {

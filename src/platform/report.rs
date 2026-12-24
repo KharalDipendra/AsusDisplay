@@ -10,7 +10,7 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
     let (mut out, mut cache) = (String::with_capacity(4096), HashMap::new());
     let (model, connector, id) = (mon.model.clone(), mon.connector.clone().unwrap_or_else(|| "-".into()), mon.id.clone());
     let panel = format!("{:?}{}", mon.product_line(), if mon.is_oled() { " (OLED)" } else { "" });
-    let (is_asus, is_asus_vcp, table_kind) = (mon.is_asus(), mon.is_asus_vcp(), if mon.new_table() { "new (v2)" } else { "legacy" });
+    let (is_asus, is_asus_vcp, table_kind) = (mon.is_asus(), mon.is_asus_vcp(), if mon.old_layout() { "old DisplayWidget" } else if mon.new_table() { "new (v2)" } else { "legacy" });
 
     let ff = mon.get_vcp(0xFF);
     let fw = match &ff {

@@ -14,13 +14,18 @@ vcp_consts!(
 );
 
 #[inline] fn contains_ascii_ci(h: &[u8], n: &[u8]) -> bool { !n.is_empty() && h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)) }
-#[inline] fn ascii_prefix2(s: &str) -> Option<[u8; 2]> { let b = s.trim().as_bytes(); (b.len() >= 2).then(|| [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()]) }
+/// The model name without the brand some EDIDs put in front ("ROG XG27UQ", "ASUS VG278"), so every model check sees the bare model.
+pub fn bare_model(model: &str) -> &str {
+    let m = model.trim();
+    match m.split_once(' ') { Some((p, rest)) if p.eq_ignore_ascii_case("ASUS") || p.eq_ignore_ascii_case("ROG") => rest.trim_start(), _ => m }
+}
+#[inline] fn ascii_prefix2(s: &str) -> Option<[u8; 2]> { let b = bare_model(s).as_bytes(); (b.len() >= 2).then(|| [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()]) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ProductLine { Gaming, MainStream, Portable, ProArt, Unknown }
 impl ProductLine {
     pub fn from_model(model: &str) -> ProductLine {
-        let b = model.trim().as_bytes();
+        let b = bare_model(model).as_bytes();
         if b.len() < 5 { return ProductLine::Unknown; }
         if contains_ascii_ci(b, b"_d") { return ProductLine::Gaming; }
         match [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()] {
@@ -34,18 +39,18 @@ impl ProductLine {
 }
 
 pub fn is_oled(model: &str) -> bool {
-    let b = model.trim().as_bytes();
+    let b = bare_model(model).as_bytes();
     contains_ascii_ci(b, b"mq") || (matches!(ascii_prefix2(model), Some([b'v', b'g'] | [b'p', b'g'] | [b'x', b'g'])) && matches!(b.get(6).map(u8::to_ascii_lowercase), Some(b'd' | b'w')))
 }
 pub fn is_dock(model: &str) -> bool { contains_ascii_ci(model.trim().as_bytes(), b"_d") }
-pub fn is_self_calibration(model: &str) -> bool { ["pa32dc", "pa24us", "pa32ucxr", "pa32uce", "pa27ucge"].iter().any(|&t| model.trim().eq_ignore_ascii_case(t)) }
+pub fn is_self_calibration(model: &str) -> bool { ["pa32dc", "pa24us", "pa32ucxr", "pa32uce", "pa27ucge"].iter().any(|&t| bare_model(model).eq_ignore_ascii_case(t)) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UsageTimeUnit { Hours, Minutes }
 
 pub fn usage_time_unit(model: &str) -> UsageTimeUnit {
-    if ["pa32qcv"].iter().any(|&t| model.trim().eq_ignore_ascii_case(t)) { UsageTimeUnit::Minutes } else { UsageTimeUnit::Hours }
+    if ["pa32qcv"].iter().any(|&t| bare_model(model).eq_ignore_ascii_case(t)) { UsageTimeUnit::Minutes } else { UsageTimeUnit::Hours }
 }
 
 pub fn format_usage_time(raw: u16, unit: UsageTimeUnit) -> String {
@@ -342,6 +347,39 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
         ] { push(f); }
     }
     if dock { for f in dock_features() { push(f); } }
+    out
+}
+
+/// Blue Light Filter on [`old_layout_features`] monitors.
+pub const OLD_BLUE_LIGHT: u8 = 0xF0;
+const OLD_MODES: &[Choice] = choices![(0x03, "cinema", "Cinema"), (0x0B, "scenery", "Scenery"), (0x0D, "srgb", "sRGB"), (0x0E, "user", "User"), (0x11, "racing", "Racing"), (0x12, "rts", "RTS/RPG"), (0x13, "fps", "FPS"), (0x14, "moba", "MOBA"), (0x23, "night-vision", "Night Vision")];
+const OLD_CROSSHAIRS: &[Choice] = choices![
+    (0, "off", "Off"), (6, "green-target", "Green Target Point"), (5, "red-target", "Red Target Point"), (7, "cyan-target", "Cyan Target Point"), (2, "green-dial", "Green Dial"), (1, "red-dial", "Red Dial"), (3, "red-crosshair", "Red Crosshair"),
+    (4, "green-crosshair", "Green Crosshair"), (8, "green-cross-1", "Green Cross 1"), (9, "cyan-cross-1", "Cyan Cross 1"), (10, "green-cross-2", "Green Cross 2"), (11, "cyan-cross-2", "Cyan Cross 2"),
+];
+const OLD_TIMER: &[Choice] = choices![(0, "off", "Off"), (30, "30", "30 min"), (40, "40", "40 min"), (50, "50", "50 min"), (60, "60", "60 min"), (90, "90", "90 min")];
+const OLD_SHADOW_BOOST: &[Choice] = choices![(0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (0xFF, "dynamic", "Dynamic Adjustment")];
+const OLD_GAMMA: &[Choice] = choices![(0x50, "1.8", "1.8"), (0x64, "2.0", "2.0"), (0x78, "2.2", "2.2"), (0x8C, "2.4", "2.4"), (0x96, "2.5", "2.5"), (0xA0, "2.6", "2.6")];
+
+/// 0xDC advertises the old layout's Racing, RTS/RPG and FPS values, which the current layout never uses.
+pub fn has_old_layout_modes(modes: &[u16]) -> bool { [0x11, 0x12, 0x13].iter().all(|m| modes.contains(m)) }
+
+/// ROG monitors made for the older "ASUS DisplayWidget" app (XG27UQ, issue #11). Their private codes mean different things: 0xEF is
+/// Shadow Boost, not the ASUS vendor ID, and 0xEC is the crosshair, not Reset Mode. So this replaces every private code of the
+/// normal table. Mapped from DisplayWidget 4.0.0.461; the codes left out are in docs/PROTOCOL.md.
+pub fn old_layout_features(model: &str) -> Vec<Feature> {
+    let (s, c) = (Feature::slider, Feature::choose);
+    let mut out = all_for_table(model, false);
+    out.retain(|f| !is_private(f.code) && f.code != GAMMA);
+    out.extend([
+        c("mode", "GameVisual", MODE, "Picture", OLD_MODES).mask(0x00FF), c("gamma", "Gamma", GAMMA, "Picture", OLD_GAMMA).mask(0x00FF),
+        s("blue-light", "Blue Light Filter", OLD_BLUE_LIGHT, "Picture"), c("shadow-boost", "Shadow Boost", 0xEF, "Picture", OLD_SHADOW_BOOST).need(&[3]),
+        c("ascr", "ASCR", 0xE4, "Picture", OFF_ON), s("od", "Variable OD", 0xE2, "Gaming"),
+        c("crosshair", "Crosshair", 0xEC, "GamePlus", OLD_CROSSHAIRS).need(&[6]),
+        s("crosshair-x", "Crosshair Position (Left / Right)", 0x95, "GamePlus"), s("crosshair-y", "Crosshair Position (Up / Down)", 0x96, "GamePlus"),
+        c("timer", "Timer", 0xEE, "GamePlus", OLD_TIMER).need(&[0x1E]), c("fps-counter", "FPS Counter", 0xF6, "GamePlus", FPS_COUNTER).need(&[2]),
+        s("timer-x", "Timer / FPS Position (Left / Right)", 0x97, "GamePlus"), s("timer-y", "Timer / FPS Position (Up / Down)", 0x98, "GamePlus"),
+    ]);
     out
 }
 

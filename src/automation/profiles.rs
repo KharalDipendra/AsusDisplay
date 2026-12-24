@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::{device::monitor::Monitor, platform::{config_dir, write_json}, protocol::{Result, catalog::{Feature, Kind, ProductLine}, parse_number}};
 
 const CORE_VCP_CODES: [u8; 7] = [0xDC, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A];
-const BLOCKED_VCP_CODES: [u8; 10] = [0x04, 0x05, 0x06, 0x08, 0x0A, 0xD6, 0xE2, 0xE8, 0xEB, 0xEC];
 const PIXEL_CLEANING_BIT: u16 = 0x0010;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -88,11 +87,11 @@ pub fn parse_imported_profile(json: &str, fallback_name: &str) -> Result<Monitor
 }
 
 pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> {
-    let (legacy, is_asus) = (!mon.new_table(), mon.is_asus() || mon.is_asus_vcp());
+    let is_asus = mon.is_asus() || mon.is_asus_vcp();
     let mut codes: BTreeMap<u8, Vec<Feature>> = BTreeMap::new();
     for f in mon.features(false) {
         // 0xFC holds the key locks: a profile must never lock the joystick when applied.
-        if matches!(f.kind, Kind::Action | Kind::Info) || f.force || BLOCKED_VCP_CODES.contains(&f.code) || (legacy && f.code == 0xF8) || f.code == 0xFC { continue; }
+        if matches!(f.kind, Kind::Action | Kind::Info) || f.force || mon.is_blocked(f.code) || f.code == 0xFC { continue; }
         codes.entry(f.code).or_default().push(f);
     }
     for c in CORE_VCP_CODES {
