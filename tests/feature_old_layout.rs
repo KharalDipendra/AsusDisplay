@@ -142,3 +142,33 @@ fn position_limits_are_reread_after_a_crosshair_or_fps_change() {
         assert_eq!(bus.lock().unwrap().sets.last(), Some(&(code, 5000)), "{position} after {key}");
     }
 }
+
+/// The monitor's reported limits and the furthest its own menu goes, from the reporter.
+#[test]
+fn a_dial_reaches_the_right_and_bottom_edge() {
+    for (crosshair, x, y, end_x, end_y) in [("red-dial", 3722, 2042, 3774, 2094), ("green-dial", 3722, 2042, 3774, 2094), ("green-target", 3824, 2141, 3824, 2141)] {
+        for (key, code, reported, end) in [("crosshair-x", 0x95, x, end_x), ("crosshair-y", 0x96, y, end_y)] {
+            let (mut m, bus) = xg27uq();
+            set(&mut m, "crosshair", crosshair);
+            bus.lock().unwrap().values.insert(code, Vcp { current: 100, max: reported });
+            assert_eq!(text(&mut m, key), format!("100 / {end}"), "{crosshair} {key}");
+            set(&mut m, key, &end.to_string());
+            assert_eq!(bus.lock().unwrap().sets.last(), Some(&(code, end)), "{crosshair} {key}");
+            assert_eq!(text(&mut m, key), format!("{end} / {end}"), "{crosshair} {key}");
+            let f = m.feature(key).unwrap();
+            assert!(m.write(&f, &(end + 1).to_string(), false).is_err(), "{crosshair} {key} went past the edge");
+            set(&mut m, key, "+100");
+            assert_eq!(bus.lock().unwrap().sets.last(), Some(&(code, end)), "{crosshair} {key} stepped past the edge");
+            // `raw` still shows what the monitor itself says.
+            assert_eq!(m.get_vcp(code).unwrap().max, reported);
+        }
+    }
+}
+
+#[test]
+fn slider_follows_a_crosshair_the_monitor_menu_moved_past_its_limit() {
+    let (mut m, bus) = xg27uq();
+    set(&mut m, "crosshair", "red-crosshair");
+    bus.lock().unwrap().values.insert(0x95, Vcp { current: 3790, max: 3722 });
+    assert_eq!(text(&mut m, "crosshair-x"), "3790 / 3790");
+}

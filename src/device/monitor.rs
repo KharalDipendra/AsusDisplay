@@ -197,6 +197,11 @@ impl Monitor {
         let vcp = self.read_vcp_cached(f.code, cache)?;
         let mut r = describe(f, vcp);
         if !r.unavailable {
+            if matches!(f.key, "crosshair-x" | "crosshair-y") {
+                let crosshair = self.read_vcp_cached(catalog::OLD_CROSSHAIR, cache).ok();
+                r.max = self.crosshair_max(vcp, crosshair);
+                r.text = format!("{} / {}", r.current, r.max);
+            }
             if f.code == catalog::USAGE_HOURS {
                 r.text = catalog::format_usage_time(vcp.current, self.usage_time_unit);
             } else if f.code == catalog::BRIGHTNESS {
@@ -329,18 +334,25 @@ impl Monitor {
 
     pub fn restore_compare_snapshot(&mut self, snap: &BTreeMap<u8, u16>) -> Result<()> { self.apply_vcp_batch(snap, true).map(|_| ()) }
 
+    /// The real end of a crosshair position slider: the monitor's own limit can be too low (see [`catalog::old_crosshair_extra`]),
+    /// and its menu may already have moved the crosshair past it.
+    fn crosshair_max(&self, position: Vcp, crosshair: Option<Vcp>) -> u16 {
+        position.max.saturating_add(crosshair.map_or(0, |c| catalog::old_crosshair_extra(&self.model, c.current))).max(position.current)
+    }
+
     fn slider_value(&mut self, f: &Feature, input: &str) -> Result<u16> {
         let bad = || format!("{} needs a number, got '{input}'", f.key);
-        let eff_max = |m: u16| if f.code == catalog::HUE && m == 0 { 100 } else { m };
+        let is_crosshair = matches!(f.key, "crosshair-x" | "crosshair-y");
+        let crosshair = if is_crosshair { self.shadow[usize::from(catalog::OLD_CROSSHAIR)].or_else(|| self.raw_get(catalog::OLD_CROSSHAIR).ok()) } else { None };
         if let Some((add, step)) = input.strip_prefix('+').map(|s| (true, s)).or_else(|| input.strip_prefix('-').map(|s| (false, s))) {
             let delta = parse_number(step).filter(|&n| n >= 0).ok_or_else(bad)?;
             let vcp = self.raw_get(f.code)?;
-            let cur = i64::from(vcp.current);
-            return Ok((if add { cur.saturating_add(delta) } else { cur.saturating_sub(delta) }).clamp(0, i64::from(eff_max(vcp.max))) as u16);
+            let (cur, max) = (i64::from(vcp.current), if is_crosshair { self.crosshair_max(vcp, crosshair) } else { eff_max(f, vcp.max) });
+            return Ok((if add { cur.saturating_add(delta) } else { cur.saturating_sub(delta) }).clamp(0, i64::from(max)) as u16);
         }
         let n = parse_number(input).ok_or_else(bad)?;
-        let raw_max = match self.shadow[usize::from(f.code)] { Some(v) if v.max > 0 => v.max, _ => self.raw_get(f.code)?.max };
-        let max = eff_max(raw_max);
+        let vcp = match self.shadow[usize::from(f.code)] { Some(v) if v.max > 0 => v, _ => self.raw_get(f.code)? };
+        let max = if is_crosshair { self.crosshair_max(vcp, crosshair) } else { eff_max(f, vcp.max) };
         if n < 0 || n > i64::from(max) { return Err(format!("{} goes from 0 to {max}", f.key)); }
         Ok(n as u16)
     }
@@ -423,12 +435,14 @@ fn support_reason_with(f: &Feature, is_asus_vcp: bool, is_oled: bool, caps: Opti
     None
 }
 
+fn eff_max(f: &Feature, max: u16) -> u16 { if f.code == catalog::HUE && max == 0 { 100 } else { max } }
+
 fn describe(f: &Feature, vcp: Vcp) -> Reading {
     let mut r = Reading { current: vcp.current, max: vcp.max, text: String::new(), unavailable: is_locked_vcp(f, vcp), on: None, selected: None };
     r.text = match f.kind {
         _ if r.unavailable => if matches!(f.group, "Picture" | "Color" | "Gaming" | "GamePlus" | "HDR") { "n/a in current mode" } else { "n/a" }.into(),
         Kind::Continuous if f.packed => { let p = packed_slider_part(f, vcp); (r.current, r.max) = (p.current, p.max); format!("{} / {}", p.current, p.max) }
-        Kind::Continuous => { r.max = if f.code == catalog::HUE && vcp.max == 0 { 100 } else { vcp.max }; format!("{} / {}", vcp.current, r.max) }
+        Kind::Continuous => { r.max = eff_max(f, vcp.max); format!("{} / {}", vcp.current, r.max) }
         Kind::Toggle => { let on = vcp.current & f.bit != 0; r.on = Some(on); (if on { "on" } else { "off" }).into() }
         Kind::Enum => match f.choice_for(vcp.current) {
             Some(c) => { r.selected = Some(c.name.as_ref().into()); c.label.as_ref().into() }
