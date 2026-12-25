@@ -41,3 +41,5 @@ The mapped codes are in `old_layout_features` in `src/protocol/catalog.rs`. Thes
 | `0xE6` / `0xF2` | Listed by the XG27UQ, meaning unknown | Blue light filter / black level signal (ProArt) |
 
 `0x95`/`0x96` are the crosshair position and `0x97`/`0x98` the timer and FPS position (shared), confirmed on an XG27UQ. DisplayWidget waits 300 ms after a `0xEC` or `0xF6` write, then re-reads their values and limits.
+
+The crosshair limit depends on which crosshair is on. With a Target Point on, the XG27UQ reports 3824 x 2141 and that is where it ends. With Red Dial on it reports 3722 x 2042, but its own menu goes to 3774 x 2094, so the app adds 52 for both Dials (`old_crosshair_extra`). Red / Green Crosshair haven't been measured, nor whether the monitor accepts a DDC/CI write past the limit it reports.

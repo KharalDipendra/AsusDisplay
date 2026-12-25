@@ -488,13 +488,13 @@ mod tests {
         m
     }
 
-    /// A ROG XG27UQ (issue #11). Here the crosshair's limit depends on which one is on; not yet confirmed on a real one.
+    /// A ROG XG27UQ (issue #11). Its crosshair limit depends on which one is on: with a Dial it reports 3722.
     struct OldLayoutDdc(FakeDdc);
     impl Ddc for OldLayoutDdc {
         fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
         fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> {
             self.0.set(code, value)?;
-            if code == 0xEC { self.0.values.lock().unwrap().get_mut(&0x95).unwrap().max = if value == 6 { 3840 } else { 3824 }; }
+            if code == 0xEC { self.0.values.lock().unwrap().get_mut(&0x95).unwrap().max = if matches!(value, 1 | 2) { 3722 } else { 3824 }; }
             Ok(())
         }
         fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 95 DC(03 0B 0D 0E 11 12 13 14) EB(00 01) EC(00 01 02 03 04 05 06) EF(00 01 02 03)))".into()) }
@@ -512,11 +512,13 @@ mod tests {
         let (mut st, rx) = worker(vec![old_layout_monitor()]);
         st.load_monitor(0);
         updates(&rx, 0);
-        st.write(0, "crosshair", "green-target", false);
-        let got = updates(&rx, 0);
-        assert!(got.iter().any(|f| f.key == "crosshair-x" && f.max == 3840), "slider kept the old limit");
-        st.write(0, "crosshair-x", "3840", false);
-        assert_eq!(st.monitors[0].get_vcp(0x95).unwrap().current, 3840);
+        for (crosshair, max) in [("red-dial", 3774), ("green-target", 3824)] {
+            st.write(0, "crosshair", crosshair, false);
+            let got = updates(&rx, 0);
+            assert!(got.iter().any(|f| f.key == "crosshair-x" && f.max == max), "{crosshair}: slider kept the old limit");
+            st.write(0, "crosshair-x", &max.to_string(), false);
+            assert_eq!(st.monitors[0].get_vcp(0x95).unwrap().current, max);
+        }
     }
 
     #[test]

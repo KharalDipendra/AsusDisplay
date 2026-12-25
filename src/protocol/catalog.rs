@@ -357,6 +357,10 @@ const OLD_CROSSHAIRS: &[Choice] = choices![
     (0, "off", "Off"), (6, "green-target", "Green Target Point"), (5, "red-target", "Red Target Point"), (7, "cyan-target", "Cyan Target Point"), (2, "green-dial", "Green Dial"), (1, "red-dial", "Red Dial"), (3, "red-crosshair", "Red Crosshair"),
     (4, "green-crosshair", "Green Crosshair"), (8, "green-cross-1", "Green Cross 1"), (9, "cyan-cross-1", "Cyan Cross 1"), (10, "green-cross-2", "Green Cross 2"), (11, "cyan-cross-2", "Cyan Cross 2"),
 ];
+pub const OLD_CROSSHAIR: u8 = 0xEC;
+/// How much further than its reported limit an old-layout crosshair can go. With a Dial on, the XG27UQ reports 3722 x 2042, but its own
+/// menu reaches 3774 x 2094 (issue #11, read with Red Dial). The Target Points' limit is right; the Crosshairs' hasn't been measured.
+pub fn old_crosshair_extra(model: &str, crosshair: u16) -> u16 { if model.to_ascii_uppercase().contains("XG27UQ") && matches!(crosshair, 1 | 2) { 52 } else { 0 } }
 const OLD_TIMER: &[Choice] = choices![(0, "off", "Off"), (30, "30", "30 min"), (40, "40", "40 min"), (50, "50", "50 min"), (60, "60", "60 min"), (90, "90", "90 min")];
 const OLD_SHADOW_BOOST: &[Choice] = choices![(0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (0xFF, "dynamic", "Dynamic Adjustment")];
 const OLD_GAMMA: &[Choice] = choices![(0x50, "1.8", "1.8"), (0x64, "2.0", "2.0"), (0x78, "2.2", "2.2"), (0x8C, "2.4", "2.4"), (0x96, "2.5", "2.5"), (0xA0, "2.6", "2.6")];
@@ -375,7 +379,7 @@ pub fn old_layout_features(model: &str) -> Vec<Feature> {
         c("mode", "GameVisual", MODE, "Picture", OLD_MODES).mask(0x00FF), c("gamma", "Gamma", GAMMA, "Picture", OLD_GAMMA).mask(0x00FF),
         s("blue-light", "Blue Light Filter", OLD_BLUE_LIGHT, "Picture"), c("shadow-boost", "Shadow Boost", 0xEF, "Picture", OLD_SHADOW_BOOST).need(&[3]),
         c("ascr", "ASCR", 0xE4, "Picture", OFF_ON), s("od", "Variable OD", 0xE2, "Gaming"),
-        c("crosshair", "Crosshair", 0xEC, "GamePlus", OLD_CROSSHAIRS).need(&[6]),
+        c("crosshair", "Crosshair", OLD_CROSSHAIR, "GamePlus", OLD_CROSSHAIRS).need(&[6]),
         s("crosshair-x", "Crosshair Position (Left / Right)", 0x95, "GamePlus"), s("crosshair-y", "Crosshair Position (Up / Down)", 0x96, "GamePlus"),
         c("timer", "Timer", 0xEE, "GamePlus", OLD_TIMER).need(&[0x1E]), c("fps-counter", "FPS Counter", 0xF6, "GamePlus", FPS_COUNTER).need(&[2]),
         s("timer-x", "Timer / FPS Position (Left / Right)", 0x97, "GamePlus"), s("timer-y", "Timer / FPS Position (Up / Down)", 0x98, "GamePlus"),
