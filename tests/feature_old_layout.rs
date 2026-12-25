@@ -1,5 +1,5 @@
 //! ROG XG27UQ (issue #11): made for the older "ASUS DisplayWidget" app, so its private codes mean different things.
-//! Capabilities and values are from the reporter's support report. 0xDC and 0x95-0x98 weren't in it, so their values are made up.
+//! Capabilities and values are the reporter's.
 
 use std::{collections::{BTreeSet, HashMap}, sync::{Arc, Mutex}};
 use asusdisplay::{Ddc, Edid, Monitor, Vcp, profiles::{apply_profile, capture_profile}};
@@ -7,7 +7,7 @@ use asusdisplay::{Ddc, Edid, Monitor, Vcp, profiles::{apply_profile, capture_pro
 const XG27UQ_CAPS: &str = "(prot(monitor)type(LCD)model(XG27)cmds(01 02 03 07 0C E3 F3)vcp(02 04 05 08 10 12 14(05 06 08 0B) 16 18 1A 52 60(0F 10 11 12) 62 72(50 78 96) 86(02 0B) 8A 8D(01 02) 95 96 97 98 AC AE B6 C6 C8 CC(01 02 03 04 05 06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 30 31) D6(01 04 05) DC(03 0B 0D 0E 11 12 13 14) DF E2(00 01 02 03 04 05) E4(00 01) E6(00 01) E9(00 01) EA(00 01) EB(00 01) EC(00 01 02 03 04 05 06) EE(00 1E 28 32 3C 5A) EF(00 01 02 03) F0(00 01 02 03 04) F2(01 02) F3(00 01) F4(00 01) F6(00 01 02))mswhql(1)asset_eep(40)mccs_ver(2.2))";
 const XG27UQ_VALUES: &[(u8, u16, u16)] = &[
     (0x10, 90, 100), (0x12, 80, 100), (0x14, 5, 12), (0x16, 100, 100), (0x18, 100, 100), (0x1A, 100, 100), (0x60, 0x0F, 18), (0x62, 50, 100), (0x72, 0x78, 150), (0x8A, 50, 100), (0x8D, 2, 2),
-    (0x95, 1920, 3840), (0x96, 1080, 2160), (0x97, 10, 100), (0x98, 20, 100), (0xCC, 4, 49), (0xD6, 1, 5), (0xDC, 0x0E, 0x14),
+    (0x95, 1920, 3824), (0x96, 1080, 2141), (0x97, 100, 100), (0x98, 100, 100), (0xCC, 4, 49), (0xD6, 1, 5), (0xDC, 0x0D, 0x20),
     (0xE2, 0, 5), (0xE4, 0, 1), (0xE6, 0, 1), (0xE9, 0, 1), (0xEA, 0, 1), (0xEB, 0, 1), (0xEC, 0, 6), (0xEE, 0, 90), (0xEF, 0, 3), (0xF0, 0, 4), (0xF2, 0, 2), (0xF3, 0, 1), (0xF4, 1, 1), (0xF6, 0, 2), (0xFD, 0x62, 0xFF), (0xFF, 2, 2),
 ];
 /// Every setting whose code means something else on, or is missing from, the current layout.
@@ -47,7 +47,7 @@ fn shows_what_the_reporter_was_missing() {
     let (mut m, _) = xg27uq();
     let shown: Vec<_> = m.features(false).iter().map(|f| (f.key, f.code)).collect();
     for want in OLD { assert!(shown.contains(&want), "{want:?} not in {shown:?}"); }
-    for (k, v) in [("mode", "User"), ("gamma", "2.2"), ("crosshair", "Off"), ("timer", "Off"), ("fps-counter", "Off"), ("shadow-boost", "Off"), ("crosshair-x", "1920 / 3840"), ("blue-light", "0 / 4")] { assert_eq!(text(&mut m, k), v, "{k}"); }
+    for (k, v) in [("mode", "sRGB"), ("gamma", "2.2"), ("crosshair", "Off"), ("timer", "Off"), ("fps-counter", "Off"), ("shadow-boost", "Off"), ("crosshair-x", "1920 / 3824"), ("blue-light", "0 / 4")] { assert_eq!(text(&mut m, k), v, "{k}"); }
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn writes_go_to_the_old_codes() {
     let cases = [
         ("mode", "user", 0xDC, 0x0E), ("mode", "rts", 0xDC, 0x12), ("mode", "fps", 0xDC, 0x13), ("mode", "cinema", 0xDC, 0x03), ("mode", "scenery", 0xDC, 0x0B), ("mode", "racing", 0xDC, 0x11), ("mode", "srgb", 0xDC, 0x0D), ("mode", "moba", 0xDC, 0x14),
         ("crosshair", "green-target", 0xEC, 6), ("crosshair", "off", 0xEC, 0), ("timer", "90", 0xEE, 90), ("timer", "off", 0xEE, 0), ("fps-counter", "graph", 0xF6, 2), ("crosshair-x", "+10", 0x95, 1930), ("crosshair-y", "0", 0x96, 0),
-        ("timer-x", "100", 0x97, 100), ("timer-y", "-2", 0x98, 18), ("gamma", "2.5", 0x72, 0x96), ("blue-light", "4", 0xF0, 4), ("shadow-boost", "level2", 0xEF, 2), ("ascr", "on", 0xE4, 1), ("od", "3", 0xE2, 3),
+        ("timer-x", "0", 0x97, 0), ("timer-y", "-2", 0x98, 98), ("gamma", "2.5", 0x72, 0x96), ("blue-light", "4", 0xF0, 4), ("shadow-boost", "level2", 0xEF, 2), ("ascr", "on", 0xE4, 1), ("od", "3", 0xE2, 3),
     ];
     for (key, input, code, value) in cases {
         let (mut m, bus) = xg27uq();
@@ -99,7 +99,8 @@ fn profiles_and_undo_cover_the_old_codes_only() {
     set(&mut m, "crosshair", "off");
     bus.lock().unwrap().sets.clear();
     apply_profile(&mut m, &profile).unwrap();
-    assert_eq!(bus.lock().unwrap().sets, [(0xEC, 1)]);
+    // The position is written too: a crosshair change may have moved it.
+    assert_eq!(bus.lock().unwrap().sets, [(0x95, 1920), (0x96, 1080), (0xEC, 1)]);
 }
 
 #[test]
@@ -128,4 +129,16 @@ fn position_needs_the_monitor_to_list_it() {
     let (mut m, _) = monitor("ROG XG27UQ", Some(&caps), XG27UQ_VALUES);
     let shown: Vec<_> = m.features(false).iter().map(|f| f.key).collect();
     assert!(shown.contains(&"crosshair") && !["crosshair-x", "crosshair-y", "timer-x", "timer-y"].iter().any(|k| shown.contains(k)), "{shown:?}");
+}
+
+#[test]
+fn position_limits_are_reread_after_a_crosshair_or_fps_change() {
+    for (key, value, position, code) in [("crosshair", "green-target", "crosshair-x", 0x95), ("crosshair", "red-dial", "crosshair-y", 0x96), ("fps-counter", "number", "timer-x", 0x97), ("timer", "30", "timer-y", 0x98)] {
+        let (mut m, bus) = xg27uq();
+        text(&mut m, position);
+        set(&mut m, key, value);
+        bus.lock().unwrap().values.get_mut(&code).unwrap().max = 5000;
+        set(&mut m, position, "5000");
+        assert_eq!(bus.lock().unwrap().sets.last(), Some(&(code, 5000)), "{position} after {key}");
+    }
 }

@@ -40,4 +40,4 @@ The mapped codes are in `old_layout_features` in `src/protocol/catalog.rs`. Thes
 | `0xF5` / `0xF7` | Sniper / Sniper Night Vision (not on the XG27UQ) | PIP sources / unmapped |
 | `0xE6` / `0xF2` | Listed by the XG27UQ, meaning unknown | Blue light filter / black level signal (ProArt) |
 
-Not yet confirmed on hardware: `0x95`/`0x96` (crosshair position) and `0x97`/`0x98` (timer and FPS position, shared) were only found in DisplayWidget's native code.
+`0x95`/`0x96` are the crosshair position and `0x97`/`0x98` the timer and FPS position (shared), confirmed on an XG27UQ. DisplayWidget waits 300 ms after a `0xEC` or `0xF6` write, then re-reads their values and limits.

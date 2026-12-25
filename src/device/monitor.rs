@@ -79,7 +79,9 @@ impl Monitor {
             if is_mode && !(code == catalog::PROART_PRESET && matches!(value, 0x1100 | 0x1200)) { self.shadow[idx] = Some(Vcp { current: value, max }); }
         } else {
             self.shadow[idx] = Some(Vcp { current: value, max: self.shadow[idx].map_or(0, |p| p.max) });
-            for &c in match code { catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..], _ => &[] } {
+            for &c in match code { catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..],
+                // Old layout: DisplayWidget re-reads the position and its limit after changing the crosshair, timer or FPS counter.
+                catalog::RESET_MODE => &[0x95, 0x96][..], 0xEE | 0xF6 => &[0x97, 0x98][..], _ => &[] } {
                 self.shadow[usize::from(c)] = None;
             }
         }

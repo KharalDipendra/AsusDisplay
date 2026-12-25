@@ -179,9 +179,10 @@ impl WorkerState {
                 let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "blue-light" | "brightness" | "blue")).collect();
                 self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
             }
-            // Like DisplayWidget: on old-layout monitors one GamePlus item can switch another off.
+            // Like DisplayWidget: on old-layout monitors one GamePlus item can switch another off, and positions and their limits are re-read.
             "crosshair" | "timer" | "fps-counter" if self.monitors.get_mut(index).is_some_and(|m| m.old_layout()) => {
-                let defs: Vec<_> = self.monitors[index].features(false).into_iter().filter(|x| matches!(x.key, "crosshair" | "timer" | "fps-counter")).collect();
+                thread::sleep(Duration::from_millis(300));
+                let defs: Vec<_> = self.monitors[index].features(false).into_iter().filter(|x| matches!(x.key, "crosshair" | "timer" | "fps-counter" | "crosshair-x" | "crosshair-y" | "timer-x" | "timer-y")).collect();
                 self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
             }
             _ if f.kind == Kind::Action || (f.kind == Kind::Continuous && !force_slider_reload) => {}
@@ -487,22 +488,44 @@ mod tests {
         m
     }
 
+    /// A ROG XG27UQ (issue #11). Here the crosshair's limit depends on which one is on; not yet confirmed on a real one.
+    struct OldLayoutDdc(FakeDdc);
+    impl Ddc for OldLayoutDdc {
+        fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
+        fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> {
+            self.0.set(code, value)?;
+            if code == 0xEC { self.0.values.lock().unwrap().get_mut(&0x95).unwrap().max = if value == 6 { 3840 } else { 3824 }; }
+            Ok(())
+        }
+        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 95 DC(03 0B 0D 0E 11 12 13 14) EB(00 01) EC(00 01 02 03 04 05 06) EF(00 01 02 03)))".into()) }
+    }
+    fn old_layout_monitor() -> Monitor {
+        let values = [(0x10, 50, 100), (0x95, 1920, 3824), (0xDC, 0x0D, 0x20), (0xEB, 0, 1), (0xEC, 0, 6), (0xEF, 0, 3)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+        let edid = Edid { manufacturer: "AUS".into(), name: Some("ROG XG27UQ".into()), serial: None };
+        let mut m = Monitor::new(Box::new(OldLayoutDdc(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] })), "old".into(), None, Some(edid), None);
+        m.set_skip_sleeps(true);
+        m
+    }
+
+    #[test]
+    fn crosshair_position_limit_follows_the_selected_crosshair() {
+        let (mut st, rx) = worker(vec![old_layout_monitor()]);
+        st.load_monitor(0);
+        updates(&rx, 0);
+        st.write(0, "crosshair", "green-target", false);
+        let got = updates(&rx, 0);
+        assert!(got.iter().any(|f| f.key == "crosshair-x" && f.max == 3840), "slider kept the old limit");
+        st.write(0, "crosshair-x", "3840", false);
+        assert_eq!(st.monitors[0].get_vcp(0x95).unwrap().current, 3840);
+    }
+
     #[test]
     fn osd_keys_reach_current_monitors_but_never_an_old_layout_one() {
         // 0xEB is the OSD remote on current monitors but the power key lock on the XG27UQ (issue #11).
-        struct Caps(FakeDdc);
-        impl Ddc for Caps {
-            fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
-            fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> { self.0.set(code, value) }
-            fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 DC(03 0B 0D 0E 11 12 13 14) EB(00 01) EF(00 01 02 03)))".into()) }
-        }
-        let values = [(0x10, 50, 100), (0xDC, 0x0E, 0x14), (0xEB, 0, 1), (0xEF, 0, 3)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
-        let edid = Edid { manufacturer: "AUS".into(), name: Some("ROG XG27UQ".into()), serial: None };
-        let old = Monitor::new(Box::new(Caps(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] })), "old".into(), None, Some(edid), None);
         let values = [(0x10, 50, 100), (0xEB, 0, 1), (0xEF, 0xB1, 0x0217)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
         let edid = Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None };
         let current = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] }), "current".into(), None, Some(edid), None);
-        let (mut st, _rx) = worker(vec![old, current]);
+        let (mut st, _rx) = worker(vec![old_layout_monitor(), current]);
         assert!(st.osd_operate(1, 1));
         assert_eq!(st.monitors[1].get_vcp(0xEB).unwrap().current, 1);
         st.execute_hotkey(asusdisplay::hotkeys_config::HotkeyAction::EzOsdToggle, false);
