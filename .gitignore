@@ -1,5 +1,7 @@
 target/
 dist/
+build/
+bin/
 
 # Local only: agent notes and decompiled ASUS app (ASUS copyright, monitor serials).
 CLAUDE.md

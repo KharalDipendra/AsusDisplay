@@ -1,3 +1,16 @@
+> [!WARNING]
+> **Experimental Test Branch (`AssemblyDisplay`)** — This branch contains an experimental **pure x86-64 MASM assembly** rewrite of AsusDisplay for Windows (`asm/`, `build.ps1`) built for performance testing and benchmarking. It is **not** intended for daily or production use and is Windows x86-64 only.
+>
+> For stable releases (Windows & Linux), switch back to [`main`](https://github.com/KharalDipendra/AsusDisplay/tree/main) or download from [Releases](https://github.com/KharalDipendra/AsusDisplay/releases).
+>
+> **Quick test build (Windows x64 with Visual Studio MSVC / `ml64.exe` + Windows SDK):**
+> ```powershell
+> .\build.ps1                 # ~0.37s clean build -> bin\asusdisplay-gui.exe (129.5 KB), bin\asusdisplay.exe (35.5 KB), bin\asm_bench.exe
+> .\bin\asusdisplay-gui.exe   # Direct2D + DirectWrite zero-CRT GUI
+> .\bin\asusdisplay.exe list  # Zero-CRT DDC/CI CLI
+> .\bin\asm_bench.exe         # Microbenchmark suite (0 heap allocs)
+> ```
+
 <p align="center">
   <img src="gui/assets/icon.png?v=2" width="128" alt="AsusDisplay app icon">
 </p>
