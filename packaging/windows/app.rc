@@ -1,0 +1,28 @@
+// What Windows shows for the programs: icon, version and the declarations in app.manifest. Resource 1 is also the window's icon.
+#include <winver.h>
+#include "../../src/version.h"
+
+1 ICON "../../assets/icon.ico"
+1 24 "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION ASUSDISPLAY_VERSION_COMMAS
+PRODUCTVERSION ASUSDISPLAY_VERSION_COMMAS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "AsusDisplay"
+      VALUE "FileVersion", ASUSDISPLAY_VERSION
+      VALUE "ProductName", "AsusDisplay"
+      VALUE "ProductVersion", ASUSDISPLAY_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END

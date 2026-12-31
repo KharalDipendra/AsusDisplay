@@ -95,13 +95,20 @@ bool write_atomic(const char *path, const void *data, size_t len, bool private_f
 }
 bool path_exists(const char *path) { return access(path, F_OK) == 0; }
 bool path_is_dir(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
-bool make_dirs(const char *path) {
+bool path_is_file(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISREG(st.st_mode); }
+// The first folder on the way that cannot be created has the real reason.
+static bool make_dir(const char *path, bool last, Err *err) {
+    if (mkdir(path, 0755) == 0 || (last ? path_is_dir(path) : path_exists(path))) return true;
+    return errno_fail(err);
+}
+bool make_dirs(const char *path, Err *err) {
     char p[4096];
     size_t n = strlen(path);
-    if (!n || n >= sizeof p) return false;
+    if (n >= sizeof p) return fail(err, "%s: %s (os error %d)", path, strerror(ENAMETOOLONG), ENAMETOOLONG);
     memcpy(p, path, n + 1);
-    for (char *c = p + 1; *c; c++) if (*c == '/') { *c = 0; mkdir(p, 0755); *c = '/'; }
-    return mkdir(p, 0755) == 0 || path_is_dir(path);
+    bool ok = true;
+    for (char *c = p + 1; ok && n && *c; c++) if (*c == '/') { *c = 0; ok = make_dir(p, false, err); *c = '/'; }
+    return (ok && make_dir(p, true, err)) || fail_context(err, "%s", path);
 }
 bool remove_file(const char *path) { return unlink(path) == 0; }
 bool rename_file(const char *from, const char *to) { return rename(from, to) == 0; }

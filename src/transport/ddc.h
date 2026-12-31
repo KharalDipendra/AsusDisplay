@@ -13,17 +13,18 @@ typedef struct {
 typedef struct Ddc Ddc;
 typedef struct {
     Ddc *ddc;
-    const char *id;           // "i2c-5" or "DISPLAY1"
+    const char *id;           // "/dev/i2c-5" or "\\.\DISPLAY1", which gets "#1" for the second monitor of a cloned desktop
     const char *connector;    // "DP-1"; NULL when unknown
     const char *os_name;      // what the system calls it; NULL when unknown
     Edid edid;
     bool has_edid;
 } Display;
 
-// Finds and opens every monitor that answers DDC/CI. Slow buses are probed in parallel.
+// Every monitor that may speak DDC/CI. The displays, their strings and the Ddc live in `a`; ddc_close() gives back the handles only,
+// so call it before the arena goes. A Ddc is for one thread at a time; different ones may be used side by side.
 Display *ddc_find(Arena *a, const DdcOptions *options, size_t *count);
 char *ddc_hint(Arena *a);     // what to try when none was found; NULL if there is nothing useful to say
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err);
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err);
-char *ddc_caps(Ddc *d, Arena *a, Err *err);
+char *ddc_caps(Ddc *d, Arena *a, Err *err);  // the capabilities string; NULL on error
 void ddc_close(Ddc *d);

@@ -1,0 +1,53 @@
+# ROG Swift 27-inch OLED: current code table, OLED care switches in 0xFD, HDMI and DisplayPort.
+manufacturer AUS
+name PG27AQDM
+serial R5LMQS081234
+connector DP-1
+bus 5
+adapter AMDGPU DM aux hw bus 0
+caps (prot(monitor)type(LCD)model(PG27AQDM)cmds(01 02 03 07 0C E3 F3)vcp(04 08 0B 0C 10 12 14(03 04 05 06 07 08 09 0B) 16 18 1A 60(11 12 0F 1A) 72 87 8A CC(01 02 03 04 05 06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 24 25 26 27) D6(01 05) DC(01 02 04 05 06 07 08 09 0A) E1(00 01) E2(01 02 03) E3(07 08 09 0a 0b 0c) E4(00 01 02 03 04 05) E5(00 01 02 03 04) E6 E7(00 01) E8(01 02 03 04 05 06 07 08) E9 EA(00 01 02) EB(00 01 02 03 04 05 06 07) EC(00 01) EE EF F2 F3(01 02 03) F4(00 01 02 03 04 05) F5 F6 F7 F8(00 02 04 08) F9(00 01 02 03) FA FB FC(87FF) FD(00FD) FF)mswhql(1)asset_eep(40)mccs_ver(2.5))
+
+vcp 04 0 1
+vcp 05 0 1
+vcp 08 0 1
+vcp 10 70 100
+vcp 12 80 100
+vcp 14 11 11
+vcp 16 100 100
+vcp 18 98 100
+vcp 1A 95 100
+vcp 60 15 18
+vcp 72 0x7800 0xA000
+vcp 87 50 100
+vcp 8A 50 100
+vcp C0 0x04D2 0xFFFF
+vcp CC 2 39
+vcp D6 1 5
+vcp DC 5 10
+vcp E1 0 1
+vcp E2 0 0x0103
+vcp E3 0 12
+vcp E4 0 5
+vcp E5 0 4
+vcp E6 0 4
+vcp E7 0 1
+vcp E8 1 8
+vcp E9 0x141E 0x6478
+vcp EA 0 2
+vcp EB 0 7
+vcp EC 0 1
+vcp EE 0 1
+vcp EF 177 0x0217
+vcp F2 0 1
+vcp F3 1 3
+vcp F4 0 5
+vcp F5 0x110F 0x1212
+vcp F6 0x0404 0x0A0A
+vcp F7 0 1
+vcp F8 4 8
+vcp F9 2 3
+vcp FA 0 3
+vcp FB 0x0302 0x1111
+vcp FC 16 0x87FF
+vcp FD 105 253
+vcp FF 48 107

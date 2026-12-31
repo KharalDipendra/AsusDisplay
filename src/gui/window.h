@@ -1,5 +1,6 @@
 // The app's window and everything else the desktop hands us: input, clipboard, cursors, tray icon, global shortcuts, dialogs.
-// Linux speaks the X11 protocol straight over its socket and D-Bus for the tray and dialogs. Windows uses Win32.
+// Linux speaks the Wayland or the X11 protocol straight over the display server's socket, and D-Bus for the tray and dialogs. Windows uses
+// Win32.
 // All of it belongs to the main thread, except desktop_wake().
 #pragma once
 #include "../base/base.h"
@@ -11,20 +12,22 @@ typedef enum {
     EV_NONE,            // timed out, or only woken by desktop_wake()
     EV_CLOSE,           // the window's close button, Alt+F4 or the taskbar
     EV_RESIZE,          // w, h, scale
-    EV_PAINT,           // the system lost some of the picture: present everything again
+                        // The first event after window_open() is one of these: draw everything and present it
+    EV_PAINT,           // the system lost some of the picture: present everything again. Rare: what we still have is shown again unasked
     EV_MOUSE_MOVE, EV_MOUSE_LEAVE,
     EV_MOUSE_DOWN,      // button, clicks (2 = double click)
     EV_MOUSE_UP,
-    EV_WHEEL,           // dx, dy in lines; fractions come from touchpads
+    EV_WHEEL,           // dx, dy in lines; fractions come from touchpads. Up and right are positive
     EV_KEY_DOWN,        // key, mods, repeat
     EV_KEY_UP,
     EV_TEXT,            // text typed, after the keyboard layout and dead keys
     EV_FOCUS, EV_BLUR,
     EV_STATE,           // maximized, minimized or shown changed: see window_state()
     EV_THEME,           // the system switched between light and dark
-    EV_HOTKEY,          // id from hotkey_register()
+    EV_HOTKEY,          // id from hotkey_register(); repeat while the key is held down (Linux only)
     EV_TRAY_CLICK,      // left click on the tray icon
     EV_TRAY_MENU,       // id: item chosen in the tray menu
+    EV_TRAY_SCROLL,     // the wheel over the tray icon: dy is 1 or -1 (Linux only)
     EV_DISPLAYS,        // a monitor was plugged in or removed
     EV_SLEEP, EV_RESUME,
     EV_QUIT,            // the session is ending
@@ -73,16 +76,19 @@ void window_show(Window *w);                                 // also restores it
 void window_hide(Window *w);
 void window_minimize(Window *w);
 void window_toggle_maximize(Window *w);
-void window_start_move(Window *w);                           // hands the drag to the window manager; call it on EV_MOUSE_DOWN
+// Both hand a drag to the system while the button is down, and EV_MOUSE_UP follows at once. Start a move on the first EV_MOUSE_MOVE after
+// the press, not on the press itself: otherwise the system swallows the second click of a double click. Resizing can start on the press.
+void window_start_move(Window *w);
 void window_start_resize(Window *w, Edge edge);
 void window_set_cursor(Window *w, Cursor c);
-void window_set_icon(Window *w, const u32 *argb, int width, int height);
+void window_set_maximize_button(Window *w, Rect r);          // where the app draws it, so that Windows 11 shows its snap layouts there
+void window_set_icon(Window *w, const u32 *argb, int width, int height);  // icons are 0xAARRGGBB, not premultiplied
 void *window_native(const Window *w);                        // HWND on Windows
 
-// The picture: 0xAARRGGBB, premultiplied, valid until the next EV_RESIZE. Shared with the display server where possible,
-// so drawing goes straight into the memory it reads.
+// The picture: 0xFFRRGGBB, valid until the next EV_RESIZE. Shared with the display server where possible, so drawing goes straight
+// into the memory it reads. Ask for it before drawing each frame: that waits until the last one has been read.
 u32 *window_pixels(Window *w, int *stride);                  // stride in pixels
-void window_present(Window *w, const Rect *changed, size_t count);
+void window_present(Window *w, const Rect *changed, size_t count);  // count 0 means all of it
 
 char *clipboard_get(Arena *a);                               // NULL when it holds no text
 void clipboard_set(const char *text);
@@ -90,7 +96,10 @@ void clipboard_set(const char *text);
 bool hotkey_register(int id, u8 mods, int key, Err *err);    // system-wide
 void hotkey_unregister(int id);
 
-typedef struct { int id; const char *label; bool checked, separator, disabled; } TrayItem;
+// A menu is a flat list: an item followed by deeper ones is a submenu. `mark` says how an item that can be checked looks.
+typedef enum { MARK_NONE, MARK_CHECK, MARK_RADIO } TrayMark;
+typedef struct { int id; const char *label; bool checked, separator, disabled; u8 depth, mark; } TrayItem;
+// The first line of the tooltip is its title, which screen readers also read out.
 bool tray_show(const u32 *argb, int size, const char *tooltip, const TrayItem *items, size_t count);  // call again to change it
 void tray_hide(void);
 bool notify(const char *title, const char *text);            // desktop notification

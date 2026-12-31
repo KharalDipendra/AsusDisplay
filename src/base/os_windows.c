@@ -112,14 +112,22 @@ bool path_is_dir(const char *path) {
     DWORD at = GetFileAttributesW(wide_path(path));
     return at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY;
 }
-bool make_dirs(const char *path) {
+bool path_is_file(const char *path) { return path_exists(path) && !path_is_dir(path); }
+// The first folder on the way that cannot be created has the real reason.
+static bool make_dir(const wchar_t *path, bool last, Err *err) {
+    if (CreateDirectoryW(path, NULL)) return true;
+    DWORD code = GetLastError(), at = GetFileAttributesW(path);
+    return (at != INVALID_FILE_ATTRIBUTES && (!last || at & FILE_ATTRIBUTE_DIRECTORY)) || win_fail(err, code);
+}
+bool make_dirs(const char *path, Err *err) {
     Arena t = {0};
     wchar_t *w = utf16(&t, path);
-    for (wchar_t *c = w; *c; c++)
-        if ((*c == '\\' || *c == '/') && c > w && c[-1] != ':') { wchar_t sep = *c; *c = 0; CreateDirectoryW(w, NULL); *c = sep; }
-    CreateDirectoryW(w, NULL);
+    bool ok = true;
+    for (wchar_t *c = w; ok && *c; c++)
+        if ((*c == '\\' || *c == '/') && c > w && c[-1] != ':') { wchar_t sep = *c; *c = 0; ok = make_dir(w, false, err); *c = sep; }
+    ok = ok && make_dir(w, true, err);
     arena_release(&t);
-    return path_is_dir(path);
+    return ok || fail_context(err, "%s", path);
 }
 bool remove_file(const char *path) { return DeleteFileW(wide_path(path)); }
 bool rename_file(const char *from, const char *to) {

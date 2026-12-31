@@ -1,0 +1,6 @@
+# ProArt dial, set to control the monitor menu.
+hidraw 4
+firmware 0.1.12
+uuid 1122334455667788
+mode 3
+vibration 1

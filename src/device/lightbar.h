@@ -21,6 +21,7 @@ void white_report(u8 cool, u8 warm, u8 out[LIGHTBAR_REPORT_LEN]);
 size_t lightbar_find(Hid out[LIGHTBAR_MAX]);
 void lightbar_state(Hid *h, Arena *a, LightbarState *out);
 Json *lightbar_state_json(Arena *a, const LightbarState *s);
+Json *lightbar_preset_json(Arena *a, const LightbarPreset *p);
 bool lightbar_set_white(Hid *h, u8 brightness, u16 kelvin, Err *err);
 bool lightbar_set_rgb(Hid *h, Effect e, u8 r, u8 g, u8 b, Err *err);
 bool lightbar_front_off(Hid *h, Err *err);
@@ -28,6 +29,7 @@ bool lightbar_rgb_off(Hid *h, Err *err);
 bool lightbar_apply(Hid *h, const LightbarZones *z, Err *err);
 bool lightbar_off(Hid *h, Err *err);
 
+LightbarPresets lightbar_default_presets(Arena *a);
 LightbarPresets lightbar_presets_load(Arena *a, const char *serial);  // serial may be NULL
 bool lightbar_presets_save(const char *serial, const LightbarPresets *p, Err *err);
 

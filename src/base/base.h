@@ -26,7 +26,7 @@ typedef int64_t i64;
 #define CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))
 #define PRINTF(fmt, args) __attribute__((format(gnu_printf, fmt, args)))
 #define UNUSED __attribute__((unused))
-#define ASUSDISPLAY_VERSION "1.2.2"
+#include "../version.h"
 
 // ---------------------------------------------------------------- errors
 
@@ -118,7 +118,8 @@ bool write_text(const char *path, const char *text, Err *err);
 bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err);  // temp file + rename, 0600 if private
 bool path_exists(const char *path);
 bool path_is_dir(const char *path);
-bool make_dirs(const char *path);                           // like mkdir -p
+bool path_is_file(const char *path);
+bool make_dirs(const char *path, Err *err);                 // like mkdir -p; the error starts with the path
 bool remove_file(const char *path);
 bool rename_file(const char *from, const char *to);         // replaces `to`
 char *path_join(Arena *a, const char *dir, const char *name);

@@ -1,0 +1,40 @@
+# ROG Swift 49-inch OLED whose capabilities string cannot be read: the program has it built in.
+manufacturer AUS
+name PG49WCD
+serial P1LMQS777777
+connector DP-6
+bus 12
+adapter NVIDIA i2c adapter 12 at 1:00.0
+
+vcp 04 0 1
+vcp 05 0 1
+vcp 08 0 1
+vcp 10 70 100
+vcp 12 80 100
+vcp 14 11 11
+vcp 16 100 100
+vcp 18 98 100
+vcp 1A 95 100
+vcp 60 15 26
+vcp 62 50 100
+vcp 72 120 150
+vcp 8A 50 100
+vcp 8D 2 2
+vcp CC 2 49
+vcp D6 1 5
+vcp DC 3 32
+vcp E2 0 5
+vcp E3 0 12
+vcp E4 0 1
+vcp E6 0 1
+vcp E9 0 1
+vcp EA 0 1
+vcp EB 0 1
+vcp EC 0 11
+vcp EE 30 90
+vcp EF 177 0x0217
+vcp F0 0 4
+vcp F6 0 2
+vcp FC 0 0x87FF
+vcp FD 65 253
+vcp FF 48 104

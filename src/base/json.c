@@ -92,14 +92,16 @@ static Json *parse_value(Parser *p, int depth) {
                 if (*p->p != '"') return syntax(p, "key must be a string");
                 if (!(key = parse_string(p))) return NULL;
                 skip_space(p);
-                if (*p->p++ != ':') return syntax(p, "expected `:`");
+                if (*p->p != ':') return syntax(p, "expected `:`");
+                p->p++;
             }
             Json *item = parse_value(p, depth + 1);
             if (!item) return NULL;
             if (object) json_set(j, key, item); else json_add(j, item);
             skip_space(p);
             if (*p->p == end) { p->p++; return j; }
-            if (*p->p++ != ',') return syntax(p, "expected `,` or end of list");
+            if (*p->p != ',') return syntax(p, "expected `,` or end of list");
+            p->p++;
         }
     }
     if (str_starts(p->p, "true")) { p->p += 4; return json_new_bool(p->arena, true); }
@@ -115,6 +117,7 @@ Json *json_parse(Arena *a, const char *text, Err *err) {
     if (j) return j;
     int line = 1, column = 0;
     for (const char *c = text; c < p.p && *c; c++) { column++; if (*c == '\n') { line++; column = 0; } }
+    if (*p.p) column++;  // the character it stopped at
     fail(err, "%s at line %d column %d", p.problem ? p.problem : "invalid JSON", line, column);
     return NULL;
 }
@@ -235,7 +238,7 @@ void json_write_double(Buf *b, double d) {
         return;
     }
     *strchr(sci, 'e') = 0;
-    buf_fmt(b, "%se%d", sci, exp);
+    buf_fmt(b, "%se%+d", sci, exp);
 }
 
 static void write_value(Buf *b, const Json *j, bool pretty, int depth) {

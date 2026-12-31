@@ -1,0 +1,39 @@
+# ZenScreen Touch portable monitor: battery, USB-C power in and out, orientation sensor.
+manufacturer AUS
+name MB16AHP
+serial K7LMTF055555
+connector DP-5
+bus 11
+adapter AMDGPU DM aux hw bus 3
+caps (prot(monitor)type(LCD)model(MB16AHP)cmds(01 02 03 07 0C E3 F3)vcp(02 04 05 08 10 12 14(05 06 08 0B) 16 18 1A 52 60(11 1A) 62 86(02 0B) 87 8A 8D(01 02) AA(01 02 03 04) AC AE B6 C6 C8 CC(01 02 03 04 05 06 07 08 09 0A 0C 0D) D5 D6(01 04 05) D8(0000 0100 0500 0F00) D9 DC(01 02 03 04 05 06 07 08) DF E1(00 01) E6(00 01 02 03 04) EB(00 01 02 03 04 05 06 07) EC(00 01) ED(00 01 02 03 04 05 06 07 08 09 0A 0B 0C) EF FB FF)mswhql(1)asset_eep(40)mccs_ver(2.2))
+
+vcp 04 0 1
+vcp 05 0 1
+vcp 08 0 1
+vcp 10 85 100
+vcp 12 75 100
+vcp 14 5 11
+vcp 16 100 100
+vcp 18 100 100
+vcp 1A 100 100
+vcp 60 26 26
+vcp 62 35 100
+vcp 86 2 11
+vcp 87 50 100
+vcp 8A 50 100
+vcp 8D 1 2
+vcp AA 4 4
+vcp CC 2 13
+vcp D5 76 100
+vcp D6 1 5
+vcp D8 15 15
+vcp D9 0 15
+vcp DC 4 8
+vcp E1 0 1
+vcp E6 1 4
+vcp EB 0 7
+vcp EC 0 1
+vcp ED 3 12
+vcp EF 86 0x0104
+vcp FB 0x0103 0x0B0B
+vcp FF 2 110

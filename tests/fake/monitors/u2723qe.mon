@@ -1,0 +1,34 @@
+# A monitor by another maker: the same standard codes, private codes with other meanings.
+manufacturer DEL
+name DELL U2723QE
+serial 8K2J3H3
+connector DP-7
+bus 13
+adapter NVIDIA i2c adapter 13 at 1:00.0
+caps (prot(monitor)type(LCD)model(U2723QE)cmds(01 02 03 07 0C E3 F3)vcp(02 04 05 08 10 12 14(01 04 05 06 08 09 0B 0C) 16 18 1A 52 60(1B 0F 11) AA(01 02 03 04) AC AE B2 B6 C6 C8 C9 CC(02 03 04 06 09 0A 0D 0E) D6(01 04 05) DC(00 03 05) DF E0 E1 E2(00 1D 02 04 0E 12 14 23 24 27) F0(00 05 06 0A 0C 31 32 34 36) F1 F2 FD)mswhql(1)asset_eep(40)mccs_ver(2.1))
+
+vcp 10 75 100
+vcp 12 75 100
+vcp 14 5 12
+vcp 16 100 100
+vcp 18 100 100
+vcp 1A 100 100
+vcp 60 15 27
+vcp AA 1 255
+vcp AC 0x0D5D 0xFFFF
+vcp AE 0x1770 0xFFFF
+vcp B2 1 8
+vcp B6 3 5
+vcp C6 0x4534 0xFFFF
+vcp C8 9 0xFFFF
+vcp CC 2 255
+vcp D6 1 5
+vcp DC 0 255
+vcp DF 0x0201 0xFFFF
+vcp E0 0 255
+vcp E1 0 1
+vcp E2 0 39
+vcp F0 0 54
+vcp F1 1 255
+vcp F2 0 255
+vcp FD 99 0xFFFF

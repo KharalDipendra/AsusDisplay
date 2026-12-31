@@ -12,7 +12,8 @@ typedef struct {
     size_t rule_count;
 } AppSync;
 typedef struct { const char *name, *process; } InstalledApp;
-typedef struct { const char *foreground, *monitor; StrList processes; } RunningApps;  // monitor: id the foreground window is on
+// `monitor` is the one the foreground window is on: its connector on Linux, "\\.\DISPLAY1" on Windows. NULL when unknown.
+typedef struct { const char *foreground, *monitor; StrList processes; } RunningApps;
 
 AppSync appsync_load(Arena *a);
 bool appsync_save(const AppSync *c, Err *err);

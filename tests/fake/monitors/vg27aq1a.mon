@@ -1,0 +1,49 @@
+# TUF Gaming 27-inch LCD: legacy code table, HDR in 0xF8, ASCR and overdrive.
+manufacturer AUS
+name VG27AQ1A
+serial M4LMQS112233
+connector HDMI-A-2
+bus 9
+adapter NVIDIA i2c adapter 9 at 1:00.0
+caps (prot(monitor)type(LCD)model(VG27AQ1A)cmds(01 02 03 07 0C E3 F3)vcp(02 04 05 08 10 12 14(05 06 08 0B) 16 18 1A 52 60(0F 11 12) 62 72(50 64 78 8C A0) 86(02 0B) 87 8A 8D(01 02) AC AE B2 B6 C6 C8 CC(01 02 03 04 05 06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 30 31) D6(01 04 05) DC(01 02 04 05 06 07 08) DF E0(00 01 02 03 04 05) E1(00 01) E3(00 01 02 03 04 05 06) E4(00 01 02 03 04 05) E5(00 01 02 03) E6(00 01 02 03 04) E7(00 01) E8(01 02 03 04) EA(00 01 02) EB(00 01 02 03 04 05 06 07) EC(00 01) EE(00 01) EF F8 FF)mswhql(1)asset_eep(40)mccs_ver(2.2))
+
+vcp 04 0 1
+vcp 05 0 1
+vcp 08 0 1
+vcp 10 70 100
+vcp 12 80 100
+vcp 14 11 11
+vcp 16 100 100
+vcp 18 98 100
+vcp 1A 95 100
+vcp 60 17 18
+vcp 62 50 100
+vcp 72 0x7800 0xA000
+vcp 86 2 11
+vcp 87 60 100
+vcp 8A 50 100
+vcp 8D 2 2
+vcp AC 1 0xFFFF
+vcp AE 0x4074 0xFFFF
+vcp B6 3 5
+vcp C6 90 0xFFFF
+vcp C8 9 0xFFFF
+vcp CC 2 49
+vcp D6 1 5
+vcp DC 5 9
+vcp DF 0x0202 0xFFFF
+vcp E0 3 5
+vcp E1 0 1
+vcp E3 1 6
+vcp E4 0 5
+vcp E5 0 3
+vcp E6 0 4
+vcp E7 0 1
+vcp E8 1 4
+vcp EA 1 2
+vcp EB 0 7
+vcp EC 0 1
+vcp EE 0 1
+vcp EF 102 0x0109
+vcp F8 0 0x0103
+vcp FF 5 8

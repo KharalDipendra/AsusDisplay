@@ -1,0 +1,13 @@
+# A monitor that tells neither its name nor a serial number, on an adapter without a connector: found by asking the bus.
+manufacturer XYZ
+connector none
+bus 14
+adapter nouveau-0000:01:00.0-disp-14
+edid i2c
+caps (prot(monitor)type(LCD)vcp(10 12 60(01 03 11) 62 D6(01 05))mccs_ver(2.0))
+
+vcp 10 33 100
+vcp 12 50 100
+vcp 60 17 17
+vcp 62 12 63
+vcp D6 1 5

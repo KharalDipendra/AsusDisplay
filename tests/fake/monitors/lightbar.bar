@@ -1,0 +1,8 @@
+# The light bar on the back of an ASUS monitor: front light at about 60 %, back light breathing in rose.
+hidraw 3
+serial LB24A0001
+model XG27AQDMG
+firmware LB_V1.07
+overpower 0
+white 60 47
+rgb 2 235 111 146

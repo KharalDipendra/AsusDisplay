@@ -25,12 +25,13 @@ bool hid_caps_match(const HidFilter *f, u16 page, u16 usage, u16 output_len, u16
 // HID_ID and HID_UNIQ lines of a hidraw uevent file. False if it is another device.
 bool hid_parse_uevent(const char *text, u16 vid, u16 pid, char serial[128]);
 
-size_t hid_find(const HidFilter *f, Hid *out, size_t max);  // opens what it returns
+size_t hid_find(const HidFilter *f, Hid *out, size_t max);  // opens what it returns; devices it may not open are left out
 void hid_close(Hid *h);
 bool hid_write(Hid *h, const u8 *report, size_t len, Err *err);
 bool hid_set_output(Hid *h, const u8 *report, size_t len, Err *err);  // through the control pipe
 void hid_flush(Hid *h);                                     // drops input that is already waiting
-int hid_read(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err);  // bytes read, 0 on timeout, -1 on error
+// Bytes read, -1 on error, 0 when nothing came in time (`err` then says that too). A timeout of 0 only looks.
+int hid_read(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err);
 bool hid_read_exact(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err);
 bool hid_set_feature(Hid *h, const u8 *report, size_t len, Err *err);
 bool hid_get_feature(Hid *h, u8 *report, size_t len, Err *err);
