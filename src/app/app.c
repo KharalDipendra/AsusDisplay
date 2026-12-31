@@ -4,6 +4,7 @@
 #include "base/buf.h"
 #include "base/clock.h"
 #include "base/text.h"
+#include "desktop/overlay.h"
 #include "desktop/window.h"
 
 // ---- talking to the worker and to the person

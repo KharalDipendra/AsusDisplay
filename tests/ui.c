@@ -57,17 +57,17 @@ static void show(void (*what)(void)) {
     run();
 }
 
-static void send(Event e) {
+static void send(DesktopEvent e) {
     ui_event(&e);
 }
 static void move(int x, int y) {
-    send((Event){.kind = EV_MOUSE_MOVE, .x = x, .y = y});
+    send((DesktopEvent){.kind = EV_MOUSE_MOVE, .mouse = {.x = x, .y = y}});
 }
 static void down(int x, int y, int clicks) {
-    send((Event){.kind = EV_MOUSE_DOWN, .button = MOUSE_LEFT, .x = x, .y = y, .clicks = clicks});
+    send((DesktopEvent){.kind = EV_MOUSE_DOWN, .mouse = {x, y, MOUSE_LEFT, clicks}});
 }
 static void up(int x, int y) {
-    send((Event){.kind = EV_MOUSE_UP, .button = MOUSE_LEFT, .x = x, .y = y, .clicks = 1});
+    send((DesktopEvent){.kind = EV_MOUSE_UP, .mouse = {x, y, MOUSE_LEFT, 1}});
 }
 static void click(int x, int y) {
     down(x, y, 1);
@@ -76,15 +76,15 @@ static void click(int x, int y) {
 }
 static void wheel(int x, int y, float dy, u8 mods) {
     move(x, y);
-    send((Event){.kind = EV_WHEEL, .dy = dy, .mods = mods});
+    send((DesktopEvent){.kind = EV_WHEEL, .wheel = {.x = x, .y = y, .dy = dy, .mods = mods}});
     run();
 }
 static void key(int code, u8 mods) {
-    send((Event){.kind = EV_KEY_DOWN, .key = code, .mods = mods});
+    send((DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = code, .mods = mods}});
     run();
 }
 static void type(const char *text) {
-    Event e = {.kind = EV_TEXT};
+    DesktopEvent e = {.kind = EV_TEXT};
     copy_text(e.text, sizeof e.text, text);
     send(e);
     run();
@@ -546,15 +546,15 @@ static void test_random_events(void) {
         switch (rand() % 9) {
         case 0: down(x, y, 1 + rand() % 3); break;
         case 1: up(x, y); break;
-        case 2: send((Event){.kind = EV_WHEEL, .dy = (float)(rand() % 7 - 3)}); break;
+        case 2: send((DesktopEvent){.kind = EV_WHEEL, .wheel.dy = (float)(rand() % 7 - 3)}); break;
         case 3:
         case 4:
-            send((Event){.kind = EV_KEY_DOWN,
-                         .key = keys[(size_t)rand() % COUNT(keys)],
-                         .mods = (u8)(rand() % 3 ? 0 : rand() % 8)});
+            send((DesktopEvent){.kind = EV_KEY_DOWN,
+                                .key = {.code = keys[(size_t)rand() % COUNT(keys)],
+                                        .mods = (u8)(rand() % 3 ? 0 : rand() % 8)}});
             break;
-        case 5: send((Event){.kind = EV_TEXT, .text = "é日"}); break;
-        case 6: send((Event){.kind = rand() % 2 ? EV_MOUSE_LEAVE : EV_BLUR}); break;
+        case 5: send((DesktopEvent){.kind = EV_TEXT, .text = "é日"}); break;
+        case 6: send((DesktopEvent){.kind = rand() % 2 ? EV_MOUSE_LEAVE : EV_BLUR}); break;
         default: move(x, y);
         }
         if (rand() % 3 == 0) run();
@@ -566,17 +566,17 @@ static void test_random_events(void) {
 // after them.
 static void test_event_queue(void) {
     static EventQueue q;
-    Event e;
+    DesktopEvent e;
     for (int i = 0; i < 1000; i++) {
-        queue_push(&q, (Event){.kind = EV_WHEEL, .dy = 0.25f});
-        queue_push(&q, (Event){.kind = EV_STATE});
+        queue_push(&q, (DesktopEvent){.kind = EV_WHEEL, .wheel.dy = 0.25f});
+        queue_push(&q, (DesktopEvent){.kind = EV_STATE});
     }
-    queue_push(&q, (Event){.kind = EV_MOUSE_UP});
-    queue_push(&q, (Event){.kind = EV_QUIT});
+    queue_push(&q, (DesktopEvent){.kind = EV_MOUSE_UP});
+    queue_push(&q, (DesktopEvent){.kind = EV_QUIT});
     CHECK(queue_have(&q, EV_MOUSE_UP) && queue_have(&q, EV_QUIT));
     float turned = 0;
     while (queue_pop(&q, &e))
-        if (e.kind == EV_WHEEL) turned += e.dy;
+        if (e.kind == EV_WHEEL) turned += e.wheel.dy;
     CHECK(turned == 250);
 }
 

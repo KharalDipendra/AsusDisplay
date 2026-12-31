@@ -46,7 +46,7 @@ def check_versions():
         return
     version = match[1]
     numbers = ",".join((version.split("-")[0].split(".") + ["0"])[:4])
-    check(f"#define ASUSDISPLAY_VERSION_COMMAS {numbers}\n" in header, f"src/version.h: ASUSDISPLAY_VERSION_COMMAS is not {numbers}")
+    check(f"#define ASUSDISPLAY_VERSION_COMMAS {numbers.replace(',', ', ')}\n" in header, f"src/version.h: ASUSDISPLAY_VERSION_COMMAS is not {numbers}")
     check(f"\npkgver={version}\n" in read("packaging/aur/PKGBUILD"), f"packaging/aur/PKGBUILD: pkgver is not {version}")
     readme = read("README.md")
     for text in (f"v{version}", f"AsusDisplay-{version}-Setup-x86_64.exe", f"asusdisplay_{version}_amd64.deb"):

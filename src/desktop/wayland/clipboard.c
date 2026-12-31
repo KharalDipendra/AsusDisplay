@@ -1,5 +1,8 @@
-// The clipboard under Wayland: whoever copied last is asked to write the text into a pipe. We do
-// both sides.
+// The clipboard: whoever copied last is asked to write the text into a pipe. We do both sides.
+//
+// What was copied elsewhere is announced as an "offer" that lists the forms it comes in; then an
+// event says whether the offer is the clipboard or something that is being dragged. What we copy is
+// a "source", which the compositor asks for the text whenever someone pastes.
 #include "wayland.h"
 #include "base/buf.h"
 #include "base/text.h"
@@ -13,33 +16,23 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { WAIT_MS = 1000 };
-
 // What text is called, the best first.
 static const char *const TEXT_TYPES[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain",
                                          "TEXT", "STRING"};
 enum { NOT_TEXT = COUNT(TEXT_TYPES) };
 
-static char *owned; // our text while we own the clipboard
-static u32 source;
-
-typedef struct {
-    u32 id;
-    size_t type;
-} Offer;                         // type: place in TEXT_TYPES
-static Offer current, announced; // on the clipboard; and one whose use is not known yet
-
-// ---- giving
-
-// Waits, so that a pipe that nobody reads from cannot hold us up for ever.
+// Waits, but not for ever when nobody is at the other end of a pipe.
 static bool pipe_ready(int fd, short events) {
+    enum { PATIENCE_MS = 1000 };
     struct pollfd p = {.fd = fd, .events = events};
     int n;
     do
-        n = poll(&p, 1, WAIT_MS);
+        n = poll(&p, 1, PATIENCE_MS);
     while (n < 0 && errno == EINTR);
     return n > 0;
 }
+
+// ---- giving
 
 static void write_all(int fd, const char *text, size_t len) {
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -54,123 +47,137 @@ static void write_all(int fd, const char *text, size_t len) {
 
 // Writing to a pipe that the reader has closed raises SIGPIPE, which would end the program. It is
 // held back meanwhile and taken away.
-static void give_text(int fd) {
-    sigset_t pipe_only, before, waiting;
-    sigemptyset(&pipe_only);
-    sigaddset(&pipe_only, SIGPIPE);
+static void write_without_sigpipe(int fd, const char *text) {
+    sigset_t sigpipe, before, waiting;
+    sigemptyset(&sigpipe);
+    sigaddset(&sigpipe, SIGPIPE);
     sigpending(&waiting);
-    pthread_sigmask(SIG_BLOCK, &pipe_only, &before);
-    if (owned) write_all(fd, owned, strlen(owned));
-    while (!sigismember(&waiting, SIGPIPE)
-           && sigtimedwait(&pipe_only, NULL, &(struct timespec){0}) < 0 && errno == EINTR) {
+    pthread_sigmask(SIG_BLOCK, &sigpipe, &before);
+    write_all(fd, text, strlen(text));
+    if (!sigismember(&waiting, SIGPIPE)) {
+        const struct timespec at_once = {0};
+        while (sigtimedwait(&sigpipe, NULL, &at_once) < 0 && errno == EINTR) {
+        }
     }
     pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
 static void drop_source(void) {
-    if (source) wl_call(source, SOURCE_DESTROY);
-    source = 0;
-    free(owned);
-    owned = NULL;
+    Clipboard *c = &wayland.clipboard;
+    if (c->source) wl_data_source_destroy(c->source);
+    c->source = 0;
+    free(c->owned);
+    c->owned = NULL;
 }
 
-static void source_event(WlEvent *e) {
-    enum { SEND = 1, CANCELLED = 2 };
-    if (e->code == SEND) {
-        int fd = wl_take_fd();
+// Someone pastes our text, or copied something else.
+static void source_event(Event *e) {
+    Clipboard *c = &wayland.clipboard;
+    if (e->opcode == WL_DATA_SOURCE_SEND) {
+        int fd = event_take_fd();
         if (fd < 0) return;
-        if (e->object == source) give_text(fd);
+        if (e->object == c->source && c->owned) write_without_sigpipe(fd, c->owned);
         close(fd);
-    } else if (e->code == CANCELLED && e->object == source) { // someone else copied something
+    } else if (e->opcode == WL_DATA_SOURCE_CANCELLED && e->object == c->source) {
         drop_source();
     }
 }
 
-void wl_clipboard_set(const char *text) {
+void wayland_clipboard_set(const char *text) {
+    Clipboard *c = &wayland.clipboard;
     drop_source();
-    owned = strdup(text);
-    if (!wl.data_device) return; // at least for ourselves
-    source = wl_new(WL_DATA_SOURCE);
-    wl_call(wl.data_manager, DATA_MANAGER_CREATE_SOURCE, source);
-    for (size_t i = 0; i < COUNT(TEXT_TYPES); i++) {
-        wl_begin(source, SOURCE_OFFER);
-        wl_put_text(TEXT_TYPES[i]);
-        wl_end();
-    }
-    wl_call(wl.data_device, DEVICE_SET_SELECTION, source, wl_serials().key_or_button);
-    wl_flush();
+    c->owned = strdup(text);
+    // Then it is at least there for ourselves.
+    if (!c->device) return;
+    c->source = wl_data_device_manager_create_data_source(wayland.globals.data_device_manager);
+    for (size_t i = 0; i < COUNT(TEXT_TYPES); i++)
+        wl_data_source_offer(c->source, TEXT_TYPES[i]);
+    wl_data_device_set_selection(c->device, c->source, wayland.input_serial);
+    wayland_flush();
 }
 
 // ---- receiving
 
-static void drop_offer(Offer *o) {
-    if (o->id) wl_call(o->id, OFFER_DESTROY);
-    *o = (Offer){.type = NOT_TEXT};
+static void drop_offer(ClipboardOffer *offer) {
+    if (offer->id) wl_data_offer_destroy(offer->id);
+    *offer = (ClipboardOffer){.type = NOT_TEXT};
 }
 
-static void device_event(WlEvent *e) {
-    enum {
-        OFFER = 0,
-        LEAVE = 2,
-        DROP = 4,
-        SELECTION = 5
-    }; // the others are about something being dragged over the window
-    if (e->code == OFFER) {
-        drop_offer(&announced);
-        announced.id = wl_u32(e);
-    } else if (e->code == LEAVE || e->code == DROP) {
-        drop_offer(&announced);
-    } else if (e->code == SELECTION) {
-        drop_offer(&current);
-        if (wl_u32(e) != announced.id) return;
-        current = announced;
-        announced = (Offer){.type = NOT_TEXT};
+static void device_event(Event *e) {
+    Clipboard *c = &wayland.clipboard;
+    switch (e->opcode) {
+    case WL_DATA_DEVICE_DATA_OFFER:
+        drop_offer(&c->announced);
+        c->announced.id = event_uint(e);
+        break;
+    // It was about something that was dragged over the window.
+    case WL_DATA_DEVICE_LEAVE:
+    case WL_DATA_DEVICE_DROP: drop_offer(&c->announced); break;
+    case WL_DATA_DEVICE_SELECTION:
+        drop_offer(&c->current);
+        if (event_uint(e) != c->announced.id) return;
+        c->current = c->announced;
+        c->announced = (ClipboardOffer){.type = NOT_TEXT};
+        break;
+    default: break;
     }
 }
 
-static void offer_event(WlEvent *e) {
-    enum { OFFER = 0 };
-    if (e->code != OFFER || e->object != announced.id) return;
-    const char *type = wl_text(e);
-    for (size_t i = 0; i < announced.type; i++)
-        if (str_eq(type, TEXT_TYPES[i])) announced.type = i;
+static void offer_event(Event *e) {
+    ClipboardOffer *offer = &wayland.clipboard.announced;
+    if (e->opcode != WL_DATA_OFFER_OFFER || e->object != offer->id) return;
+    const char *type = event_string(e);
+    for (size_t i = 0; i < offer->type; i++)
+        if (str_eq(type, TEXT_TYPES[i])) offer->type = i;
 }
 
-void wl_clipboard_event(WlEvent *e) {
-    if (e->kind == WL_DATA_SOURCE) source_event(e);
-    if (e->kind == WL_DATA_DEVICE) device_event(e);
-    if (e->kind == WL_DATA_OFFER) offer_event(e);
-}
-
-char *wl_clipboard_get(Arena *a) {
+// NULL when it takes too long or is too much.
+static char *read_all(Arena *a, int fd) {
     enum { MOST = 64 << 20 };
-    wl_handle_events();
-    if (owned) return str_dup(a, owned);
-    int ends[2];
-    if (!current.id || current.type == NOT_TEXT || pipe2(ends, O_CLOEXEC)) return NULL;
-    wl_begin(current.id, OFFER_RECEIVE);
-    wl_put_text(TEXT_TYPES[current.type]);
-    wl_put_fd(ends[1]);
-    wl_end();
-    wl_flush();
-    close(ends[1]);
     Buf text = {.arena = a};
-    bool complete = false;
-    while (text.len < MOST && pipe_ready(ends[0], POLLIN)) {
+    while (text.len < MOST && pipe_ready(fd, POLLIN)) {
         char part[16384];
-        ssize_t n = read(ends[0], part, sizeof part);
+        ssize_t n = read(fd, part, sizeof part);
         if (n < 0 && errno == EINTR) continue;
-        complete = n == 0;
-        if (n <= 0) break;
+        if (n < 0) return NULL;
+        if (n == 0) return utf8_clean(a, (const u8 *)buf_str(&text), text.len);
         buf_putn(&text, part, (size_t)n);
     }
-    close(ends[0]);
-    return complete ? utf8_clean(a, (const u8 *)buf_str(&text), text.len) : NULL;
+    return NULL;
 }
 
-void wl_clipboard_stop(void) {
-    free(owned);
-    owned = NULL;
-    source = 0;
-    current = announced = (Offer){.type = NOT_TEXT};
+char *wayland_clipboard_get(Arena *a) {
+    const Clipboard *c = &wayland.clipboard;
+    wayland_handle_events();
+    if (c->owned) return str_dup(a, c->owned);
+    int ends[2];
+    if (!c->current.id || c->current.type == NOT_TEXT || pipe2(ends, O_CLOEXEC)) return NULL;
+    wl_data_offer_receive(c->current.id, TEXT_TYPES[c->current.type], ends[1]);
+    wayland_flush();
+    // The end that the other program writes to has to be the only one.
+    close(ends[1]);
+    char *text = read_all(a, ends[0]);
+    close(ends[0]);
+    return text;
+}
+
+// ---- the rest
+
+void wayland_clipboard_event(Event *e) {
+    if (e->interface == WL_DATA_SOURCE) source_event(e);
+    if (e->interface == WL_DATA_DEVICE) device_event(e);
+    if (e->interface == WL_DATA_OFFER) offer_event(e);
+}
+
+void wayland_clipboard_start(void) {
+    const Globals *g = &wayland.globals;
+    Clipboard *c = &wayland.clipboard;
+    c->current = c->announced = (ClipboardOffer){.type = NOT_TEXT};
+    if (g->data_device_manager && g->seat)
+        c->device = wl_data_device_manager_get_data_device(g->data_device_manager, g->seat);
+}
+
+void wayland_clipboard_stop(void) {
+    free(wayland.clipboard.owned);
+    wayland.clipboard = (Clipboard){0};
 }

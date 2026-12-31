@@ -1,0 +1,16 @@
+// Windows on top of everything that let every click through and need no attention. Only Windows has
+// them; on Linux these functions do nothing.
+#pragma once
+#include "window.h"
+#include "base/types.h"
+
+typedef struct {
+    u32 background, border, text; // 0xRRGGBB
+} BadgeColors;
+
+// A number in the lower left corner of a screen, for two seconds. `screen` is the part of the
+// desktop that the taskbar leaves free.
+void overlay_identify(Rect screen, int number, BadgeColors colors);
+
+// Darkens a screen, except for the window in use. NULL ends it.
+void overlay_target_mode(const Rect *screen);

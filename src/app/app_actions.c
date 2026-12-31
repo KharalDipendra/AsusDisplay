@@ -4,6 +4,7 @@
 #include "base/error.h"
 #include "base/number.h"
 #include "base/text.h"
+#include "desktop/overlay.h"
 #include "desktop/window.h"
 #include <stdio.h>
 
@@ -30,7 +31,11 @@ void app_select_monitor(App *a, size_t monitor) {
 }
 
 void app_identify(App *a) {
-    overlay_identify(a->os_displays, a->os_display_count);
+    const BadgeColors colors = {palette->surface, palette->accent, palette->text};
+    for (size_t i = 0; i < a->os_display_count; i++) {
+        const ScreenRect *s = &a->os_displays[i].work_area;
+        overlay_identify((Rect){s->x, s->y, s->w, s->h}, (int)i + 1, colors);
+    }
 }
 
 // ---- writing a setting

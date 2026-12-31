@@ -1,175 +1,239 @@
-// A small X11 client: it writes requests to the display server's socket and reads replies and
-// events back.
+// Everything that we know about the X server, and what the files in this folder call of each other.
 //
-// A request is an opcode, one byte of detail and a list of 32-bit words, just as the protocol
-// documents lay them out. Requests are buffered; x11_flush() or anything that waits sends them.
-// Only for little-endian machines, which is all we run on. The connection belongs to one thread.
-// Another part of the program that needs its own can open a second one.
+//   protocol.h, connection.c    the socket: requests out, replies and events in
+//   open.c                      finding the server and signing on
+//   requests.h, requests.c      the core protocol's requests
+//   x11.c                       start and stop, and which file an event is for
+//   window.c, window_hints.c    the window, and what the window manager is told about it
+//   picture.c                   the window's pixels
+//   keyboard.c, keymap.c        keys, and the layout as the server sends it
+//   pointer.c, xinput2.c        the mouse, and smooth scrolling
+//   cursor.c                    the pointer's shape
+//   clipboard.c, shortcuts.c, settings.c
 #pragma once
+#include "base/buf.h"
 #include "base/error.h"
-#include <string.h>
+#include "../keyboard.h"
+#include "../wire_linux.h"
+#include "backend.h"
+#include "requests.h"
+
+// ---- atoms
+
+#define X11_ATOMS(X)                                                 \
+    X(A_UTF8_STRING, "UTF8_STRING")                                  \
+    X(A_WM_PROTOCOLS, "WM_PROTOCOLS")                                \
+    X(A_WM_DELETE_WINDOW, "WM_DELETE_WINDOW")                        \
+    X(A_WM_CHANGE_STATE, "WM_CHANGE_STATE")                          \
+    X(A_NET_WM_PING, "_NET_WM_PING")                                 \
+    X(A_NET_WM_SYNC_REQUEST, "_NET_WM_SYNC_REQUEST")                 \
+    X(A_NET_WM_SYNC_REQUEST_COUNTER, "_NET_WM_SYNC_REQUEST_COUNTER") \
+    X(A_NET_WM_NAME, "_NET_WM_NAME")                                 \
+    X(A_NET_WM_PID, "_NET_WM_PID")                                   \
+    X(A_NET_WM_ICON, "_NET_WM_ICON")                                 \
+    X(A_NET_WM_WINDOW_TYPE, "_NET_WM_WINDOW_TYPE")                   \
+    X(A_NET_WM_WINDOW_TYPE_NORMAL, "_NET_WM_WINDOW_TYPE_NORMAL")     \
+    X(A_NET_WM_STATE, "_NET_WM_STATE")                               \
+    X(A_NET_WM_STATE_MAXIMIZED_VERT, "_NET_WM_STATE_MAXIMIZED_VERT") \
+    X(A_NET_WM_STATE_MAXIMIZED_HORZ, "_NET_WM_STATE_MAXIMIZED_HORZ") \
+    X(A_NET_WM_STATE_HIDDEN, "_NET_WM_STATE_HIDDEN")                 \
+    X(A_NET_WM_MOVERESIZE, "_NET_WM_MOVERESIZE")                     \
+    X(A_NET_ACTIVE_WINDOW, "_NET_ACTIVE_WINDOW")                     \
+    X(A_NET_STARTUP_ID, "_NET_STARTUP_ID")                           \
+    X(A_NET_STARTUP_INFO_BEGIN, "_NET_STARTUP_INFO_BEGIN")           \
+    X(A_NET_STARTUP_INFO, "_NET_STARTUP_INFO")                       \
+    X(A_MOTIF_WM_HINTS, "_MOTIF_WM_HINTS")                           \
+    X(A_XSETTINGS_SELECTION, "_XSETTINGS_S0")                        \
+    X(A_XSETTINGS_SETTINGS, "_XSETTINGS_SETTINGS")                   \
+    X(A_MANAGER, "MANAGER")                                          \
+    X(A_CLIPBOARD, "CLIPBOARD")                                      \
+    X(A_TARGETS, "TARGETS")                                          \
+    X(A_TIMESTAMP, "TIMESTAMP")                                      \
+    X(A_INCR, "INCR")                                                \
+    X(A_TEXT, "TEXT")                                                \
+    X(A_TEXT_PLAIN, "text/plain")                                    \
+    X(A_TEXT_PLAIN_UTF8, "text/plain;charset=utf-8")                 \
+    X(A_CLIP_DATA, "ASUSDISPLAY_CLIPBOARD")
+#define X11_ATOM_INDEX(index, name) index,
+typedef enum { X11_ATOMS(X11_ATOM_INDEX) X11_ATOM_COUNT } X11AtomIndex;
+
+// ---- state
 
 typedef struct {
-    u8 *ptr;
-    size_t start, end, cap;
-} X11Bytes; // a queue of bytes: data is ptr[start..end]
-typedef struct {
-    u8 major, event, error;
-} X11Extension; // request opcode, first event code, first error code
+    u32 root, root_visual;
+    int width, height;
+    // 24 bits with 8 for each colour, or 0.
+    u32 rgb_visual;
+    // The same with transparency, or 0.
+    u32 argb_visual;
+} XScreen;
 
 typedef struct {
-    int fd;     // -1 when closed. Poll it for reading, after x11_flush()
-    bool dead;  // the server hung up; every call is harmless from then on
-    bool local; // a Unix socket, so shared memory and file descriptors may work
-    u32 root, root_visual, root_colormap;
-    int root_depth, root_width, root_height, screen;
-    u32 argb_visual; // 32-bit visual with alpha, or 0
-    u32 rgb_visual;  // 24-bit visual with 8 bits a colour, or 0
-    u8 min_keycode, max_keycode;
-    size_t max_request; // bytes
-    // Private from here on.
-    u32 id_base, id_mask, id_count;
-    u32 sent, seen; // number of the last request sent, and of the last one known done
-    u32 error_seq;
-    u8 error_code;
-    int out_fd; // travels with the next flush
-    size_t out_len;
-    X11Bytes in, held, reply, event;
-    u8 out[16 * 1024];
+    Keymap map;
+    // The new layout isn't loaded yet.
+    bool layout_changed;
+    bool down[256];
+    Compose compose;
+} X11Keyboard;
+
+// A click: where it was in the window and on the screen, and which MOD_ keys were held.
+typedef struct {
+    int button, x, y, root_x, root_y;
+    u8 mods;
+} X11Press;
+
+// A scroll axis counts up for ever; what matters is how far it went since last time.
+typedef struct {
+    u16 device, number;
+    bool horizontal;
+    // How far one step of a wheel is.
+    double increment;
+    double last;
+} X11ScrollAxis;
+
+typedef struct {
+    X11Press last_press;
+    // Where the app was told that the pointer is.
+    bool known;
+    int x, y;
+    X11ScrollAxis axes[32];
+    size_t axis_count;
+    // The number of the request that told where the axes stand, as events carry it.
+    u16 axes_asked;
+} X11Pointer;
+
+typedef struct {
+    // Our text while we own the clipboard.
+    char *owned;
+    // While we wait for someone else's.
+    struct {
+        bool waiting, in_parts, refused;
+        u32 target;
+        Buf text;
+    } incoming;
+} X11Clipboard;
+
+typedef struct {
+    int id, key;
+    // `keycode` is 0 when the key couldn't be had.
+    u8 mods, keycode;
+} X11Shortcut;
+
+typedef struct {
+    // 0 until the pointer first needs that shape.
+    u32 made[CURSOR_COUNT];
+    // The server's own shapes, and the format of pictures with transparency; 0 until needed.
+    u32 font, argb_format;
+} X11Cursors;
+
+typedef struct {
+    u32 id, gc, colormap;
+    int depth;
+    // The size the server reported last. The app may not have taken it yet.
+    int asked_width, asked_height;
+    // x and y say where the window was when it was hidden.
+    bool placed;
+    int x, y;
+    // The window manager waits for this counter to reach a value when a new size has been drawn.
+    struct {
+        u32 counter, low, high;
+        bool wanted;
+    } sync;
+} X11Window;
+
+typedef struct {
+    // In memory that the server reads directly where it can.
+    u32 *pixels;
+    int width, height, stride;
+    size_t bytes;
+    // The server's name for the shared memory, 0 when it is not shared.
+    u32 segment;
+    // How to give the memory back.
+    bool mapped_file;
+    // The app has drawn something in it.
+    bool drawn;
+    // The request after which the server has read it.
+    u32 last_present;
+} X11Picture;
+
+typedef struct {
+    XConnection connection;
+    XScreen screen;
+    struct {
+        XExtension randr, render, shm, sync, xinput, xkb;
+    } extensions;
+    u32 atoms[X11_ATOM_COUNT];
+    X11Purpose purpose;
+    // Never shown; it owns the clipboard.
+    u32 helper_window;
+    // The server's clock at the last key press or click.
+    u32 time;
+    // The window that holds the desktop's settings, or 0.
+    u32 settings_window;
+    X11Keyboard keyboard;
+    X11Pointer pointer;
+    X11Clipboard clipboard;
+    struct {
+        X11Shortcut at[64];
+        size_t count;
+    } shortcuts;
+    X11Cursors cursors;
+    X11Window window;
+    X11Picture picture;
 } X11;
+extern X11 x11;
 
-bool x11_open(X11 *x, Err *err); // the display in $DISPLAY
-void x11_close(X11 *x);
-u32 x11_new_id(X11 *x);
-
-// Queues a request and returns its number. `data` follows the words and is padded.
-u32 x11_send(X11 *x, u8 opcode, u8 detail, const u32 *words, size_t count, const void *data,
-             size_t len);
-#define X11_WORDS(...) (const u32[]){__VA_ARGS__}, sizeof((const u32[]){__VA_ARGS__}) / sizeof(u32)
-#define x11_call(x, opcode, detail, ...) \
-    x11_send((x), (opcode), (detail), X11_WORDS(__VA_ARGS__), NULL, 0)
-static inline u32 x11_pair(int low, int high) {
-    return (u32)(u16)low | (u32)(u16)high << 16;
-}
-void x11_send_fd(X11 *x,
-                 int fd); // hands `fd` over with the request queued just before; does not close it
-void x11_flush(X11 *x);
-
-// Waits for the reply to a request. NULL when the server answered with an error. Valid until the
-// next x11_reply().
-const u8 *x11_reply(X11 *x, u32 request, size_t *len);
-bool x11_succeeded(X11 *x,
-                   u32 first); // waits, then false if this request or one sent after it failed
-void x11_wait_done(
-    X11 *x,
-    u32 request);     // waits until the server has dealt with it; needs a later reply on its way
-u32 x11_ping(X11 *x); // asks for an empty reply, so that x11_wait_done() has something to see
-// The next event, 32 bytes or more, without waiting for one. NULL when there is none. Valid until
-// the next call.
-const u8 *x11_next_event(X11 *x, size_t *len);
-
-bool x11_extension(X11 *x, const char *name, X11Extension *out);
-typedef struct {
-    const u8 *data;
-    size_t len;
-    u32 type;
-    int format;
-} X11Property; // len in bytes; data NULL when missing
-X11Property x11_get_property(X11 *x, u32 window, u32 property,
-                             bool remove); // valid until the next reply
-void x11_set_property(X11 *x, u32 window, u32 property, u32 type, int format, const void *data,
-                      size_t count);
-void x11_set_words(X11 *x, u32 window, u32 property, u32 type, const u32 *words, size_t count);
-
-static inline u16 get16(const u8 *p) {
-    u16 v;
-    memcpy(&v, p, 2);
-    return v;
-}
-static inline u32 get32(const u8 *p) {
-    u32 v;
-    memcpy(&v, p, 4);
-    return v;
+static inline u32 atom(X11AtomIndex i) {
+    return x11.atoms[i];
 }
 
-// Atoms that every server knows from the start.
-enum {
-    ATOM_ATOM = 4,
-    ATOM_CARDINAL = 6,
-    ATOM_RESOURCE_MANAGER = 23,
-    ATOM_STRING = 31,
-    ATOM_WM_HINTS = 35,
-    ATOM_WM_CLIENT_MACHINE = 36,
-    ATOM_WM_NAME = 39,
-    ATOM_WM_NORMAL_HINTS = 40,
-    ATOM_WM_SIZE_HINTS = 41,
-    ATOM_WM_CLASS = 67
-};
+// ---- window.c and window_hints.c
 
-enum {
-    X_CREATE_WINDOW = 1,
-    X_CHANGE_WINDOW = 2,
-    X_DESTROY_WINDOW = 4,
-    X_MAP_WINDOW = 8,
-    X_UNMAP_WINDOW = 10,
-    X_CONFIGURE_WINDOW = 12,
-    X_INTERN_ATOM = 16,
-    X_CHANGE_PROPERTY = 18,
-    X_GET_PROPERTY = 20,
-    X_SET_SELECTION_OWNER = 22,
-    X_GET_SELECTION_OWNER = 23,
-    X_CONVERT_SELECTION = 24,
-    X_SEND_EVENT = 25,
-    X_UNGRAB_POINTER = 27,
-    X_GRAB_KEY = 33,
-    X_UNGRAB_KEY = 34,
-    X_GET_INPUT_FOCUS = 43,
-    X_OPEN_FONT = 45,
-    X_CREATE_PIXMAP = 53,
-    X_FREE_PIXMAP = 54,
-    X_CREATE_GC = 55,
-    X_FREE_GC = 60,
-    X_PUT_IMAGE = 72,
-    X_CREATE_COLORMAP = 78,
-    X_CREATE_GLYPH_CURSOR = 94,
-    X_FREE_CURSOR = 95,
-    X_QUERY_EXTENSION = 98,
-};
-enum {
-    X_ERROR = 0,
-    X_REPLY = 1,
-    X_KEY_PRESS = 2,
-    X_KEY_RELEASE,
-    X_BUTTON_PRESS,
-    X_BUTTON_RELEASE,
-    X_MOTION,
-    X_ENTER,
-    X_LEAVE,
-    X_FOCUS_IN,
-    X_FOCUS_OUT,
-    X_KEYMAP_NOTIFY,
-    X_EXPOSE,
-    X_UNMAP_NOTIFY = 18,
-    X_CONFIGURE_NOTIFY = 22,
-    X_PROPERTY_NOTIFY = 28,
-    X_SELECTION_CLEAR,
-    X_SELECTION_REQUEST,
-    X_SELECTION_NOTIFY,
-    X_CLIENT_MESSAGE = 33,
-    X_GENERIC_EVENT = 35,
-};
-enum {
-    X_ATTRIBUTE_EVENTS = 1 << 11
-}; // of X_CREATE_WINDOW and X_CHANGE_WINDOW: which events to send
-enum {
-    X_WANT_KEYS = 1 << 0 | 1 << 1,
-    X_WANT_BUTTONS = 1 << 2 | 1 << 3,
-    X_WANT_CROSSING = 1 << 4 | 1 << 5,
-    X_WANT_MOTION = 1 << 6,
-    X_WANT_EXPOSURE = 1 << 15,
-    X_WANT_STRUCTURE = 1 << 17,
-    X_WANT_MANAGER = 1 << 19 | 1 << 20,
-    X_WANT_FOCUS = 1 << 21,
-    X_WANT_PROPERTY = 1 << 22,
-};
-enum { X_Z_PIXMAP = 2 }; // of X_PUT_IMAGE: whole pixels one after the other
+void x11_window_event(const XEvent *e);
+void x11_window_settings_changed(void);
+// Asks the window manager to do something with our window.
+void x11_ask_manager(X11AtomIndex message, const u32 data[5]);
+// What a new window tells the window manager about itself.
+void x11_set_hints(void);
+void x11_set_size_hints(void);
+// The launcher shows a busy pointer until it hears that the window is there.
+void x11_finish_startup(void);
+
+// ---- picture.c
+
+void x11_picture_resize(int width, int height);
+// A count of 0 means all of it.
+void x11_picture_present(const Rect *changed, size_t count);
+void x11_picture_free(void);
+
+// ---- keyboard.c and keymap.c
+
+bool x11_keyboard_start(Err *err);
+void x11_keyboard_load_map(void);
+void x11_key_event(const XInputEvent *e);
+// The keyboard went elsewhere.
+void x11_forget_keys(void);
+// Decodes the server's answer to a question for its layout.
+bool x11_keymap_read(Keymap *map, const u8 *reply, size_t len);
+
+// ---- pointer.c and xinput2.c
+
+void x11_pointer_event(const XEvent *e);
+// A button went down or up at this place; `number` is the server's.
+void x11_button(bool pressed, int number, X11Press at, u32 time);
+void x11_xinput2_start(void);
+void x11_xinput2_event(const XGenericEvent *e, size_t len);
+void x11_xinput2_pointer_entered(void);
+
+// ---- cursor.c, clipboard.c, shortcuts.c, settings.c
+
+void x11_cursor_show(Cursor c);
+void x11_cursors_free(void);
+void x11_clipboard_event(const XEvent *e);
+void x11_clipboard_forget(void);
+// True when the key was pressed for a shortcut.
+bool x11_shortcut_event(const XInputEvent *e);
+// After the keyboard layout changed.
+void x11_shortcuts_grab_again(void);
+void x11_settings_start(void);
+void x11_settings_event(const XEvent *e);

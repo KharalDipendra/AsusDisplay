@@ -70,10 +70,10 @@
 bool ui_start(Err *err); // finds the fonts
 void ui_stop(void);
 void ui_event(
-    const Event *e);   // every event from desktop_next_event(); ignores those it does not need
-int ui_timeout(void);  // for desktop_next_event(): 0 = draw a frame now, -1 = nothing to draw
-void ui_refresh(void); // what the pages show has changed: draw a frame
-void ui_repaint(void); // the picture was lost (EV_PAINT, EV_RESIZE): paint all of it
+    const DesktopEvent *e); // every event from desktop_next_event(); ignores those it does not need
+int ui_timeout(void);       // for desktop_next_event(): 0 = draw a frame now, -1 = nothing to draw
+void ui_refresh(void);      // what the pages show has changed: draw a frame
+void ui_repaint(void);      // the picture was lost (EV_PAINT, EV_RESIZE): paint all of it
 
 void ui_frame_begin(int width, int height, float scale); // pixels
 const Rect *ui_frame_end(u32 *pixels, int stride,

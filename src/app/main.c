@@ -6,6 +6,7 @@
 #include "base/text.h"
 #include "base/utf16.h"
 #include "app/pages/pages.h"
+#include "app/tray_menu.h"
 #include "desktop/tray.h"
 #include "service/worker.h"
 #include "version.h"
@@ -149,17 +150,17 @@ static void draw_window(void) {
 
 // ---- the main loop
 
-static void handle(const Event *e) {
+static void handle(const DesktopEvent *e) {
     switch (e->kind) {
     case EV_CLOSE: close_window(); break;
-    case EV_HOTKEY: app_hotkey(&app, e->id); break;
+    case EV_HOTKEY: app_hotkey(&app, e->shortcut); break;
     case EV_DISPLAYS:
     case EV_RESUME: app_displays_changed(&app); break;
-    case EV_TRAY_SCROLL: tray_scrolled(&app, e->dy > 0 ? 1 : -1); break;
+    case EV_TRAY_SCROLL: tray_scrolled(&app, e->tray_steps); break;
     case EV_DIALOG: files_chosen(&app); break;
     case EV_TRAY_CLICK: toggle_window(); break;
     case EV_TRAY_MENU:
-        if (tray_menu_chosen(&app, e->id) == TRAY_TOGGLE_WINDOW) toggle_window();
+        if (tray_menu_chosen(&app, e->tray_item) == TRAY_TOGGLE_WINDOW) toggle_window();
         break;
     case EV_QUIT: app.quit = true; break;   // the session ends: no time for questions
     case EV_THEME: app.dirty = true; break; // the smoothing of text may have changed too
@@ -190,7 +191,7 @@ static void follow_text_settings(void) {
 }
 
 static void run(void) {
-    Event e;
+    DesktopEvent e;
     while (!app.quit && desktop_next_event(&e, time_to_wait())) {
         do
             handle(&e);

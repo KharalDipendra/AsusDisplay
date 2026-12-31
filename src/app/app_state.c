@@ -4,6 +4,7 @@
 #include "base/clock.h"
 #include "base/str_list.h"
 #include "base/text.h"
+#include "desktop/overlay.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -260,7 +261,8 @@ void app_sync_theme(App *a) {
 void app_sync_target_mode(App *a) {
     const AppMonitor *m = app_monitor(a);
     const OsDisplay *d = a->settings.target_mode && m && m->is_oled ? app_os_display(a) : NULL;
-    overlay_target_mode(d ? &d->work_area : NULL);
+    const ScreenRect *s = d ? &d->work_area : NULL;
+    overlay_target_mode(s ? &(Rect){s->x, s->y, s->w, s->h} : NULL);
 }
 
 // ---- names

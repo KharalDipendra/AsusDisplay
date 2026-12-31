@@ -9,6 +9,7 @@
 #include "base/error.h"
 #include "base/text.h"
 #include "base/thread.h"
+#include "desktop/tray.h"
 #include "desktop/window.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,28 +103,39 @@ static void show_tray(int chosen) {
                : "not available");
 }
 
-static void print_event(const Event *e) {
+static void print_event(const DesktopEvent *e) {
     static const char *const names[] = {
         "NONE",     "CLOSE", "RESIZE",   "PAINT",      "MOUSE_MOVE", "MOUSE_LEAVE", "MOUSE_DOWN",
         "MOUSE_UP", "WHEEL", "KEY_DOWN", "KEY_UP",     "TEXT",       "FOCUS",       "BLUR",
         "STATE",    "THEME", "HOTKEY",   "TRAY_CLICK", "TRAY_MENU",  "TRAY_SCROLL", "DISPLAYS",
         "DIALOG",   "SLEEP", "RESUME",   "QUIT"};
     printf("%-11s", names[e->kind]);
-    if (e->kind == EV_RESIZE) printf(" %dx%d scale %.2f", e->w, e->h, (double)e->scale);
-    if (e->kind >= EV_MOUSE_MOVE && e->kind <= EV_WHEEL)
-        printf(" at %d,%d mods %d", e->x, e->y, e->mods);
-    if (e->kind == EV_MOUSE_DOWN || e->kind == EV_MOUSE_UP)
-        printf(" button %d clicks %d", e->button, e->clicks);
-    if (e->kind == EV_WHEEL || e->kind == EV_TRAY_SCROLL)
-        printf(" dx %.3f dy %.3f", (double)e->dx, (double)e->dy);
-    if (e->kind == EV_KEY_DOWN || e->kind == EV_KEY_UP) {
-        printf(" key %d", e->key);
-        if (e->key > ' ' && e->key < 127) printf(" '%c'", e->key);
-        printf(" mods %d%s", e->mods, e->repeat ? " repeat" : "");
+    switch (e->kind) {
+    case EV_RESIZE:
+        printf(" %dx%d scale %.2f", e->resize.width, e->resize.height, (double)e->resize.scale);
+        break;
+    case EV_MOUSE_MOVE: printf(" at %d,%d", e->mouse.x, e->mouse.y); break;
+    case EV_MOUSE_DOWN:
+    case EV_MOUSE_UP:
+        printf(" at %d,%d button %d clicks %d", e->mouse.x, e->mouse.y, e->mouse.button,
+               e->mouse.clicks);
+        break;
+    case EV_WHEEL:
+        printf(" at %d,%d dx %.3f dy %.3f", e->wheel.x, e->wheel.y, (double)e->wheel.dx,
+               (double)e->wheel.dy);
+        break;
+    case EV_KEY_DOWN:
+    case EV_KEY_UP:
+        printf(" key %d", e->key.code);
+        if (e->key.code > ' ' && e->key.code < 127) printf(" '%c'", e->key.code);
+        printf(" mods %d%s", e->key.mods, e->key.repeat ? " repeat" : "");
+        break;
+    case EV_TEXT: printf(" \"%s\"", e->text); break;
+    case EV_HOTKEY: printf(" id %d", e->shortcut); break;
+    case EV_TRAY_MENU: printf(" id %d", e->tray_item); break;
+    case EV_TRAY_SCROLL: printf(" steps %d", e->tray_steps); break;
+    default: break;
     }
-    if (e->kind == EV_TEXT) printf(" \"%s\"", e->text);
-    if (e->kind == EV_HOTKEY || e->kind == EV_TRAY_MENU)
-        printf(" id %d%s", e->id, e->repeat ? " repeat" : "");
     if (e->kind == EV_THEME) printf(" dark %d", desktop_prefers_dark());
     if (e->kind == EV_STATE && window) {
         WindowState s = window_state(window);
@@ -160,19 +172,19 @@ static void mouse_moved(int x, int y) {
 }
 
 // False when the window should go.
-static bool mouse_pressed(const Event *e) {
-    if (e->button != MOUSE_LEFT) return true;
-    if (inside(bar_button(1), e->x, e->y)) return false;
-    if (inside(bar_button(2), e->x, e->y))
+static bool mouse_pressed(const DesktopEvent *e) {
+    if (e->mouse.button != MOUSE_LEFT) return true;
+    if (inside(bar_button(1), e->mouse.x, e->mouse.y)) return false;
+    if (inside(bar_button(2), e->mouse.x, e->mouse.y))
         window_toggle_maximize(window);
-    else if (inside(bar_button(3), e->x, e->y))
+    else if (inside(bar_button(3), e->mouse.x, e->mouse.y))
         window_minimize(window);
-    else if (edge_at(e->x, e->y) != EDGE_NONE && !window_state(window).maximized)
-        window_start_resize(window, edge_at(e->x, e->y));
-    else if (e->y < points(BAR) && e->clicks == 2)
+    else if (edge_at(e->mouse.x, e->mouse.y) != EDGE_NONE && !window_state(window).maximized)
+        window_start_resize(window, edge_at(e->mouse.x, e->mouse.y));
+    else if (e->mouse.y < points(BAR) && e->mouse.clicks == 2)
         window_toggle_maximize(window);
     else
-        may_move = e->y < points(BAR);
+        may_move = e->mouse.y < points(BAR);
     return true;
 }
 
@@ -201,19 +213,19 @@ static void stay(void) {
     show_tray(11);
     if (!hotkey_register(7, MOD_CTRL | MOD_ALT, 'K', &err)) printf("shortcut: %s\n", err.msg);
     fflush(stdout);
-    for (Event e; desktop_next_event(&e, -1);) {
+    for (DesktopEvent e; desktop_next_event(&e, -1);) {
         print_event(&e);
         if (e.kind == EV_RESIZE || e.kind == EV_PAINT || e.kind == EV_THEME) draw();
-        if (e.kind == EV_MOUSE_MOVE) mouse_moved(e.x, e.y);
+        if (e.kind == EV_MOUSE_MOVE) mouse_moved(e.mouse.x, e.mouse.y);
         if (e.kind == EV_MOUSE_UP) may_move = false;
         if (e.kind == EV_TRAY_CLICK) window_show(window);
         if (e.kind == EV_DIALOG)
             printf("file: %s\n", dialog_path() ? dialog_path() : "(cancelled)");
-        if (e.kind == EV_TRAY_MENU && e.id >= 10) show_tray(e.id);
+        if (e.kind == EV_TRAY_MENU && e.tray_item >= 10) show_tray(e.tray_item);
         bool leave = e.kind == EV_CLOSE || e.kind == EV_QUIT
-                     || (e.kind == EV_TRAY_MENU && e.id == 3)
+                     || (e.kind == EV_TRAY_MENU && e.tray_item == 3)
                      || (e.kind == EV_MOUSE_DOWN && !mouse_pressed(&e))
-                     || (e.kind == EV_KEY_DOWN && e.mods == MOD_CTRL && !shortcut(e.key));
+                     || (e.kind == EV_KEY_DOWN && e.key.mods == MOD_CTRL && !shortcut(e.key.code));
         if (leave) break;
     }
     tray_hide();
@@ -221,7 +233,7 @@ static void stay(void) {
 
 // ---- the checks
 
-static bool wait_for(EventKind kind, int timeout_ms, Event *out) {
+static bool wait_for(DesktopEventKind kind, int timeout_ms, DesktopEvent *out) {
     u64 end = now_ms() + (u64)timeout_ms;
     for (u64 now; (now = now_ms()) < end;) {
         if (!desktop_next_event(out, (int)(end - now))) return false;
@@ -252,7 +264,7 @@ static void wake_soon(void *unused) {
 }
 
 static void check_waiting(void) {
-    Event e;
+    DesktopEvent e;
     while (desktop_next_event(&e, 100) && e.kind != EV_NONE) {
     }
     u64 start = now_ms();
@@ -275,7 +287,7 @@ static bool has_shortcuts(void) { // Wayland alone has none
 }
 
 static void check_all(u64 start) {
-    Event e;
+    DesktopEvent e;
     Err err = {""};
     Arena a = {0};
     int width, height;

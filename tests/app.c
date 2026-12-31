@@ -17,10 +17,10 @@
 #include "app/app_actions.c"
 #include "app/app_rules.c"
 #include "app/app_state.c"
+#include "app/gamepad_remote.c"
 #include "app/navigation.c"
 #include "app/shortcuts.c"
 #include "app/words.c"
-#include "desktop/gamepad.c"
 #include "saved/preferences.c"
 #include "service/messages.c"
 #include "service/server.c"
@@ -312,11 +312,11 @@ bool idle_time_ms(IdleWatch *watch, u64 *out) {
     mutex_unlock(&pc.lock);
     return true;
 }
-void overlay_identify(const OsDisplay *displays, size_t count) {
-    (void)displays, (void)count;
+void overlay_identify(Rect screen, int number, BadgeColors colors) {
+    (void)screen, (void)number, (void)colors;
 }
-void overlay_target_mode(const ScreenRect *area) {
-    (void)area;
+void overlay_target_mode(const Rect *screen) {
+    (void)screen;
 }
 
 RunningApps running_apps(Arena *a) {

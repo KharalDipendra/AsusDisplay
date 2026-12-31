@@ -1,6 +1,5 @@
-// The part of the gamepad remote that is the same everywhere: buttons to menu actions, and the
-// thread. See gamepad.h.
-#include "gamepad.h"
+// Turns the buttons of a gamepad into what the monitor's menu should do, on a thread of its own.
+#include "gamepad_remote.h"
 #include "base/clock.h"
 #include "base/thread.h"
 #include "service/worker.h"
@@ -10,6 +9,12 @@ enum { REPEAT_MS = 200 };
 
 static bool any_direction(const Pad *p) {
     return p->up || p->down || p->left || p->right;
+}
+
+static u16 direction_key(const Pad *p) {
+    if (p->up) return OSD_UP;
+    if (p->down) return OSD_DOWN;
+    return p->left ? OSD_LEFT : OSD_RIGHT;
 }
 
 size_t pad_step(PadRemote *r, const Pad *now, u64 time_ms, u16 ops[PAD_MAX_OPS]) {
@@ -29,7 +34,7 @@ size_t pad_step(PadRemote *r, const Pad *now, u64 time_ms, u16 ops[PAD_MAX_OPS])
     if ((now->b && !before.b) || (now->back && !before.back)) ops[n++] = OSD_BACK;
     if (any_direction(now) && (!any_direction(&before) || time_ms - r->moved_at >= REPEAT_MS)) {
         r->moved_at = time_ms;
-        ops[n++] = now->up ? OSD_UP : now->down ? OSD_DOWN : now->left ? OSD_LEFT : OSD_RIGHT;
+        ops[n++] = direction_key(now);
     }
     return n;
 }
@@ -42,14 +47,16 @@ int pad_timeout(const PadRemote *r, u64 time_ms) {
 
 // ---- the thread
 
-static atomic_bool running;
-static Thread thread;
+static struct {
+    atomic_bool running;
+    Thread thread;
+} remote_thread;
 
 static void gamepad_loop(void *unused) {
     (void)unused;
     PadRemote remote = {0};
     Pad pad = {0};
-    while (atomic_load(&running)) {
+    while (atomic_load(&remote_thread.running)) {
         u16 ops[PAD_MAX_OPS];
         gamepad_wait(&pad, pad_timeout(&remote, now_ms()));
         size_t n = pad_step(&remote, &pad, now_ms(), ops);
@@ -59,21 +66,21 @@ static void gamepad_loop(void *unused) {
 }
 
 static void stop(void) {
-    atomic_store(&running, false);
+    atomic_store(&remote_thread.running, false);
     gamepad_interrupt();
-    thread_join(thread);
+    thread_join(remote_thread.thread);
     gamepad_close();
 }
 
 void gamepad_enable(bool on) {
-    if (on == atomic_load(&running)) return;
+    if (on == atomic_load(&remote_thread.running)) return;
     if (!on) {
         stop();
         return;
     }
     if (!gamepad_open()) return;
-    atomic_store(&running, true);
-    if (thread_start(&thread, gamepad_loop, NULL)) return;
-    atomic_store(&running, false);
+    atomic_store(&remote_thread.running, true);
+    if (thread_start(&remote_thread.thread, gamepad_loop, NULL)) return;
+    atomic_store(&remote_thread.running, false);
     gamepad_close();
 }

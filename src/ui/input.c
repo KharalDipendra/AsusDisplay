@@ -14,7 +14,7 @@
 
 Input input = {.mouse_x = -1, .mouse_y = -1};
 
-static Event *queue;
+static DesktopEvent *queue;
 static size_t queue_start, queue_end, queue_room;
 static Hit hits[MAX_HITS];
 static size_t hit_count;
@@ -131,17 +131,17 @@ static void scroll_into_view(const Hit *h) {
 
 // A slider under the mouse takes the wheel, otherwise the innermost area that can scroll. What lies
 // below a menu or dialog is out of reach.
-static void turn_wheel(const Event *e) {
+static void turn_wheel(const DesktopEvent *e) {
     const Hit *top = hit_at(input.mouse_x, input.mouse_y);
     for (size_t i = hit_count; top && i--;) {
         const Hit *h = &hits[i];
         if (h->layer != top->layer || !rect_contains(h->visible, input.mouse_x, input.mouse_y))
             continue;
         if (h->wheel) {
-            if (wheel_rest * e->dy < 0) wheel_rest = 0; // turned around
-            wheel_rest += e->dy;
+            if (wheel_rest * e->wheel.dy < 0) wheel_rest = 0; // turned around
+            wheel_rest += e->wheel.dy;
             if (fabsf(wheel_rest) < 1) return;
-            input.mods = e->mods;
+            input.mods = e->wheel.mods;
             input.wheel_steps =
                 wheel_rest > 0
                     ? 1
@@ -153,7 +153,7 @@ static void turn_wheel(const Event *e) {
         if (!h->is_scroll) continue;
         ScrollArea *s = scroll_area(h->id);
         if (furthest(s) <= 0) continue;
-        scroll_to(s, s->offset - e->dy * WHEEL_LINE * ui_scale());
+        scroll_to(s, s->offset - e->wheel.dy * WHEEL_LINE * ui_scale());
         return;
     }
 }
@@ -223,12 +223,12 @@ static void move_focus(bool backwards) {
 
 // ---- events
 
-static void press_button(const Event *e) {
+static void press_button(const DesktopEvent *e) {
     const Hit *h = hit_at(input.mouse_x, input.mouse_y);
     input.active = input.pressed = h ? h->id : 0;
     input.start_x = input.mouse_x;
     input.start_y = input.mouse_y;
-    input.clicks = e->clicks;
+    input.clicks = e->mouse.clicks;
     input.pointing = true;
     input.by_keyboard = false;
     input_focus(h && h->focusable ? h->id : 0);
@@ -243,30 +243,30 @@ static void release_button(void) {
     input.active = 0;
 }
 
-static void press_key(const Event *e) {
+static void press_key(const DesktopEvent *e) {
     const Hit *focused = input_find(input.focus);
-    input.key = e->key;
-    input.mods = e->mods;
+    input.key = e->key.code;
+    input.mods = e->key.mods;
     input.by_keyboard = true;
-    if (e->key == KEY_TAB && !(e->mods & ~MOD_SHIFT)) {
+    if (e->key.code == KEY_TAB && !(e->key.mods & ~MOD_SHIFT)) {
         if (open_menu)
             open_menu = 0;
         else
-            move_focus(e->mods & MOD_SHIFT);
+            move_focus(e->key.mods & MOD_SHIFT);
         input.key = 0;
-    } else if (focused && focused->focusable && !focused->field && !e->mods && !open_menu
-               && (e->key == KEY_ENTER || e->key == KEY_SPACE)) {
+    } else if (focused && focused->focusable && !focused->field && !e->key.mods && !open_menu
+               && (e->key.code == KEY_ENTER || e->key.code == KEY_SPACE)) {
         input.clicked = input.focus;
         input.key = 0;
     }
 }
 
 // Returns whether widgets have to see it before the next event may be handled.
-static bool handle(const Event *e) {
+static bool handle(const DesktopEvent *e) {
     switch (e->kind) {
     case EV_MOUSE_MOVE:
-        input.mouse_x = e->x;
-        input.mouse_y = e->y;
+        input.mouse_x = e->mouse.x;
+        input.mouse_y = e->mouse.y;
         input.pointing = true;
         input.by_keyboard = false;
         drag_scroll_bar();
@@ -276,9 +276,9 @@ static bool handle(const Event *e) {
         return false;
     case EV_MOUSE_DOWN:
     case EV_MOUSE_UP:
-        input.mouse_x = e->x;
-        input.mouse_y = e->y;
-        if (e->button != MOUSE_LEFT) return false;
+        input.mouse_x = e->mouse.x;
+        input.mouse_y = e->mouse.y;
+        if (e->mouse.button != MOUSE_LEFT) return false;
         if (e->kind == EV_MOUSE_DOWN)
             press_button(e);
         else
@@ -294,7 +294,7 @@ static bool handle(const Event *e) {
 
 // Whether handle() has a use for it. Others must not reach the queue, because everything in it
 // costs a frame.
-static bool matters(EventKind kind) {
+static bool matters(DesktopEventKind kind) {
     switch (kind) {
     case EV_MOUSE_MOVE:
     case EV_MOUSE_LEAVE:
@@ -308,7 +308,7 @@ static bool matters(EventKind kind) {
     }
 }
 
-void ui_event(const Event *e) {
+void ui_event(const DesktopEvent *e) {
     if (e->kind == EV_PAINT || e->kind == EV_RESIZE) ui_repaint();
     if (e->kind == EV_STATE || e->kind == EV_FOCUS) ui_refresh();
     if (!matters(e->kind)) return;
@@ -325,7 +325,7 @@ void ui_event(const Event *e) {
     if (queue_start == queue_end) queue_start = queue_end = 0;
     if (queue_end == queue_room) {
         queue_room = MAX(2 * queue_room, 32);
-        Event *more = realloc(queue, queue_room * sizeof *queue);
+        DesktopEvent *more = realloc(queue, queue_room * sizeof *queue);
         if (!more) abort();
         queue = more;
     }

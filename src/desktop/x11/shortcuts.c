@@ -1,85 +1,89 @@
 // System-wide shortcuts: keys grabbed on the root window, so they reach us whichever window has the
 // keyboard.
+#include "x11.h"
 #include "base/error.h"
-#include "desktop/desktop_linux.h"
-
-typedef struct {
-    int id, key;
-    u8 mods, keycode;
-    bool down;
-} Shortcut;
-static Shortcut shortcuts[64];
-static size_t shortcut_count;
 
 static u8 server_state(u8 mods) {
-    return (u8)((mods & MOD_CTRL ? STATE_CTRL : 0) | (mods & MOD_ALT ? STATE_ALT : 0)
-                | (mods & MOD_SHIFT ? STATE_SHIFT : 0) | (mods & MOD_SUPER ? STATE_SUPER : 0));
+    u8 state = 0;
+    if (mods & MOD_CTRL) state |= STATE_CTRL;
+    if (mods & MOD_ALT) state |= STATE_ALT;
+    if (mods & MOD_SHIFT) state |= STATE_SHIFT;
+    if (mods & MOD_SUPER) state |= STATE_SUPER;
+    return state;
 }
 
-// A grab only fires for exactly these modifiers, so each lock key needs its own.
-static u32 for_each_lock(const Shortcut *s, bool grab) {
-    enum { ASYNC = 1 };
-    X11 *x = &desktop.x;
-    u8 num = desktop.keymap.num_lock, state = server_state(s->mods);
-    const u8 locks[] = {0, STATE_LOCK, num, STATE_LOCK | num};
-    u32 first = 0;
-    for (size_t i = 0; i < (num ? COUNT(locks) : 2); i++) {
-        u32 request = grab ? x11_call(x, X_GRAB_KEY, 0, x->root,
-                                      x11_pair(state | locks[i], s->keycode | ASYNC << 8), ASYNC)
-                           : x11_call(x, X_UNGRAB_KEY, s->keycode, x->root, state | locks[i]);
-        if (!first) first = request;
-    }
-    return first;
+// A grab only fires for exactly these modifiers, so each combination of the lock keys needs its
+// own. Returns how many there are.
+static size_t states_with_locks(u8 mods, u8 states[4]) {
+    u8 state = server_state(mods), num_lock = x11.keyboard.map.num_lock;
+    states[0] = state;
+    states[1] = state | STATE_LOCK;
+    states[2] = state | num_lock;
+    states[3] = state | STATE_LOCK | num_lock;
+    return num_lock ? 4 : 2;
 }
 
-static bool grab(Shortcut *s, Err *err) {
-    s->keycode = keymap_find(&desktop.keymap, s->key);
+static void ungrab(const X11Shortcut *s) {
+    u8 states[4];
+    if (!s->keycode) return;
+    for (size_t i = 0, count = states_with_locks(s->mods, states); i < count; i++)
+        x_ungrab_key(x11.screen.root, states[i], s->keycode);
+}
+
+static bool grab(X11Shortcut *s, Err *err) {
+    s->keycode = keymap_find(&x11.keyboard.map, s->key);
     if (!s->keycode) return fail_shortcut(err, s->mods, s->key, "is not on this keyboard");
-    if (x11_succeeded(&desktop.x, for_each_lock(s, true))) return true;
-    for_each_lock(s, false);
+    u8 states[4];
+    u32 first = 0;
+    for (size_t i = 0, count = states_with_locks(s->mods, states); i < count; i++) {
+        u32 request = x_grab_key(x11.screen.root, states[i], s->keycode);
+        if (i == 0) first = request;
+    }
+    if (x_succeeded(first)) return true;
+    ungrab(s);
     s->keycode = 0;
     return fail_shortcut(err, s->mods, s->key, "is already used by another program");
 }
 
-bool x_shortcut_register(int id, u8 mods, int key, Err *err) {
-    x_shortcut_unregister(id);
-    if (shortcut_count == COUNT(shortcuts)) return fail(err, "Too many shortcuts");
-    Shortcut s = {.id = id, .mods = mods, .key = key};
+bool x11_shortcut_register(int id, u8 mods, int key, Err *err) {
+    x11_shortcut_unregister(id);
+    if (x11.shortcuts.count == COUNT(x11.shortcuts.at)) return fail(err, "Too many shortcuts");
+    X11Shortcut s = {.id = id, .mods = mods, .key = key};
     if (!grab(&s, err)) return false;
-    shortcuts[shortcut_count++] = s;
+    x11.shortcuts.at[x11.shortcuts.count++] = s;
     return true;
 }
 
-void x_shortcut_unregister(int id) {
-    for (size_t i = 0; i < shortcut_count; i++) {
-        if (shortcuts[i].id != id) continue;
-        if (shortcuts[i].keycode) for_each_lock(&shortcuts[i], false);
-        x11_flush(&desktop.x);
-        shortcuts[i--] = shortcuts[--shortcut_count];
+void x11_shortcut_unregister(int id) {
+    for (size_t i = 0; i < x11.shortcuts.count; i++) {
+        X11Shortcut *s = &x11.shortcuts.at[i];
+        if (s->id != id) continue;
+        ungrab(s);
+        x_flush();
+        *s = x11.shortcuts.at[--x11.shortcuts.count];
+        return;
     }
 }
 
-void x_shortcuts_grab_again(void) {
-    for (size_t i = 0; i < shortcut_count; i++)
-        if (shortcuts[i].keycode) for_each_lock(&shortcuts[i], false);
-    for (size_t i = 0; i < shortcut_count; i++)
-        grab(&shortcuts[i], NULL);
+// All are let go first, because a key may have moved to where another one was.
+void x11_shortcuts_grab_again(void) {
+    for (size_t i = 0; i < x11.shortcuts.count; i++)
+        ungrab(&x11.shortcuts.at[i]);
+    for (size_t i = 0; i < x11.shortcuts.count; i++)
+        grab(&x11.shortcuts.at[i], NULL);
 }
 
-bool x_shortcut_event(const u8 *p) {
+bool x11_shortcut_event(const XInputEvent *e) {
     enum { MODIFIERS = STATE_SHIFT | STATE_CTRL | STATE_ALT | STATE_SUPER };
-    bool pressed = (p[0] & 0x7F) == X_KEY_PRESS;
-    u8 keycode = p[1], state = p[28] & MODIFIERS;
-    if (get32(p + 12) != desktop.x.root)
-        return false; // reported to our own window: ordinary typing
-    for (size_t i = 0; i < shortcut_count; i++) {
-        Shortcut *s = &shortcuts[i];
-        if (s->keycode != keycode) continue;
-        if (!pressed) s->down = false;
-        if (!pressed || server_state(s->mods) != state) continue;
-        push_event((Event){.kind = EV_HOTKEY, .id = s->id, .repeat = s->down});
-        x_input_forget_keys(); // our window will not see these keys go up
-        s->down = true;
+    // Reported to our own window: ordinary typing.
+    if (e->event != x11.screen.root) return false;
+    if (x_event_type((const XEvent *)e) != X_KEY_PRESS) return true;
+    for (size_t i = 0; i < x11.shortcuts.count; i++) {
+        const X11Shortcut *s = &x11.shortcuts.at[i];
+        if (s->keycode != e->detail || server_state(s->mods) != (e->state & MODIFIERS)) continue;
+        push_event((DesktopEvent){.kind = EV_HOTKEY, .shortcut = s->id});
+        // Our window will not see these keys go up.
+        x11_forget_keys();
     }
     return true;
 }

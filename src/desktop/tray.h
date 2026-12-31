@@ -1,14 +1,25 @@
-// The tray icon: its picture, its tooltip and what its menu offers.
+// The tray icon and desktop notifications.
 #pragma once
 #include "base/arena.h"
-#include "app/app.h"
 
-u32 *app_icon(Arena *a, int size); // size * size pixels, 0xAARRGGBB, not premultiplied
+// The app's icon: size * size pixels, 0xAARRGGBB, not premultiplied.
+u32 *app_icon(Arena *a, int size);
 
-typedef enum { TRAY_NOTHING, TRAY_TOGGLE_WINDOW } TrayAsk; // what is left for the main loop to do
+// How an item that can be checked looks.
+typedef enum { MARK_NONE, MARK_CHECK, MARK_RADIO } TrayMark;
+// A menu is a flat list: an item followed by deeper ones is a submenu.
+typedef struct {
+    int id;
+    const char *label;
+    bool checked, separator, disabled;
+    u8 depth, mark;
+} TrayItem;
+// The icon's name, then the tooltip's first line and the rest. Windows shows only the rest.
+typedef struct {
+    const char *title, *heading, *text;
+} TrayText;
 
-void tray_update(
-    const App *a); // shows the current state; does nothing when it looks the same as before
-TrayAsk tray_menu_chosen(App *a, int id);  // EV_TRAY_MENU
-void tray_scrolled(App *a, int direction); // EV_TRAY_SCROLL
-void tray_release(void);
+// Call it again to change the icon. False when there is no tray.
+bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count);
+void tray_hide(void);
+bool notify(const char *title, const char *text);

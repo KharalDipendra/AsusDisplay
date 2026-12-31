@@ -1,111 +1,99 @@
-// Start-up and the loop: one poll() on the display server's socket, the message buses and a wake-up
-// descriptor.
+// Start-up and the loop. Everything that can happen arrives on a descriptor: the display server's
+// socket, the message buses, and one that desktop_wake() writes to. One poll() waits for them all.
 #include "desktop_linux.h"
 #include "base/clock.h"
 #include "base/error.h"
 #include "base/text.h"
+#include "dbus/session.h"
 #include <errno.h>
 #include <poll.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-Desktop desktop = {.x = {.fd = -1, .dead = true}};
-static int wake_fd = -1;
-static bool woken; // desktop_wake() was called and nobody has been told yet
-static volatile sig_atomic_t asked_to_quit;
+Desktop desktop = {.wake_fd = -1};
 
-bool display_gone(void) {
-    return desktop.wayland ? wl_gone() : desktop.x.dead;
+// ---- events for the app
+
+void push_event(DesktopEvent e) {
+    queue_push(&desktop.events, e);
 }
 
-// ---- the queue
-
-static EventQueue queue;
-bool event_waiting(EventKind kind) {
-    return queue_have(&queue, kind);
+bool event_waiting(DesktopEventKind kind) {
+    return queue_have(&desktop.events, kind);
 }
 
-void push_event(Event e) {
-    queue_push(&queue, e);
-}
-static bool pop_event(Event *out) {
-    if (!queue_pop(&queue, out)) return false;
-    if (out->kind == EV_RESIZE) window_apply_size(out->w, out->h);
+// The window takes on a new size when the app hears of it, not earlier: until then the app draws in
+// the old one.
+static bool pop_event(DesktopEvent *out) {
+    if (!queue_pop(&desktop.events, out)) return false;
+    if (out->kind == EV_RESIZE) display_apply_size(out->resize.width, out->resize.height);
     return true;
-}
-
-int count_clicks(int button, int x, int y, u32 time) {
-    static struct {
-        int button, x, y, clicks;
-        u32 time;
-    } last;
-    int reach = (int)(5 * the_window.scale);
-    bool soon = time - last.time <= (u32)desktop.settings.double_click_ms;
-    bool again = button == last.button && soon && abs(x - last.x) <= reach
-                 && abs(y - last.y) <= reach;
-    last.clicks = again ? last.clicks + 1 : 1;
-    last.button = button;
-    last.x = x;
-    last.y = y;
-    last.time = time;
-    return last.clicks;
 }
 
 // ---- the loop
 
 static void take_wake_up(void) {
     u64 count;
-    if (read(wake_fd, &count, sizeof count) != sizeof count) return;
-    dialog_program_check();
-    if (!asked_to_quit) {
-        woken = true;
-        return; // a signal from here on wakes us once more
+    if (read(desktop.wake_fd, &count, sizeof count) != sizeof count) return;
+    file_dialog_woken();
+    if (desktop.asked_to_quit) {
+        // A signal from here on wakes us once more.
+        desktop.asked_to_quit = 0;
+        push_event((DesktopEvent){.kind = EV_QUIT});
+    } else {
+        desktop.woken = true;
     }
-    asked_to_quit = 0;
-    push_event((Event){.kind = EV_QUIT});
 }
 
-static bool handle_displays(void) {
-    bool any = desktop.wayland && wl_handle_events();
-    return x_handle_events() || any;
+// Waits until one of our descriptors has something to read. Like poll().
+static int wait_for_input(int timeout_ms, bool *woken) {
+    enum { WAKE, DISPLAYS, BUSES = DISPLAYS + DISPLAY_SOCKETS, ALL = BUSES + BUS_SOCKETS };
+    int display[DISPLAY_SOCKETS], bus[BUS_SOCKETS];
+    display_sockets(display);
+    buses_sockets(bus);
+    // poll() passes over descriptors of -1.
+    struct pollfd fds[ALL] = {[WAKE] = {.fd = desktop.wake_fd, .events = POLLIN}};
+    for (int i = 0; i < DISPLAY_SOCKETS; i++)
+        fds[DISPLAYS + i] = (struct pollfd){.fd = display[i], .events = POLLIN};
+    for (int i = 0; i < BUS_SOCKETS; i++)
+        fds[BUSES + i] = (struct pollfd){.fd = bus[i], .events = POLLIN};
+    int ready = poll(fds, ALL, timeout_ms);
+    *woken = ready > 0 && fds[WAKE].revents;
+    return ready;
 }
 
 bool pump_events(int timeout_ms) {
     if (display_gone()) return false;
-    if (handle_displays()) return true;
-    bus_read();
-    if (queue.count) return true;
-    if (desktop.wayland) wl_flush();
-    x11_flush(&desktop.x);
-    // poll() passes over descriptors of -1.
-    struct pollfd fds[5] = {{.fd = wake_fd, .events = POLLIN},
-                            {.fd = desktop.wayland ? wl_fd() : -1, .events = POLLIN},
-                            {.fd = desktop.x.dead ? -1 : desktop.x.fd, .events = POLLIN}};
-    int buses[2], n = 3, repeat = desktop.wayland ? wl_next_repeat() : -1;
-    for (int i = 0, count = bus_fds(buses); i < count; i++)
-        fds[n++] = (struct pollfd){.fd = buses[i], .events = POLLIN};
+    if (display_handle_events()) return true;
+    buses_read();
+    if (desktop.events.count) return true;
+
+    display_flush();
+    int repeat = display_next_repeat();
     bool repeats_first = repeat >= 0 && (timeout_ms < 0 || repeat < timeout_ms);
-    int ready = poll(fds, (nfds_t)n, repeats_first ? repeat : timeout_ms);
+    bool woken;
+    int ready = wait_for_input(repeats_first ? repeat : timeout_ms, &woken);
     if (ready < 0 && errno == EINTR) return true;
-    if (repeat >= 0) wl_repeat_key();
+    if (repeat >= 0) display_repeat_key();
     if (ready <= 0) return repeats_first;
-    if (fds[0].revents) take_wake_up();
-    handle_displays();
-    bus_read();
+
+    if (woken) take_wake_up();
+    display_handle_events();
+    buses_read();
     return true;
 }
 
-bool desktop_next_event(Event *out, int timeout_ms) {
+bool desktop_next_event(DesktopEvent *out, int timeout_ms) {
     u64 start = now_ms();
-    for (int left = timeout_ms;;) {
+    int left = timeout_ms;
+    for (;;) {
         if (pop_event(out)) return true;
         if (display_gone()) return false;
-        bool timed_out = !woken && !pump_events(left) && !display_gone();
-        if (timed_out || (woken && !queue.count)) {
-            woken = false;
-            *out = (Event){.kind = EV_NONE};
+        bool timed_out = !desktop.woken && !pump_events(left) && !display_gone();
+        if (timed_out || (desktop.woken && !desktop.events.count)) {
+            desktop.woken = false;
+            *out = (DesktopEvent){.kind = EV_NONE};
             return true;
         }
         if (timeout_ms >= 0) left = (int)MAX((i64)(start + (u64)timeout_ms) - (i64)now_ms(), 0);
@@ -114,7 +102,8 @@ bool desktop_next_event(Event *out, int timeout_ms) {
 
 void desktop_wake(void) {
     u64 one = 1;
-    if (write(wake_fd, &one, sizeof one) < 0) return; // full means it is already set
+    // Full means that it is set already.
+    if (write(desktop.wake_fd, &one, sizeof one) < 0) return;
 }
 
 // ---- start and stop
@@ -122,18 +111,21 @@ void desktop_wake(void) {
 static void on_quit_signal(int number) {
     (void)number;
     int saved = errno;
-    asked_to_quit = 1;
+    desktop.asked_to_quit = 1;
     desktop_wake();
     errno = saved;
 }
+
 // The first request to end becomes EV_QUIT; a second one ends the program at once.
 static void watch_signals(void) {
-    static const int signals[] = {SIGTERM, SIGINT, SIGHUP};
-    for (size_t i = 0; i < COUNT(signals); i++) {
-        struct sigaction old,
-            action = {.sa_handler = on_quit_signal, .sa_flags = (int)SA_RESETHAND | SA_RESTART};
-        if (sigaction(signals[i], NULL, &old) == 0 && old.sa_handler == SIG_DFL)
-            sigaction(signals[i], &action, NULL);
+    static const int SIGNALS[] = {SIGTERM, SIGINT, SIGHUP};
+    for (size_t i = 0; i < COUNT(SIGNALS); i++) {
+        struct sigaction old;
+        struct sigaction action = {.sa_handler = on_quit_signal,
+                                   .sa_flags = (int)SA_RESETHAND | SA_RESTART};
+        // Whoever started us may want a signal ignored, as nohup does.
+        if (sigaction(SIGNALS[i], NULL, &old) == 0 && old.sa_handler == SIG_DFL)
+            sigaction(SIGNALS[i], &action, NULL);
     }
 }
 
@@ -150,32 +142,28 @@ bool desktop_start(const char *app_id, Err *err) {
     take_variable("DESKTOP_STARTUP_ID", desktop.startup_id, sizeof desktop.startup_id);
     take_variable("XDG_ACTIVATION_TOKEN", desktop.activation_token,
                   sizeof desktop.activation_token);
-    wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (wake_fd < 0) return fail(err, "eventfd failed");
-    bool wayland = !str_empty(getenv("WAYLAND_DISPLAY")), x = !str_empty(getenv("DISPLAY"));
-    desktop.wayland = wayland && wl_start(err);
-    if (!desktop.wayland && ((wayland && !x) || !x_start(err))) {
+    desktop.wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (desktop.wake_fd < 0) return fail(err, "eventfd failed");
+    if (!display_start(err)) {
         desktop_stop();
         return false;
     }
     watch_signals();
-    bus_start();
+    buses_start();
     return true;
 }
 
 void desktop_stop(void) {
-    bus_stop();
-    if (desktop.wayland) wl_stop();
-    x_stop();
-    if (wake_fd >= 0) close(wake_fd);
-    wake_fd = -1;
-    desktop = (Desktop){.x = {.fd = -1, .dead = true}};
-    queue.count = 0;
+    buses_stop();
+    display_stop();
+    if (desktop.wake_fd >= 0) close(desktop.wake_fd);
+    desktop = (Desktop){.wake_fd = -1};
 }
 
 bool desktop_prefers_dark(void) {
-    return portal_prefers_dark(desktop.settings.dark);
+    return appearance_prefers_dark(desktop.settings.dark);
 }
+
 bool desktop_prefers_subpixel(void) {
     return desktop.settings.subpixel;
 }

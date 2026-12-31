@@ -1,143 +1,149 @@
 // The clipboard: whoever copied last owns it and hands the text over on request. We do both sides.
+// How it goes is in the "Inter-Client Communication Conventions Manual", under selections.
+#include "x11.h"
 #include "base/buf.h"
 #include "base/clock.h"
 #include "base/text.h"
 #include "base/utf8.h"
-#include "desktop/desktop_linux.h"
 #include <stdlib.h>
 #include <string.h>
-
-static char *owned; // our text while we own the clipboard
-
-// Reading someone else's.
-static struct {
-    bool waiting, in_parts, failed;
-    u32 target;
-    Buf text;
-} incoming;
-
-enum { WAIT_MS = 1000, LARGEST = 64 << 20 };
 
 // ---- giving
 
 static bool is_text(u32 target) {
-    const u32 *atom = desktop.atom;
-    return target == atom[A_UTF8_STRING] || target == atom[A_TEXT_PLAIN_UTF8]
-           || target == atom[A_TEXT_PLAIN] || target == atom[A_TEXT] || target == ATOM_STRING;
+    return target == atom(A_UTF8_STRING) || target == atom(A_TEXT_PLAIN_UTF8)
+           || target == atom(A_TEXT_PLAIN) || target == atom(A_TEXT) || target == ATOM_STRING;
 }
 
-static void answer_request(const u8 *p) {
-    X11 *x = &desktop.x;
-    const u32 *atom = desktop.atom;
-    u32 time = get32(p + 4), requestor = get32(p + 12), selection = get32(p + 16),
-        target = get32(p + 20), property = get32(p + 24);
-    if (!property) property = target; // very old programs leave it out
-    if (!owned || selection != atom[A_CLIPBOARD]) {
-        property = 0;
-    } else if (target == atom[A_TARGETS]) {
-        const u32 targets[] = {
-            atom[A_TARGETS],    atom[A_TIMESTAMP], atom[A_UTF8_STRING], atom[A_TEXT_PLAIN_UTF8],
-            atom[A_TEXT_PLAIN], atom[A_TEXT],      ATOM_STRING};
-        x11_set_words(x, requestor, property, ATOM_ATOM, targets, COUNT(targets));
-    } else if (target == atom[A_TIMESTAMP]) {
-        x11_set_words(x, requestor, property, 19 /* INTEGER */, &desktop.time, 1);
-    } else if (is_text(target)) {
-        size_t len = strlen(owned);
-        u32 type = target == atom[A_TEXT] ? atom[A_UTF8_STRING] : target;
-        if (len + 64 > x->max_request)
-            property = 0;
-        else
-            x11_set_property(x, requestor, property, type, 8, owned, len);
-    } else {
-        property = 0;
+static void put_targets(u32 requestor, u32 property) {
+    const u32 targets[] = {
+        atom(A_TARGETS),    atom(A_TIMESTAMP), atom(A_UTF8_STRING), atom(A_TEXT_PLAIN_UTF8),
+        atom(A_TEXT_PLAIN), atom(A_TEXT),      ATOM_STRING};
+    x_change_property_words(requestor, property, ATOM_ATOM, targets, COUNT(targets));
+}
+
+// Puts what is asked for into a property of the window that asks. False when we don't have it.
+static bool put_selection(const XSelectionRequestEvent *e, u32 property) {
+    const char *owned = x11.clipboard.owned;
+    if (!owned || e->selection != atom(A_CLIPBOARD)) return false;
+    if (e->target == atom(A_TARGETS)) {
+        put_targets(e->requestor, property);
+        return true;
     }
-    x11_call(x, X_SEND_EVENT, 0, requestor, 0, X_SELECTION_NOTIFY, time, requestor, selection,
-             target, property, 0, 0);
-    x11_flush(x);
+    if (e->target == atom(A_TIMESTAMP)) {
+        x_change_property_words(e->requestor, property, ATOM_INTEGER, &x11.time, 1);
+        return true;
+    }
+    size_t len = strlen(owned);
+    if (!is_text(e->target) || len + X_IMAGE_OVERHEAD > x11.connection.max_request) return false;
+    u32 type = e->target == atom(A_TEXT) ? atom(A_UTF8_STRING) : e->target;
+    x_change_property_text(e->requestor, property, type, owned, len);
+    return true;
 }
 
-void x_clipboard_set(const char *text) {
-    X11 *x = &desktop.x;
-    free(owned);
-    owned = strdup(text);
-    x11_call(x, X_SET_SELECTION_OWNER, 0, desktop.helper, desktop.atom[A_CLIPBOARD], 0);
-    const u8 *r = x11_reply(x, x11_call(x, X_GET_SELECTION_OWNER, 0, desktop.atom[A_CLIPBOARD]),
-                            NULL);
-    if (r && get32(r + 8) == desktop.helper) return;
-    free(owned);
-    owned = NULL;
+static void answer_request(const XSelectionRequestEvent *e) {
+    // Very old programs leave the property out.
+    u32 property = e->property ? e->property : e->target;
+    XSelectionEvent answer = {.type = X_SELECTION_NOTIFY,
+                              .time = e->time,
+                              .requestor = e->requestor,
+                              .selection = e->selection,
+                              .target = e->target,
+                              .property = put_selection(e, property) ? property : 0};
+    x_send_event(e->requestor, 0, &answer);
+    x_flush();
 }
 
-void x_clipboard_stop(void) {
-    free(owned);
-    owned = NULL;
+void x11_clipboard_forget(void) {
+    free(x11.clipboard.owned);
+    x11.clipboard.owned = NULL;
+}
+
+void x11_clipboard_set(const char *text) {
+    x11_clipboard_forget();
+    x11.clipboard.owned = strdup(text);
+    x_set_selection_owner(x11.helper_window, atom(A_CLIPBOARD));
+    if (x_get_selection_owner(atom(A_CLIPBOARD)) != x11.helper_window) x11_clipboard_forget();
 }
 
 // ---- receiving
 
 // The text is in a property of our helper window. A long one comes in parts, each put there after
-// we removed the one before.
+// we removed the one before; an empty one ends it.
 static void take_part(void) {
-    X11Property p = x11_get_property(&desktop.x, desktop.helper, desktop.atom[A_CLIP_DATA], true);
-    if (p.type == desktop.atom[A_INCR]) {
-        incoming.in_parts = true;
+    enum { LARGEST = 64 << 20 };
+    typeof(x11.clipboard.incoming) *in = &x11.clipboard.incoming;
+    XProperty p = x_get_property(x11.helper_window, atom(A_CLIP_DATA), true);
+    if (p.type == atom(A_INCR)) {
+        in->in_parts = true;
         return;
     }
-    if (p.len) buf_putn(&incoming.text, p.data, p.len);
-    if (!incoming.in_parts || !p.len || incoming.text.len > LARGEST) incoming.waiting = false;
+    if (p.len) buf_putn(&in->text, p.data, p.len);
+    if (!in->in_parts || !p.len || in->text.len > LARGEST) in->waiting = false;
 }
 
-void x_clipboard_event(const u8 *p) {
+static void owner_answered(const XSelectionEvent *e) {
+    typeof(x11.clipboard.incoming) *in = &x11.clipboard.incoming;
+    // Not the late answer to an earlier question that we no longer waited for.
+    if (!in->waiting || e->selection != atom(A_CLIPBOARD) || e->target != in->target) return;
+    if (e->property) {
+        take_part();
+    } else {
+        in->refused = true;
+        in->waiting = false;
+    }
+}
+
+static void property_changed(const XPropertyEvent *e) {
     enum { NEW_VALUE = 0 };
-    switch (p[0] & 0x7F) {
-    case X_SELECTION_CLEAR: return x_clipboard_stop();
-    case X_SELECTION_REQUEST: return answer_request(p);
-    case X_SELECTION_NOTIFY:
-        // Not the late answer to an earlier question that we no longer waited for.
-        if (!incoming.waiting || get32(p + 12) != desktop.atom[A_CLIPBOARD]
-            || get32(p + 16) != incoming.target)
-            return;
-        if (get32(p + 20)) return take_part();
-        incoming.failed = true;
-        incoming.waiting = false;
-        return;
-    case X_PROPERTY_NOTIFY:
-        if (incoming.in_parts && get32(p + 4) == desktop.helper
-            && get32(p + 8) == desktop.atom[A_CLIP_DATA] && p[16] == NEW_VALUE)
-            take_part();
-        return;
-    default: return;
+    if (!x11.clipboard.incoming.in_parts || e->state != NEW_VALUE) return;
+    if (e->window == x11.helper_window && e->atom == atom(A_CLIP_DATA)) take_part();
+}
+
+void x11_clipboard_event(const XEvent *e) {
+    switch (x_event_type(e)) {
+    case X_SELECTION_CLEAR: x11_clipboard_forget(); break;
+    case X_SELECTION_REQUEST: answer_request(&e->selection_request); break;
+    case X_SELECTION_NOTIFY: owner_answered(&e->selection); break;
+    case X_PROPERTY_NOTIFY: property_changed(&e->property); break;
+    default: break;
     }
 }
 
+// Asks the owner for the clipboard in one form and waits, as long as more of it keeps coming.
 static bool ask_for(u32 target, Arena *a) {
-    incoming = (typeof(incoming)){.waiting = true, .target = target, .text = {.arena = a}};
-    X11 *x = &desktop.x;
-    x11_call(x, X_CONVERT_SELECTION, 0, desktop.helper, desktop.atom[A_CLIPBOARD], target,
-             desktop.atom[A_CLIP_DATA], desktop.time);
+    enum { PATIENCE_MS = 1000 };
+    typeof(x11.clipboard.incoming) *in = &x11.clipboard.incoming;
+    *in = (typeof(*in)){.waiting = true, .target = target, .text = {.arena = a}};
+    x_convert_selection(x11.helper_window, atom(A_CLIPBOARD), target, atom(A_CLIP_DATA), x11.time);
     size_t had = 0;
-    for (u64 deadline = now_ms() + WAIT_MS; incoming.waiting && !x->dead;) {
+    u64 deadline = now_ms() + PATIENCE_MS;
+    while (in->waiting && !x11.connection.dead) {
         u64 now = now_ms();
         if (now >= deadline) break;
         pump_events((int)(deadline - now));
-        if (incoming.text.len != had) deadline = now_ms() + WAIT_MS; // as long as more keeps coming
-        had = incoming.text.len;
+        if (in->text.len != had) deadline = now_ms() + PATIENCE_MS;
+        had = in->text.len;
     }
-    bool ok = !incoming.waiting && !incoming.failed;
-    incoming.waiting = incoming.in_parts = false;
+    bool ok = !in->waiting && !in->refused;
+    in->waiting = in->in_parts = false;
     return ok;
 }
 
-char *x_clipboard_get(Arena *a) {
-    if (owned) return str_dup(a, owned);
-    if (ask_for(desktop.atom[A_UTF8_STRING], a))
-        return utf8_clean(a, (const u8 *)buf_str(&incoming.text), incoming.text.len);
-    if (!incoming.failed || !ask_for(ATOM_STRING, a))
-        return NULL;         // only a refusal means that it knows no UTF-8
-    Buf text = {.arena = a}; // Latin-1
-    for (size_t i = 0; i < incoming.text.len && incoming.text.ptr[i]; i++) {
+static char *utf8_from_latin1(Arena *a, const Buf *text) {
+    Buf out = {.arena = a};
+    for (size_t i = 0; i < text->len && text->ptr[i]; i++) {
         char c[4];
-        buf_putn(&text, c, (size_t)utf8_put(c, (u8)incoming.text.ptr[i]));
+        buf_putn(&out, c, (size_t)utf8_put(c, (u8)text->ptr[i]));
     }
-    return buf_str(&text);
+    return buf_str(&out);
+}
+
+char *x11_clipboard_get(Arena *a) {
+    Buf *text = &x11.clipboard.incoming.text;
+    if (x11.clipboard.owned) return str_dup(a, x11.clipboard.owned);
+    if (ask_for(atom(A_UTF8_STRING), a)) return utf8_clean(a, (const u8 *)buf_str(text), text->len);
+    // Only a refusal means that the owner knows no UTF-8.
+    if (!x11.clipboard.incoming.refused || !ask_for(ATOM_STRING, a)) return NULL;
+    return utf8_from_latin1(a, text);
 }

@@ -1,427 +1,324 @@
-// The window under Wayland. The compositor says how large it may be and when it wants the next
-// picture; the app draws into memory of its own, and what changed is copied into a buffer that the
-// compositor is not reading at the moment.
+// The window: its surface with everything that hangs on it, the size that the compositor gives it
+// and the scale. A Wayland window can't be hidden and kept, so its surface only exists while it is
+// shown.
 #include "wayland.h"
 #include "base/error.h"
-#include <stdlib.h>
-#include <string.h>
 
-typedef struct {
-    WlMemory memory;
-    bool busy;
-    Rect stale;
-} Buffer; // stale: drawn since this buffer was last shown
-
-static struct {
-    u32 surface, xdg_surface, toplevel, decoration, viewport, scale_object, frame;
-    // Sizes are in the compositor's units, points.
-    int width, height;               // asked for last
-    int normal_width, normal_height; // when not maximised
-    int next_width, next_height;     // of the configuration that is being announced
-    bool next_maximized, next_suspended;
-    int drawn_width, drawn_height;         // what the picture is for
-    u32 configured, to_confirm, confirmed; // numbers of the last configuration, of the picture's,
-                                           // and of the last we answered
-    int fraction, whole; // the scale: in 120ths, or as a whole number; 0 when not said
-    float scale;
-    u32 *pixels; // the app draws here
-    int pixel_width, pixel_height;
-    bool awaits_picture; // the app was told a new size and has not drawn it yet
-    Rect changed;        // since the last picture that was shown
-    Buffer buffers[4];
-} win;
-
-u32 wl_window_surface(void) {
-    return win.surface;
-}
-float wl_scale(void) {
-    return win.scale;
-}
 static int pixels_of(int points) {
-    return MAX((int)((float)points * win.scale + 0.5f), 1);
+    return MAX((int)((float)points * wayland.window.scale + 0.5f), 1);
 }
 
-// ---- buffers
-
-static Rect both(Rect a, Rect b) {
-    if (!a.w || !a.h) return b;
-    if (!b.w || !b.h) return a;
-    int x = MIN(a.x, b.x), y = MIN(a.y, b.y);
-    return (Rect){x, y, MAX(a.x + a.w, b.x + b.w) - x, MAX(a.y + a.h, b.y + b.h) - y};
-}
-static Rect inside(Rect r) {
-    int left = CLAMP(r.x, 0, win.pixel_width), top = CLAMP(r.y, 0, win.pixel_height);
-    return (Rect){left, top, CLAMP(r.x + r.w, left, win.pixel_width) - left,
-                  CLAMP(r.y + r.h, top, win.pixel_height) - top};
+static void push_state_event(void) {
+    push_event((DesktopEvent){.kind = EV_STATE});
 }
 
-static Buffer *free_buffer(void) {
-    for (size_t i = 0; i < COUNT(win.buffers); i++) {
-        Buffer *b = &win.buffers[i];
-        bool fits = b->memory.id && b->memory.width == win.pixel_width
-                    && b->memory.height == win.pixel_height;
-        if (b->busy) continue;
-        if (fits) return b;
-        wl_memory_free(&b->memory);
-        *b = (Buffer){.stale = {0, 0, win.pixel_width, win.pixel_height}};
-        return wl_memory_make(&b->memory, win.pixel_width, win.pixel_height, false) ? b : NULL;
-    }
-    return NULL;
+static void push_resize_event(void) {
+    const WaylandWindow *win = &wayland.window;
+    push_event((DesktopEvent){.kind = EV_RESIZE,
+                              .resize = {.width = pixels_of(win->width),
+                                         .height = pixels_of(win->height),
+                                         .scale = win->scale}});
 }
 
-static void copy_picture(Buffer *b, Rect r) {
-    for (int y = r.y; y < r.y + r.h; y++) {
-        size_t at = (size_t)y * (size_t)win.pixel_width + (size_t)r.x;
-        memcpy(b->memory.pixels + at, win.pixels + at, (size_t)r.w * 4);
-    }
+// ---- scale
+
+// The largest of the outputs that the window is on. While it isn't on any yet, the first one is as
+// good a guess as any.
+static int scale_of_outputs(void) {
+    int largest = 0;
+    for (size_t i = 0; i < wayland.output_count; i++)
+        if (wayland.outputs[i].shows_window) largest = MAX(largest, wayland.outputs[i].scale);
+    if (!largest && wayland.output_count) largest = wayland.outputs[0].scale;
+    return MAX(largest, 1);
 }
 
-static void confirm_size(void) {
-    if (!win.to_confirm) return;
-    if (win.to_confirm != win.confirmed)
-        wl_call(win.xdg_surface, XDG_SURFACE_ACK_CONFIGURE, win.to_confirm);
-    win.confirmed = win.to_confirm; // a new scale alone brings no new number, and twice is an error
-    wl_call(win.xdg_surface, XDG_SURFACE_SET_GEOMETRY, 0, 0, (u32)win.drawn_width,
-            (u32)win.drawn_height);
-    if (win.viewport)
-        wl_call(win.viewport, VIEWPORT_SET_DESTINATION, (u32)win.drawn_width,
-                (u32)win.drawn_height);
-    else
-        wl_call(win.surface, SURFACE_SET_BUFFER_SCALE,
-                (u32)the_window.scale); // the picture's, which may lag behind win.scale
-    win.to_confirm = 0;
+// The most exact thing that the compositor told us.
+static float current_scale(void) {
+    const WaylandWindow *win = &wayland.window;
+    if (win->scale_in_120ths && win->viewport) return (float)win->scale_in_120ths / 120;
+    if (win->whole_scale) return (float)win->whole_scale;
+    return (float)scale_of_outputs();
 }
 
-// Shows what changed, unless the compositor has not taken the last picture yet or all buffers are
-// in use: then its answer gets us here again.
-static void show_changes(void) {
-    if (!win.toplevel || !win.configured || win.frame || !win.changed.w || !win.changed.h) return;
-    Buffer *b = free_buffer();
-    if (!b) return;
-    copy_picture(b, both(b->stale, win.changed));
-    for (size_t i = 0; i < COUNT(win.buffers); i++)
-        win.buffers[i].stale = both(win.buffers[i].stale, win.changed);
-    b->stale = (Rect){0};
-    b->busy = true;
-    confirm_size();
-    win.frame = wl_new(WL_FRAME);
-    wl_call(win.surface, SURFACE_ATTACH, b->memory.id, 0, 0);
-    wl_call(win.surface, SURFACE_DAMAGE_BUFFER, (u32)win.changed.x, (u32)win.changed.y,
-            (u32)win.changed.w, (u32)win.changed.h);
-    wl_call(win.surface, SURFACE_FRAME, win.frame);
-    wl_call(win.surface, SURFACE_COMMIT);
-    wl_flush();
-    win.changed = (Rect){0};
-    win.awaits_picture = false;
+static void update_scale(void) {
+    WaylandWindow *win = &wayland.window;
+    // Hidden: the picture stays as it is, and showing the window brings the real scale.
+    if (desktop.window.open && !win->surface) return;
+    float scale = current_scale();
+    if (scale == win->scale) return;
+    win->scale = scale;
+    if (!win->surface) return;
+    push_resize_event();
+    wayland_show_cursor();
 }
 
-u32 *wl_window_pixels(int *stride) {
-    if (!win.pixels) wl_window_apply_size(the_window.width, the_window.height);
-    *stride = win.pixel_width;
-    return win.pixels;
-}
-
-void wl_window_present(const Rect *changed, size_t count) {
-    if (!count) win.changed = (Rect){0, 0, win.pixel_width, win.pixel_height};
-    for (size_t i = 0; i < count; i++)
-        win.changed = both(win.changed, inside(changed[i]));
-    show_changes();
-}
-
-// ---- size and scale
-
-void wl_window_apply_size(int width, int height) {
-    the_window.width = width;
-    the_window.height = height;
-    the_window.scale = win.scale;
-    win.drawn_width = win.width;
-    win.drawn_height = win.height;
-    win.to_confirm = win.configured;
-    if (win.pixels && width == win.pixel_width && height == win.pixel_height) return;
-    free(win.pixels);
-    win.pixels = calloc((size_t)width * (size_t)height, sizeof *win.pixels);
-    if (!win.pixels) abort();
-    win.pixel_width = width;
-    win.pixel_height = height;
-    for (size_t i = 0; i < COUNT(win.buffers); i++)
-        win.buffers[i].stale = (Rect){0, 0, width, height};
-    win.changed = (Rect){0};
-    win.awaits_picture = true;
-    win.frame = 0; // the new size is shown at once
-}
-
-static void announce_size(void) {
-    push_event((Event){.kind = EV_RESIZE,
-                       .w = pixels_of(win.width),
-                       .h = pixels_of(win.height),
-                       .scale = win.scale});
-}
-
-static void find_scale(void) {
-    if (the_window.open && !win.surface)
-        return; // hidden: the picture stays as it is, showing brings the real scale
-    int whole = win.whole;
-    for (size_t i = 0; i < wl.output_count && !win.whole; i++)
-        if (wl.outputs[i].shows_window) whole = MAX(whole, wl.outputs[i].scale);
-    for (size_t i = 0; i < wl.output_count && !whole; i++)
-        whole = wl.outputs[i].scale; // not on any yet: a guess
-    float scale = win.fraction && win.viewport ? (float)win.fraction / 120 : (float)MAX(whole, 1);
-    if (scale == win.scale) return;
-    win.scale = scale;
-    if (!win.surface) return;
-    announce_size();
-    wl_show_cursor();
-}
-void wl_outputs_changed(void) {
-    find_scale();
-}
-
-static void set_min_size(const Window *w) {
-    wl_call(win.toplevel, TOPLEVEL_SET_MIN_SIZE, (u32)w->min_width, (u32)w->min_height);
+void wayland_outputs_changed(void) {
+    update_scale();
 }
 
 // ---- the surface
 
-static void text_request(u32 object, u32 request, const char *text) {
-    wl_begin(object, request);
-    wl_put_text(text);
-    wl_end();
+static void create_extensions(void) {
+    WaylandWindow *win = &wayland.window;
+    const Globals *g = &wayland.globals;
+    if (g->decoration_manager) {
+        win->decoration = zxdg_decoration_manager_get_toplevel_decoration(g->decoration_manager,
+                                                                          win->toplevel);
+        zxdg_toplevel_decoration_set_mode(win->decoration, ZXDG_DECORATION_MODE_CLIENT_SIDE);
+    }
+    if (g->viewporter) win->viewport = wp_viewporter_get_viewport(g->viewporter, win->surface);
+    // Of no use without a viewport, which scales the picture to the window.
+    if (g->viewporter && g->fractional_scale_manager)
+        win->fractional_scale = wp_fractional_scale_manager_get_fractional_scale(
+            g->fractional_scale_manager, win->surface);
 }
 
 static void create_surface(const Window *w) {
-    enum { DRAWN_BY_US = 1 };
-    win.surface = wl_new(WL_SURFACE);
-    win.xdg_surface = wl_new(WL_XDG_SURFACE);
-    win.toplevel = wl_new(WL_TOPLEVEL);
-    wl_call(wl.compositor, COMPOSITOR_CREATE_SURFACE, win.surface);
-    wl_call(wl.wm_base, WM_BASE_GET_XDG_SURFACE, win.xdg_surface, win.surface);
-    wl_call(win.xdg_surface, XDG_SURFACE_GET_TOPLEVEL, win.toplevel);
-    text_request(win.toplevel, TOPLEVEL_SET_TITLE, w->title);
-    text_request(win.toplevel, TOPLEVEL_SET_APP_ID, desktop.app_id);
-    set_min_size(w);
-    if (wl.decorations) {
-        win.decoration = wl_new(WL_DECORATION);
-        wl_call(wl.decorations, DECORATION_MANAGER_GET, win.decoration, win.toplevel);
-        wl_call(win.decoration, DECORATION_SET_MODE, DRAWN_BY_US);
-    }
-    if (wl.viewporter) {
-        win.viewport = wl_new(WL_VIEWPORT);
-        wl_call(wl.viewporter, VIEWPORTER_GET_VIEWPORT, win.viewport, win.surface);
-    }
-    if (wl.viewporter && wl.scales) {
-        win.scale_object = wl_new(WL_FRACTIONAL_SCALE);
-        wl_call(wl.scales, SCALE_MANAGER_GET, win.scale_object, win.surface);
-    }
-    if (w->maximized) wl_call(win.toplevel, TOPLEVEL_SET_MAXIMIZED);
-    wl_call(win.surface,
-            SURFACE_COMMIT); // without a picture: this asks for the first configuration
+    WaylandWindow *win = &wayland.window;
+    win->surface = wl_compositor_create_surface(wayland.globals.compositor);
+    win->xdg_surface = xdg_wm_base_get_xdg_surface(wayland.globals.wm_base, win->surface);
+    win->toplevel = xdg_surface_get_toplevel(win->xdg_surface);
+    xdg_toplevel_set_title(win->toplevel, w->title);
+    xdg_toplevel_set_app_id(win->toplevel, desktop.app_id);
+    xdg_toplevel_set_min_size(win->toplevel, w->min_width, w->min_height);
+    create_extensions();
+    if (w->maximized) xdg_toplevel_set_maximized(win->toplevel);
+    // Without a picture: this asks for the first configuration.
+    wl_surface_commit(win->surface);
 }
 
-static void destroy(u32 *object, u32 request) {
-    if (*object) wl_call(*object, request);
-    wl_forget(*object);
+static void destroy(u32 *object, void (*send_destroy)(u32 object)) {
+    if (*object) send_destroy(*object);
+    forget_object(*object);
     *object = 0;
 }
+
 static void destroy_surface(void) {
-    destroy(&win.scale_object, FRACTIONAL_SCALE_DESTROY);
-    destroy(&win.viewport, VIEWPORT_DESTROY);
-    destroy(&win.decoration, DECORATION_DESTROY);
-    destroy(&win.toplevel, TOPLEVEL_DESTROY);
-    destroy(&win.xdg_surface, XDG_SURFACE_DESTROY);
-    destroy(&win.surface, SURFACE_DESTROY);
-    for (size_t i = 0; i < COUNT(win.buffers); i++) {
-        wl_memory_free(&win.buffers[i].memory);
-        win.buffers[i] = (Buffer){0};
-    }
-    for (size_t i = 0; i < wl.output_count; i++)
-        wl.outputs[i].shows_window = false;
-    wl_input_left_window();
-    win.configured = win.to_confirm = win.confirmed = win.frame = 0;
-    win.fraction = win.whole = 0;
+    WaylandWindow *win = &wayland.window;
+    destroy(&win->fractional_scale, wp_fractional_scale_destroy);
+    destroy(&win->viewport, wp_viewport_destroy);
+    destroy(&win->decoration, zxdg_toplevel_decoration_destroy);
+    destroy(&win->toplevel, xdg_toplevel_destroy);
+    destroy(&win->xdg_surface, xdg_surface_destroy);
+    destroy(&win->surface, wl_surface_destroy);
+    win->configured = 0;
+    win->scale_in_120ths = win->whole_scale = 0;
+    wayland_picture_surface_gone();
+    for (size_t i = 0; i < wayland.output_count; i++)
+        wayland.outputs[i].shows_window = false;
+    // Nobody tells us that the pointer and the keyboard left a surface that is gone, and a held key
+    // would repeat for ever.
+    wayland_keyboard_focus(false);
+    wayland.pointer.inside = false;
 }
 
 static bool wait_for_configuration(void) {
-    for (int i = 0; i < 10 && !win.configured; i++)
-        if (!wl_round_trip()) return false;
-    return win.configured != 0;
+    enum { TRIES = 10 };
+    for (int i = 0; i < TRIES && !wayland.window.configured; i++)
+        if (!wayland_round_trip()) return false;
+    return wayland.window.configured;
 }
 
-bool wl_window_open(Window *w, bool shown, Err *err) {
-    win.scale = 0;
-    find_scale();
-    win.width = win.normal_width = w->want_width;
-    win.height = win.normal_height = w->want_height;
+// ---- open and close
+
+bool wayland_window_open(Window *w, bool shown, Err *err) {
+    WaylandWindow *win = &wayland.window;
+    win->scale = 0;
+    update_scale();
+    win->width = win->normal_width = w->want_width;
+    win->height = win->normal_height = w->want_height;
     if (shown) {
         create_surface(w);
         if (!wait_for_configuration()) {
-            wl_window_close();
+            wayland_window_close();
             return fail(err, "The Wayland compositor does not show the window");
         }
         w->visible = true;
-        push_event((Event){.kind = EV_STATE});
+        push_state_event();
     }
-    announce_size();
-    w->scale = win.scale;
-    w->width = pixels_of(win.width);
-    w->height = pixels_of(win.height);
+    push_resize_event();
+    w->scale = win->scale;
+    w->width = pixels_of(win->width);
+    w->height = pixels_of(win->height);
     return true;
 }
 
-void wl_window_close(void) {
+void wayland_window_close(void) {
     destroy_surface();
-    wl_flush();
-    free(win.pixels);
-    memset(&win, 0, sizeof win);
+    wayland_flush();
+    wayland_picture_free();
+    wayland.window = (WaylandWindow){0};
 }
 
-// ---- what the app asks
-
+// Only whoever was clicked on can give us the right to.
 static void bring_to_front(void) {
-    if (!desktop.activation_token[0] || !wl.activation)
-        return; // only whoever was clicked on can give us the right to
-    wl_begin(wl.activation, ACTIVATION_ACTIVATE);
-    wl_put_text(desktop.activation_token);
-    wl_put(win.surface);
-    wl_end();
+    if (!desktop.activation_token[0] || !wayland.globals.activation) return;
+    xdg_activation_activate(wayland.globals.activation, desktop.activation_token,
+                            wayland.window.surface);
     desktop.activation_token[0] = 0;
 }
 
-void wl_window_show(Window *w) {
+void wayland_window_show(Window *w) {
     if (!w->visible) {
         create_surface(w);
+        wayland_picture_show_all();
         w->visible = true;
-        push_event((Event){.kind = EV_STATE});
-        win.changed = (Rect){0, 0, win.pixel_width,
-                             win.pixel_height}; // shown as soon as the configuration comes
+        push_state_event();
     }
     bring_to_front();
-    wl_flush();
+    wayland_flush();
 }
 
-// A Wayland window cannot be hidden and kept, so its surface goes.
-void wl_window_hide(Window *w) {
+void wayland_window_hide(Window *w) {
     if (!w->visible) return;
     destroy_surface();
-    wl_flush();
+    wayland_flush();
     w->visible = w->focused = w->minimized = false;
-    push_event((Event){.kind = EV_STATE});
+    push_state_event();
 }
 
-void wl_window_minimize(void) {
-    if (win.toplevel) wl_call(win.toplevel, TOPLEVEL_SET_MINIMIZED);
-    wl_flush();
-}
-void wl_window_toggle_maximize(const Window *w) {
-    if (win.toplevel)
-        wl_call(win.toplevel, w->maximized ? TOPLEVEL_UNSET_MAXIMIZED : TOPLEVEL_SET_MAXIMIZED);
-    wl_flush();
+void wayland_window_minimize(void) {
+    if (wayland.window.toplevel) xdg_toplevel_set_minimized(wayland.window.toplevel);
+    wayland_flush();
 }
 
+void wayland_window_toggle_maximize(const Window *w) {
+    u32 toplevel = wayland.window.toplevel;
+    if (!toplevel) return;
+    if (w->maximized)
+        xdg_toplevel_unset_maximized(toplevel);
+    else
+        xdg_toplevel_set_maximized(toplevel);
+    wayland_flush();
+}
+
+// ---- drags that the compositor carries out
+
+// It keeps the button's release to itself.
 static void drag_begun(void) {
-    wl_flush();
-    push_event((Event){.kind = EV_MOUSE_UP,
-                       .button = wl_serials().button_pressed,
-                       .x = wl_serials().x,
-                       .y = wl_serials().y});
+    const Pointer *p = &wayland.pointer;
+    wayland_flush();
+    push_event((DesktopEvent){.kind = EV_MOUSE_UP,
+                              .mouse = {.x = p->x, .y = p->y, .button = p->pressed_button}});
 }
-void wl_window_start_move(void) {
-    if (!win.toplevel) return;
-    wl_call(win.toplevel, TOPLEVEL_MOVE, wl.seat, wl_serials().button);
+
+void wayland_window_start_move(void) {
+    if (!wayland.window.toplevel) return;
+    xdg_toplevel_move(wayland.window.toplevel, wayland.globals.seat, wayland.pointer.press_serial);
     drag_begun();
 }
-void wl_window_start_resize(Edge edge) {
-    enum { TOP = 1, BOTTOM = 2, LEFT = 4, RIGHT = 8 };
-    static const u8 edges[] = {[EDGE_TOP] = TOP,
-                               [EDGE_BOTTOM] = BOTTOM,
-                               [EDGE_LEFT] = LEFT,
-                               [EDGE_RIGHT] = RIGHT,
-                               [EDGE_TOP_LEFT] = TOP | LEFT,
-                               [EDGE_TOP_RIGHT] = TOP | RIGHT,
-                               [EDGE_BOTTOM_LEFT] = BOTTOM | LEFT,
-                               [EDGE_BOTTOM_RIGHT] = BOTTOM | RIGHT};
-    if (!win.toplevel || edge == EDGE_NONE) return;
-    wl_call(win.toplevel, TOPLEVEL_RESIZE, wl.seat, wl_serials().button, edges[edge]);
+
+void wayland_window_start_resize(Edge edge) {
+    enum {
+        TOP = XDG_TOPLEVEL_RESIZE_EDGE_TOP,
+        BOTTOM = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
+        LEFT = XDG_TOPLEVEL_RESIZE_EDGE_LEFT,
+        RIGHT = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+    };
+    static const u8 EDGES[] = {
+        [EDGE_TOP] = TOP,
+        [EDGE_BOTTOM] = BOTTOM,
+        [EDGE_LEFT] = LEFT,
+        [EDGE_RIGHT] = RIGHT,
+        [EDGE_TOP_LEFT] = TOP | LEFT,
+        [EDGE_TOP_RIGHT] = TOP | RIGHT,
+        [EDGE_BOTTOM_LEFT] = BOTTOM | LEFT,
+        [EDGE_BOTTOM_RIGHT] = BOTTOM | RIGHT,
+    };
+    if (!wayland.window.toplevel || edge == EDGE_NONE) return;
+    xdg_toplevel_resize(wayland.window.toplevel, wayland.globals.seat, wayland.pointer.press_serial,
+                        EDGES[edge]);
     drag_begun();
 }
 
 // ---- events
+// A configuration, which is a size and a state, comes as an event to the toplevel; the
+// xdg_surface's event then says that this was all.
 
-// The toplevel announces a size and a state; the xdg_surface's event then says that this was all.
-static void toplevel_event(WlEvent *e) {
-    enum { CONFIGURE = 0, CLOSE = 1, MAXIMIZED = 1, SUSPENDED = 9 };
-    if (e->code == CLOSE) push_event((Event){.kind = EV_CLOSE});
-    if (e->code != CONFIGURE) return;
-    enum { LARGEST = 16384 };
-    int width = wl_i32(e), height = wl_i32(e);
-    win.next_width = MIN(width, LARGEST);
-    win.next_height = MIN(height, LARGEST);
-    win.next_maximized = win.next_suspended = false;
-    Bytes states = wl_array(e);
-    for (size_t i = 0; i + 4 <= states.len; i += 4) {
-        u32 state;
-        memcpy(&state, states.ptr + i, 4);
-        if (state == MAXIMIZED) win.next_maximized = true;
-        if (state == SUSPENDED) win.next_suspended = true; // minimised or fully covered
+static void toplevel_configure(Event *e) {
+    enum { LARGEST = 16384, STATE_MAXIMIZED = 1, STATE_SUSPENDED = 9 };
+    typeof(wayland.window.announced) *next = &wayland.window.announced;
+    int width = event_int(e), height = event_int(e);
+    next->width = MIN(width, LARGEST);
+    next->height = MIN(height, LARGEST);
+    next->maximized = next->suspended = false;
+    Bytes states = event_array(e);
+    for (size_t i = 0; i + sizeof(u32) <= states.len; i += sizeof(u32)) {
+        u32 state = get32(states.ptr + i);
+        if (state == STATE_MAXIMIZED) next->maximized = true;
+        // Minimised, or fully covered.
+        if (state == STATE_SUSPENDED) next->suspended = true;
     }
+}
+
+static void toplevel_event(Event *e) {
+    if (e->opcode == XDG_TOPLEVEL_CONFIGURE) toplevel_configure(e);
+    if (e->opcode == XDG_TOPLEVEL_CLOSE) push_event((DesktopEvent){.kind = EV_CLOSE});
+}
+
+static void take_state(bool maximized, bool minimized) {
+    Window *w = &desktop.window;
+    bool changed = maximized != w->maximized || minimized != w->minimized;
+    w->maximized = maximized;
+    w->minimized = minimized;
+    if (changed && w->open) push_state_event();
+}
+
+// The compositor leaves a size out, as 0, where the choice is ours.
+static bool take_size(void) {
+    WaylandWindow *win = &wayland.window;
+    int width = win->announced.width > 0 ? win->announced.width : win->normal_width;
+    int height = win->announced.height > 0 ? win->announced.height : win->normal_height;
+    if (!win->announced.maximized) {
+        win->normal_width = width;
+        win->normal_height = height;
+    }
+    bool changed = width != win->width || height != win->height;
+    win->width = width;
+    win->height = height;
+    return changed;
 }
 
 static void configured(u32 serial) {
-    Window *w = &the_window;
-    int width = win.next_width > 0 ? win.next_width : win.normal_width,
-        height = win.next_height > 0 ? win.next_height : win.normal_height;
-    if (!win.next_maximized) {
-        win.normal_width = width;
-        win.normal_height = height;
+    WaylandWindow *win = &wayland.window;
+    bool first = !win->configured;
+    win->configured = serial;
+    take_state(win->announced.maximized, win->announced.suspended);
+    if (take_size())
+        push_resize_event();
+    else
+        wayland_picture_same_size(first);
+}
+
+static void surface_event(Event *e) {
+    enum { LARGEST_SCALE = 10 };
+    // The cursor has a surface too.
+    if (e->object != wayland.window.surface) return;
+    if (e->opcode == WL_SURFACE_PREFERRED_BUFFER_SCALE) {
+        int scale = event_int(e);
+        wayland.window.whole_scale = CLAMP(scale, 1, LARGEST_SCALE);
+    } else if (e->opcode == WL_SURFACE_ENTER || e->opcode == WL_SURFACE_LEAVE) {
+        u32 object = event_uint(e);
+        for (size_t i = 0; i < wayland.output_count; i++)
+            if (wayland.outputs[i].object == object)
+                wayland.outputs[i].shows_window = e->opcode == WL_SURFACE_ENTER;
     }
-    bool state_changed = win.next_maximized != w->maximized || win.next_suspended != w->minimized;
-    w->maximized = win.next_maximized;
-    w->minimized = win.next_suspended;
-    if (state_changed && w->open) push_event((Event){.kind = EV_STATE});
-    bool first = !win.configured, resized = width != win.width || height != win.height;
-    win.configured = serial;
-    win.width = width;
-    win.height = height;
-    if (resized) return announce_size();
-    if (event_waiting(EV_RESIZE) || !win.pixels)
-        return; // confirmed with the picture that is still to come
-    win.to_confirm = serial;
-    if (first) show_changes();
-    if (first || win.awaits_picture) return;
-    confirm_size();
-    wl_call(win.surface, SURFACE_COMMIT);
+    update_scale();
 }
 
-static void surface_event(WlEvent *e) {
-    enum { ENTER = 0, LEAVE = 1, PREFERRED_BUFFER_SCALE = 2 };
-    if (e->object != win.surface) return; // the pointer has a surface too
-    u32 value = wl_u32(e);
-    if (e->code == PREFERRED_BUFFER_SCALE) win.whole = CLAMP((int)value, 1, 10);
-    for (size_t i = 0; i < wl.output_count; i++)
-        if (e->code <= LEAVE && wl.outputs[i].object == value)
-            wl.outputs[i].shows_window = e->code == ENTER;
-    find_scale();
+static void preferred_scale(Event *e) {
+    enum { SMALLEST = 60, LARGEST = 1200 };
+    int scale = event_int(e);
+    wayland.window.scale_in_120ths = CLAMP(scale, SMALLEST, LARGEST);
+    update_scale();
 }
 
-static void buffer_released(u32 id) {
-    for (size_t i = 0; i < COUNT(win.buffers); i++)
-        if (win.buffers[i].memory.id == id) win.buffers[i].busy = false;
-    show_changes();
-}
-
-void wl_window_event(WlEvent *e) {
-    switch (e->kind) {
-    case WL_XDG_SURFACE: return configured(wl_u32(e));
-    case WL_TOPLEVEL: return toplevel_event(e);
-    case WL_SURFACE: return surface_event(e);
-    case WL_BUFFER: return buffer_released(e->object);
-    case WL_FRAME:
-        if (e->object != win.frame) return;
-        win.frame = 0;
-        return show_changes();
-    case WL_FRACTIONAL_SCALE:
-        win.fraction = wl_i32(e);
-        win.fraction = CLAMP(win.fraction, 60, 1200);
-        return find_scale();
-    default: return;
+void wayland_window_event(Event *e) {
+    switch (e->interface) {
+    case XDG_TOPLEVEL: toplevel_event(e); break;
+    case XDG_SURFACE: configured(event_uint(e)); break;
+    case WL_SURFACE: surface_event(e); break;
+    case WP_FRACTIONAL_SCALE: preferred_scale(e); break;
+    default: break;
     }
 }

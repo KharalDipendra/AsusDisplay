@@ -1,6 +1,6 @@
 // The names of keyboard symbols, as the text form of a keyboard layout uses them.
+#include "wayland.h"
 #include "base/text.h"
-#include "desktop/wayland/wayland.h"
 #include <string.h>
 
 enum { UNICODE = 0x01000000 }; // added to the code of characters that came late
@@ -246,9 +246,11 @@ static const struct {
     {0x07CB, "Greek_LAMBDA"},  {0x07EB, "Greek_lambda"},
 };
 
+// 0 when it isn't a number of this base.
 static u32 parse_digits(const char *s, size_t len, u32 base) {
+    enum { MOST = 8 };
     u32 value = 0;
-    if (!len || len > 8) return 0;
+    if (!len || len > MOST) return 0;
     for (size_t i = 0; i < len; i++) {
         int digit = is_digit(s[i]) ? s[i] - '0' : to_upper(s[i]) - 'A' + 10;
         if (digit < 0 || digit >= (int)base) return 0;
@@ -257,6 +259,7 @@ static u32 parse_digits(const char *s, size_t len, u32 base) {
     return value;
 }
 
+// `symbol` is what the first of the names stands for.
 static u32 find_in_run(u32 symbol, const char *names, const char *name, size_t len) {
     for (const char *p = names; *p; symbol++) {
         size_t n = strcspn(p, " ");
@@ -270,11 +273,7 @@ static u32 find_in_run(u32 symbol, const char *names, const char *name, size_t l
     return 0;
 }
 
-u32 symbol_from_name(const char *name, size_t len) {
-    if (len == 1) return (u8)name[0]; // letters and digits
-    if (len == 8 && !memcmp(name, "NoSymbol", 8)) return 0;
-    if (len > 2 && name[0] == '0' && name[1] == 'x') return parse_digits(name + 2, len - 2, 16);
-    if (len > 3 && !memcmp(name, "XF86", MIN(len, 4))) return 0; // media keys
+static u32 find_name(const char *name, size_t len) {
     for (size_t i = 0; i < COUNT(NAMES); i++) {
         u32 symbol = find_in_run(NAMES[i].first, NAMES[i].names, name, len);
         if (symbol) return symbol;
@@ -282,6 +281,28 @@ u32 symbol_from_name(const char *name, size_t len) {
     for (size_t i = 0; i < COUNT(OTHER_NAMES); i++)
         if (strlen(OTHER_NAMES[i].name) == len && !memcmp(OTHER_NAMES[i].name, name, len))
             return OTHER_NAMES[i].symbol;
-    u32 code = name[0] == 'U' ? parse_digits(name + 1, len - 1, 16) : 0; // U20AC
-    return code >= 0x100 && code <= 0x10FFFF ? UNICODE + code : code <= 0xFF ? code : 0;
+    return 0;
+}
+
+static bool starts_with(const char *name, size_t len, const char *start) {
+    return len > strlen(start) && !memcmp(name, start, strlen(start));
+}
+
+// U20AC, the character's number.
+static u32 unicode_symbol(const char *name, size_t len) {
+    enum { LAST_LATIN_1 = 0xFF, LAST = 0x10FFFF };
+    if (name[0] != 'U') return 0;
+    u32 code = parse_digits(name + 1, len - 1, 16);
+    if (code <= LAST_LATIN_1) return code;
+    return code <= LAST ? UNICODE + code : 0;
+}
+
+u32 symbol_from_name(const char *name, size_t len) {
+    // Letters and digits.
+    if (len == 1) return (u8)name[0];
+    if (starts_with(name, len, "0x")) return parse_digits(name + 2, len - 2, 16);
+    // Media keys, which type nothing; and there are many.
+    if (starts_with(name, len, "XF86")) return 0;
+    u32 symbol = find_name(name, len);
+    return symbol ? symbol : unicode_symbol(name, len);
 }

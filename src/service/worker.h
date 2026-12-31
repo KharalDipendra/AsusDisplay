@@ -365,10 +365,6 @@ void daemon_stop(void);
 
 void gamepad_enable(bool on); // off also waits for its thread to end
 
-void overlay_identify(const OsDisplay *displays, size_t count);
-void overlay_target_mode(
-    const ScreenRect *area); // darkens it, except for the window in use; NULL ends it
-
 // shortcuts.c
 void shortcuts_apply(const Hotkeys *h); // registers them, or none when they are turned off
 void shortcuts_stop(void);

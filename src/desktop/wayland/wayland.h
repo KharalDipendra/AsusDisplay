@@ -1,187 +1,227 @@
-// The Wayland protocol, spoken over the compositor's Unix socket. Both sides make objects, numbered
-// per connection; a message goes to one object, and its code says which of the object's requests or
-// events it is.
+// Everything that we know about the Wayland compositor, and what the files in this folder call of
+// each other.
 //
-// Sending:   wl_call(surface, SURFACE_COMMIT);  wl_call(pointer, POINTER_SET_CURSOR, serial,
-// surface, x, y);
-//            wl_begin(toplevel, TOPLEVEL_SET_TITLE); wl_put_text("x"); wl_end();
-// Reading:   for (WlEvent e; wl_next(&e);) { u32 serial = wl_u32(&e); int x = wl_i32(&e); ... }
+//   protocol.h, connection.c    the socket: requests out, events in
+//   requests.h, requests.c      the requests that we make
+//   wayland.c                   start and stop, what there is, and which file an event is for
+//   window.c, picture.c         the window with its size and scale, and its pixels
+//   shared_buffer.c             memory that the compositor can read
+//   pointer.c, cursor.c         the mouse, and the pointer's shape
+//   keyboard.c, keymap*.c, symbol_names.c    keys, and the layout as the compositor sends it
+//   clipboard.c
 #pragma once
-#include "base/error.h"
-#include "desktop/desktop_linux.h"
+#include "base/types.h"
+#include "../keyboard.h"
+#include "../memory_linux.h"
+#include "../wire_linux.h"
+#include "backend.h"
+#include "requests.h"
 
-// What an object of ours is, to find out whom an event concerns.
-typedef enum {
-    WL_NONE,
-    WL_DISPLAY,
-    WL_REGISTRY,
-    WL_SYNC,
-    WL_FRAME,
-    WL_COMPOSITOR,
-    WL_SHM,
-    WL_POOL,
-    WL_BUFFER,
-    WL_SURFACE,
-    WL_SEAT,
-    WL_POINTER,
-    WL_KEYBOARD,
-    WL_OUTPUT,
-    WL_DATA_MANAGER,
-    WL_DATA_DEVICE,
-    WL_DATA_SOURCE,
-    WL_DATA_OFFER,
-    WL_WM_BASE,
-    WL_XDG_SURFACE,
-    WL_TOPLEVEL,
-    WL_DECORATION_MANAGER,
-    WL_DECORATION,
-    WL_VIEWPORTER,
-    WL_VIEWPORT,
-    WL_SCALE_MANAGER,
-    WL_FRACTIONAL_SCALE,
-    WL_SHAPE_MANAGER,
-    WL_SHAPE_DEVICE,
-    WL_ACTIVATION,
-} WlKind;
+// ---- state
 
-enum { DISPLAY_SYNC = 0, DISPLAY_GET_REGISTRY = 1 };
-enum { REGISTRY_BIND = 0 };
-enum { COMPOSITOR_CREATE_SURFACE = 0 };
-enum { SHM_CREATE_POOL = 0, POOL_CREATE_BUFFER = 0, POOL_DESTROY = 1, BUFFER_DESTROY = 0 };
-enum {
-    SURFACE_DESTROY = 0,
-    SURFACE_ATTACH = 1,
-    SURFACE_FRAME = 3,
-    SURFACE_COMMIT = 6,
-    SURFACE_SET_BUFFER_SCALE = 8,
-    SURFACE_DAMAGE_BUFFER = 9
-};
-enum {
-    SEAT_GET_POINTER = 0,
-    SEAT_GET_KEYBOARD = 1,
-    POINTER_SET_CURSOR = 0,
-    POINTER_RELEASE = 1,
-    KEYBOARD_RELEASE = 0
-};
-enum {
-    DATA_MANAGER_CREATE_SOURCE = 0,
-    DATA_MANAGER_GET_DEVICE = 1,
-    SOURCE_OFFER = 0,
-    SOURCE_DESTROY = 1,
-    DEVICE_SET_SELECTION = 1,
-    OFFER_RECEIVE = 1,
-    OFFER_DESTROY = 2
-};
-enum { WM_BASE_GET_XDG_SURFACE = 2, WM_BASE_PONG = 3 };
-enum {
-    XDG_SURFACE_DESTROY = 0,
-    XDG_SURFACE_GET_TOPLEVEL = 1,
-    XDG_SURFACE_SET_GEOMETRY = 3,
-    XDG_SURFACE_ACK_CONFIGURE = 4
-};
-enum {
-    TOPLEVEL_DESTROY = 0,
-    TOPLEVEL_SET_TITLE = 2,
-    TOPLEVEL_SET_APP_ID = 3,
-    TOPLEVEL_MOVE = 5,
-    TOPLEVEL_RESIZE = 6,
-    TOPLEVEL_SET_MIN_SIZE = 8,
-    TOPLEVEL_SET_MAXIMIZED = 9,
-    TOPLEVEL_UNSET_MAXIMIZED = 10,
-    TOPLEVEL_SET_MINIMIZED = 13
-};
-enum { DECORATION_MANAGER_GET = 1, DECORATION_DESTROY = 0, DECORATION_SET_MODE = 1 };
-enum { VIEWPORTER_GET_VIEWPORT = 1, VIEWPORT_DESTROY = 0, VIEWPORT_SET_DESTINATION = 2 };
-enum { SCALE_MANAGER_GET = 1, FRACTIONAL_SCALE_DESTROY = 0 };
-enum { SHAPE_MANAGER_GET_POINTER = 1, SHAPE_DEVICE_DESTROY = 0, SHAPE_DEVICE_SET_SHAPE = 1 };
-enum { ACTIVATION_ACTIVATE = 2 };
-
-// ---- wayland_linux.c: the connection
-
-bool wl_open(Err *err);
-void wl_close(void);
-u32 wl_new(WlKind kind);    // the number for a new object, to pass in the request that makes it
-void wl_forget(u32 object); // events that are still on their way to it are dropped
-
-void wl_begin(u32 object, u32 request);
-void wl_put(u32 word);
-void wl_put_text(const char *s);
-void wl_put_fd(int fd); // goes along with the message; stays ours to close
-void wl_end(void);
-void wl_send_words(u32 object, u32 request, const u32 *words, size_t count);
-#define wl_call(object, request, ...)                                       \
-    wl_send_words((object), (request), (const u32[]){0, ##__VA_ARGS__} + 1, \
-                  sizeof((const u32[]){0, ##__VA_ARGS__}) / sizeof(u32) - 1)
+// The objects that the compositor offers to everybody.
+typedef struct {
+    u32 compositor, shm, seat, wm_base, data_device_manager;
+    // 0 when the compositor lacks it.
+    u32 decoration_manager, viewporter, fractional_scale_manager, cursor_shape_manager, activation;
+    int compositor_version, seat_version;
+} Globals;
 
 typedef struct {
-    u32 object, code;
-    WlKind kind;
-    const u8 *at, *end;
-    bool ok;
-} WlEvent;
-bool wl_next(WlEvent *e);     // the next event that has arrived; valid until the next call
-bool wl_wait(int timeout_ms); // for more to arrive
-// Each gives 0 or "" when the message is too short, and `ok` turns false.
-u32 wl_u32(WlEvent *e);
-static inline i32 wl_i32(WlEvent *e) {
-    return (i32)wl_u32(e);
-}
-static inline double wl_fixed(WlEvent *e) {
-    return wl_i32(e) / 256.0;
-}
-const char *wl_text(WlEvent *e);
-Bytes wl_array(WlEvent *e);
-int wl_take_fd(void); // the descriptor that came with an event, ours to close, or -1
-
-// ---- wayland_desktop_linux.c: what the compositor offers
-
-typedef struct {
+    // By which the registry announced it, and the object.
     u32 name, object;
     int scale;
     bool shows_window;
-} WlOutput;
+} Output;
+
+// A picture in memory that the compositor reads directly.
 typedef struct {
-    u32 compositor, shm, seat, wm_base, data_manager;
-    u32 decorations, viewporter, scales, shapes, activation; // 0 when the compositor lacks it
-    int compositor_version, seat_version, wm_base_version;
-    u32 pointer, keyboard, data_device;
-    WlOutput outputs[16];
-    size_t output_count;
-} WlDesktop;
-extern WlDesktop wl;
-bool wl_round_trip(void); // waits until the compositor has handled everything sent so far
-
-void wl_window_event(WlEvent *e); // surface, xdg_surface, toplevel, fractional scale, buffer, frame
-void wl_outputs_changed(void);
-u32 wl_window_surface(void);
-float wl_scale(void);
-
-void wl_input_event(WlEvent *e); // pointer and keyboard
-void wl_input_start(u32 capabilities);
-void wl_input_left_window(void); // our window is gone, so nobody else will say so
-void wl_input_stop(void);
-// The compositor's numbers for the last events of these kinds, and which button went down where.
-typedef struct {
-    u32 key_or_button, button;
-    int button_pressed, x, y;
-} WlSerials;
-WlSerials wl_serials(void);
-
-void wl_clipboard_event(WlEvent *e); // data device, source and offer
-void wl_clipboard_stop(void);
-
-// A buffer in memory shared with the compositor.
-typedef struct {
+    // Its wl_buffer, 0 when there is none.
     u32 id;
     u32 *pixels;
     int width, height;
     size_t bytes;
-} WlMemory;
-bool wl_memory_make(WlMemory *m, int width, int height, bool see_through);
-void wl_memory_free(WlMemory *m);
+} SharedBuffer;
 
-// ---- keymap_text_linux.c, symbol_names_linux.c
+typedef struct {
+    // 0 when the window isn't on the screen.
+    u32 surface, xdg_surface, toplevel, decoration, viewport, fractional_scale;
+    // The size the compositor asked for last, and the one when not maximised. All sizes in here are
+    // in the compositor's units, which are the app's points.
+    int width, height, normal_width, normal_height;
+    // A configuration comes in pieces; this one isn't complete yet.
+    struct {
+        int width, height;
+        bool maximized, suspended;
+    } announced;
+    // The number of the last configuration, 0 before the first.
+    u32 configured;
+    // What the compositor says of the scale, 0 where it says nothing.
+    int scale_in_120ths, whole_scale;
+    float scale;
+} WaylandWindow;
 
-bool keymap_read_text(
-    Keymap *map, const char *text); // the text form of a keyboard layout, as compositors send it
-u32 symbol_from_name(const char *name, size_t len); // "eacute"; 0 for one we do not know
+typedef struct {
+    SharedBuffer memory;
+    // The compositor may be reading it.
+    bool busy;
+    // What was drawn since this buffer was last shown.
+    Rect stale;
+} PictureBuffer;
+
+typedef struct {
+    // The app draws here.
+    u32 *pixels;
+    int width, height;
+    // The size of the window that it is for, in points.
+    int window_width, window_height;
+    // The number of the configuration that it answers, 0 when that is done, and of the last one
+    // answered.
+    u32 to_confirm, confirmed;
+    // The app was told a new size and hasn't drawn it yet.
+    bool awaited;
+    // Since the last picture that was shown.
+    Rect changed;
+    // The callback that tells when to show the next one, 0 when we may at once.
+    u32 frame;
+    PictureBuffer buffers[4];
+} WaylandPicture;
+
+typedef struct {
+    // The wl_pointer, 0 while there is no mouse.
+    u32 object;
+    // It is over our window. The compositor wants to hear the event's number again when we change
+    // the shape.
+    bool inside;
+    u32 enter_serial;
+    // In pixels.
+    int x, y;
+    // The last button that went down, and that event's number: a drag needs it.
+    int pressed_button;
+    u32 press_serial;
+    // Collected until the pointer's frame event; [0] is vertical and [1] horizontal.
+    struct {
+        bool any;
+        double distance[2], steps[2];
+    } scroll;
+} Pointer;
+
+typedef struct {
+    // Which one the compositor or we show now; CURSOR_COUNT when we can't know.
+    Cursor shown;
+    float shown_scale;
+    // The compositor draws it.
+    u32 shape_device;
+    // Or we do.
+    u32 surface;
+    SharedBuffer image;
+} CursorState;
+
+typedef struct {
+    // The wl_keyboard, 0 while there is none.
+    u32 object;
+    Keymap map;
+    // The STATE_ bits that are in force, and which of the person's layouts is in use.
+    u8 state;
+    int group;
+    Compose compose;
+    // The compositor leaves repeating to us. `keycode` is 0 when no key is held.
+    struct {
+        int per_second, delay_ms;
+        u8 keycode;
+        u64 due;
+    } repeat;
+} Keyboard;
+
+// Someone else's text, or what else they copied.
+typedef struct {
+    u32 id;
+    // The best form in which there is text, see clipboard.c.
+    size_t type;
+} ClipboardOffer;
+
+typedef struct {
+    u32 device;
+    // Our text while we own the clipboard, and the object that offers it.
+    char *owned;
+    u32 source;
+    // What is on the clipboard, and an offer of which we don't know yet what it is for.
+    ClipboardOffer current, announced;
+} Clipboard;
+
+typedef struct {
+    Connection connection;
+    u32 registry, sync_callback;
+    Globals globals;
+    Output outputs[16];
+    size_t output_count;
+    // Displays that appear from now on are news.
+    bool started;
+    // The number of the last key press or click, by which we may take the clipboard.
+    u32 input_serial;
+    Pointer pointer;
+    CursorState cursor;
+    Keyboard keyboard;
+    Clipboard clipboard;
+    WaylandWindow window;
+    WaylandPicture picture;
+} Wayland;
+extern Wayland wayland;
+
+// ---- wayland.c
+
+// Waits until the compositor has handled everything sent so far.
+bool wayland_round_trip(void);
+
+// ---- window.c
+
+// Of its surfaces and the scale.
+void wayland_window_event(Event *e);
+// An output came, went or has another scale.
+void wayland_outputs_changed(void);
+
+// ---- picture.c
+
+void wayland_picture_free(void);
+// Everything has to be shown again, which happens when the window is configured.
+void wayland_picture_show_all(void);
+// The window has a new configuration with the size that the picture has. `first` is the one that
+// allows a first picture.
+void wayland_picture_same_size(bool first);
+// The window's surface goes, and with it all buffers.
+void wayland_picture_surface_gone(void);
+void wayland_picture_frame_done(u32 callback);
+void wayland_picture_buffer_released(u32 buffer);
+
+// ---- shared_buffer.c
+
+bool shared_buffer_make(SharedBuffer *b, int width, int height, u32 format);
+void shared_buffer_free(SharedBuffer *b);
+
+// ---- pointer.c and cursor.c
+
+void wayland_pointer_start(void);
+void wayland_pointer_stop(void);
+void wayland_pointer_event(Event *e);
+void wayland_cursor_free(void);
+
+// ---- keyboard.c, keymap.c and symbol_names.c
+
+void wayland_keyboard_start(void);
+void wayland_keyboard_stop(void);
+void wayland_keyboard_event(Event *e);
+void wayland_keyboard_focus(bool in);
+// Reads the text form of a keyboard layout, as compositors send it.
+bool wayland_keymap_read(Keymap *map, const char *text);
+// How many symbols a group of a key can have here.
+enum { KEYMAP_LEVELS = 8 };
+// The type of a key whose layout doesn't say, by one group of its symbols.
+const char *guess_key_type(const u32 symbols[KEYMAP_LEVELS], int levels);
+// The symbol called "eacute", say; 0 for one we do not know.
+u32 symbol_from_name(const char *name, size_t len);
+
+// ---- clipboard.c
+
+void wayland_clipboard_start(void);
+void wayland_clipboard_stop(void);
+void wayland_clipboard_event(Event *e);

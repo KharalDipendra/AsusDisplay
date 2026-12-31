@@ -281,11 +281,11 @@ static bool save(const char *path) {
 }
 
 static void press(int x, int y) {
-    Event e = {.kind = EV_MOUSE_DOWN,
-               .button = MOUSE_LEFT,
-               .clicks = 1,
-               .x = (int)((float)x * picture.scale),
-               .y = (int)((float)y * picture.scale)};
+    DesktopEvent e = {.kind = EV_MOUSE_DOWN,
+                      .mouse = {.x = (int)((float)x * picture.scale),
+                                .y = (int)((float)y * picture.scale),
+                                .button = MOUSE_LEFT,
+                                .clicks = 1}};
     ui_event(&e);
     e.kind = EV_MOUSE_UP;
     ui_event(&e);
