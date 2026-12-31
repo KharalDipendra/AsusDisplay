@@ -156,10 +156,14 @@ jobs:
             curl \
             build-essential \
             dpkg-dev \
-            file
+            file \
+            fonts-dejavu-core \
+            python3
 
-      - name: Build release binaries
-        run: make -j"$(nproc)"
+      - name: Build release binaries, and test them
+        run: |
+          make -j"$(nproc)" all tests
+          make check
 
       - name: Verify glibc compatibility (<= 2.35)
         run: packaging/linux/check_programs.sh 2.35 build/linux/asusdisplay build/linux/asusdisplay-gui

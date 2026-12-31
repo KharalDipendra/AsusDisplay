@@ -1,0 +1,33 @@
+# Which part of src may use which. tools/check_parts.py reads this in `make check`; docs/ARCHITECTURE.md says what each part is for.
+# A line names a part and the parts whose headers it may include.
+
+base:
+bus:      base
+monitor:  base bus
+gadgets:  base bus
+system:   base bus
+online:   base bus monitor
+saved:    base monitor gadgets system
+remote:   base monitor saved system
+cli:      base bus monitor gadgets system online saved remote
+service:  base bus monitor gadgets system online saved remote
+draw:     base
+desktop:  base bus draw
+ui:       base draw desktop
+app:      base bus monitor gadgets system online saved remote service draw desktop ui
+
+# Variables at file scope that change, and why each can't belong to a struct that somebody passes on. There are no others.
+
+state base/console.c             g_stdout  the handle of standard output, of which a program has one
+state desktop/desktop_linux.c    desktop   the one window, its events, and which of X11 and Wayland this session speaks
+state desktop/x11/connection.c   x11       the connection to the X server
+state desktop/wayland/connection.c wayland the connection to the compositor
+state desktop/dbus/session.c     buses     the connection to the session bus
+state desktop/windows/desktop.c  desktop   the window procedure is called without being told whose window it is
+state desktop/gamepad_linux.c    gamepad   the gamepads plugged into the computer
+state desktop/gamepad_windows.c  xinput    the system's gamepad library
+state service/channel.c          channel   the two queues between the app's thread and the service's
+state service/service.c          service   the one thread that owns the hardware
+state service/server.c           server    the socket the command-line tool connects to
+state service/downloads.c        jobs      the threads that wait for the internet
+state app/gamepad_remote.c       remote    the thread that waits for a gamepad

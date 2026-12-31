@@ -11,7 +11,7 @@ permissions:
 jobs:
   hygiene:
     name: Repo & Metadata Checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,6 +19,13 @@ jobs:
 
       - name: Check versions, links, images, line endings and the udev rule
         run: python3 tests/repo_hygiene.py
+
+      # Another version of clang-format can lay the same code out differently. This is the one of Ubuntu 24.04.
+      - name: Check the layout of the code
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format-18
+          make format-check CLANG_FORMAT=clang-format-18
 
       - name: Reject AI co-author trailers on pull requests
         if: github.event_name == 'pull_request'
@@ -36,22 +43,22 @@ jobs:
       matrix:
         include:
           - name: optimised
-            flags: CFLAGS="-O2 -Werror"
+            flags: CFLAGS=-Werror
           - name: address and undefined-behaviour checkers
             flags: DEBUG=1
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install a font for the drawing tests
+      - name: Install a font for the drawing tests, and what the window tests talk to
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core xvfb xauth dbus
 
       - name: Build
         run: make -j"$(nproc)" all tests ${{ matrix.flags }}
 
       - name: Test
-        run: make check ${{ matrix.flags }}
+        run: xvfb-run -a make check ${{ matrix.flags }}
 
   # The oldest system we support, and the one the releases are built on.
   linux-oldest:
@@ -94,7 +101,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
 
       - name: Build
-        run: make -j"$(nproc)" OS=windows all tests CFLAGS="-O2 -Werror"
+        run: make -j"$(nproc)" OS=windows all tests CFLAGS=-Werror
 
       # Only handed to the next job, and gone after a day.
       - uses: actions/upload-artifact@v4
