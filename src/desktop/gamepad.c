@@ -1,11 +1,14 @@
-// The part of the gamepad remote that is the same everywhere: buttons to menu actions, and the thread. See gamepad.h.
+// The part of the gamepad remote that is the same everywhere: buttons to menu actions, and the
+// thread. See gamepad.h.
 #include "gamepad.h"
 #include "service/worker.h"
 #include <stdatomic.h>
 
 enum { REPEAT_MS = 200 };
 
-static bool any_direction(const Pad *p) { return p->up || p->down || p->left || p->right; }
+static bool any_direction(const Pad *p) {
+    return p->up || p->down || p->left || p->right;
+}
 
 size_t pad_step(PadRemote *r, const Pad *now, u64 time_ms, u16 ops[PAD_MAX_OPS]) {
     const Pad before = r->before;
@@ -35,7 +38,7 @@ int pad_timeout(const PadRemote *r, u64 time_ms) {
     return passed < REPEAT_MS ? (int)(REPEAT_MS - passed) : 0;
 }
 
-// ---------------------------------------------------------------- the thread
+// ---- the thread
 
 static atomic_bool running;
 static Thread thread;
@@ -48,7 +51,8 @@ static void gamepad_loop(void *unused) {
         u16 ops[PAD_MAX_OPS];
         gamepad_wait(&pad, pad_timeout(&remote, now_ms()));
         size_t n = pad_step(&remote, &pad, now_ms(), ops);
-        for (size_t i = 0; i < n; i++) events_push((WorkerEvent){.kind = WE_OSD_KEY, .number = ops[i]});
+        for (size_t i = 0; i < n; i++)
+            events_push((WorkerEvent){.kind = WE_OSD_KEY, .number = ops[i]});
     }
 }
 

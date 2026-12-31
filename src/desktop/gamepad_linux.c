@@ -39,10 +39,18 @@ static void use_button(Pad *pad, u8 number, bool down) {
     }
 }
 static void use_axis(Pad *pad, u8 number, i16 value) {
-    bool low = value < -STICK_PUSHED, high = value > STICK_PUSHED;
+    bool low = value<-STICK_PUSHED, high = value> STICK_PUSHED;
     switch (number) {
-    case 0: case 6: pad->left = low; pad->right = high; break;
-    case 1: case 7: pad->up = low; pad->down = high; break;
+    case 0:
+    case 6:
+        pad->left = low;
+        pad->right = high;
+        break;
+    case 1:
+    case 7:
+        pad->up = low;
+        pad->down = high;
+        break;
     case 2: left_trigger = high; break;
     case 5: right_trigger = high; break;
     default: break;
@@ -53,10 +61,13 @@ static void use_axis(Pad *pad, u8 number, i16 value) {
 static void read_pad(Pad *pad) {
     struct js_event e;
     ssize_t n = read(pad_fd, &e, sizeof e);
-    if (n < 0) return;                       // nothing after all; a pad that is gone also reports POLLHUP or POLLERR
-    if (n != sizeof e) drop_pad(pad);
-    else if (e.type == JS_EVENT_BUTTON) use_button(pad, e.number, e.value != 0);
-    else if (e.type == JS_EVENT_AXIS) use_axis(pad, e.number, e.value);
+    if (n < 0) return; // nothing after all; a pad that is gone also reports POLLHUP or POLLERR
+    if (n != sizeof e)
+        drop_pad(pad);
+    else if (e.type == JS_EVENT_BUTTON)
+        use_button(pad, e.number, e.value != 0);
+    else if (e.type == JS_EVENT_AXIS)
+        use_axis(pad, e.number, e.value);
     pad->toggle = left_bumper && right_bumper && left_trigger && right_trigger;
 }
 
@@ -70,14 +81,16 @@ void gamepad_wait(Pad *pad, int timeout_ms) {
     if (pad_fd < 0) timeout_ms = LOOK_AGAIN_MS;
     struct pollfd fds[] = {{.fd = wake_fd, .events = POLLIN}, {.fd = pad_fd, .events = POLLIN}};
     if (poll(fds, COUNT(fds), timeout_ms) <= 0) return;
-    if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) drop_pad(pad);
-    else if (fds[1].revents) read_pad(pad);
+    if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))
+        drop_pad(pad);
+    else if (fds[1].revents)
+        read_pad(pad);
 }
 
 void gamepad_interrupt(void) {
     u64 one = 1;
     ssize_t written = write(wake_fd, &one, sizeof one);
-    (void)written;                           // can only fail when it is set already
+    (void)written; // can only fail when it is set already
 }
 
 void gamepad_close(void) {

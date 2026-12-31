@@ -1,13 +1,14 @@
-// Commands that work on a monitor: reading and changing settings, reports, saving and applying profiles.
+// Commands that work on a monitor: reading and changing settings, reports, saving and applying
+// profiles.
 #include "commands.h"
-#include "saved/profiles.h"
+#include "monitor/battery_care.h"
 #include "online/color_report.h"
 #include "online/firmware.h"
-#include "monitor/battery_care.h"
-#include "system/os_controls.h"
 #include "remote/report.h"
+#include "saved/profiles.h"
+#include "system/os_controls.h"
 
-// ---------------------------------------------------------------- JSON pieces
+// ---- JSON pieces
 
 static void put_monitor(Arena *a, Json *o, const Monitor *m) {
     json_set(o, "model", json_new_str(a, m->model));
@@ -29,7 +30,9 @@ static Json *changed(Arena *a, const Monitor *m) {
     return o;
 }
 
-static Json *hex_code(Arena *a, u8 code) { return json_new_str(a, str_fmt(a, "0x%02X", code)); }
+static Json *hex_code(Arena *a, u8 code) {
+    return json_new_str(a, str_fmt(a, "0x%02X", code));
+}
 
 static Json *reading_json(Arena *a, const Feature *f, const Reading *r) {
     Json *o = json_object(a);
@@ -75,9 +78,11 @@ static Json *feature_json(Arena *a, const Feature *f) {
     return o;
 }
 
-// ---------------------------------------------------------------- list
+// ---- list
 
-static const char *serial_of(const Monitor *m) { return m->has_edid && m->edid.has_serial ? m->edid.serial : NULL; }
+static const char *serial_of(const Monitor *m) {
+    return m->has_edid && m->edid.has_serial ? m->edid.serial : NULL;
+}
 
 void list_monitors(Arena *a, const Monitor *monitors, size_t count, bool json) {
     Json *list = json_array(a);
@@ -101,9 +106,10 @@ void list_monitors(Arena *a, const Monitor *monitors, size_t count, bool json) {
     if (json) print_json(a, list);
 }
 
-// ---------------------------------------------------------------- settings
+// ---- settings
 
-static Json *status_json(Arena *a, const Monitor *m, const Feature *const *features, const Reading *readings, const Err *errors, size_t count) {
+static Json *status_json(Arena *a, const Monitor *m, const Feature *const *features,
+                         const Reading *readings, const Err *errors, size_t count) {
     Json *o = about_monitor(a, m), *list = json_array(a);
     json_set(o, "connector", json_new_str(a, m->connector));
     json_set(o, "product_line", json_new_str(a, product_line_name(m->line)));
@@ -111,20 +117,23 @@ static Json *status_json(Arena *a, const Monitor *m, const Feature *const *featu
     json_set(o, "features", list);
     for (size_t i = 0; i < count; i++) {
         const Feature *f = features[i];
-        Json *item = *errors[i].msg ? failed_reading_json(a, f, &errors[i]) : reading_json(a, f, &readings[i]);
+        Json *item = *errors[i].msg ? failed_reading_json(a, f, &errors[i])
+                                    : reading_json(a, f, &readings[i]);
         if (!*errors[i].msg) json_set(item, "group", json_new_str(a, f->group));
         json_add(list, item);
     }
     return o;
 }
 
-static void print_status(const Monitor *m, const Feature *const *features, const Reading *readings, const Err *errors, size_t count) {
+static void print_status(const Monitor *m, const Feature *const *features, const Reading *readings,
+                         const Err *errors, size_t count) {
     out_fmt("%s (%s, %s)\n", m->model, m->id, product_line_name(m->line));
     const char *group = "";
     for (size_t i = 0; i < count; i++) {
         if (!str_eq(features[i]->group, group)) out_fmt("\n  %s\n", group = features[i]->group);
         bool failed = *errors[i].msg;
-        out_fmt("    %-24s %s%s%s\n", features[i]->key, failed ? "<" : "", failed ? errors[i].msg : readings[i].text, failed ? ">" : "");
+        out_fmt("    %-24s %s%s%s\n", features[i]->key, failed ? "<" : "",
+                failed ? errors[i].msg : readings[i].text, failed ? ">" : "");
     }
 }
 
@@ -141,16 +150,20 @@ static void status(Arena *a, Monitor *m, const Args *args, Json **result) {
         monitor_read(m, features[count], &cache, &readings[count], &errors[count]);
         count++;
     }
-    if (args->json) *result = status_json(a, m, features, readings, errors, count);
-    else print_status(m, features, readings, errors, count);
+    if (args->json)
+        *result = status_json(a, m, features, readings, errors, count);
+    else
+        print_status(m, features, readings, errors, count);
 }
 
 static void print_feature(Arena *a, const Feature *f) {
-    const char *code = f->kind == KIND_TOGGLE ? str_fmt(a, "0x%02X/%04X", f->code, f->bit) : str_fmt(a, "0x%02X", f->code);
+    const char *code = f->kind == KIND_TOGGLE ? str_fmt(a, "0x%02X/%04X", f->code, f->bit)
+                                              : str_fmt(a, "0x%02X", f->code);
     out_fmt("%-24s %-12s %s%s\n", f->key, code, f->label, f->force ? " (needs --force)" : "");
     if (!f->choice_count) return;
     StrList names = {.arena = a};
-    for (size_t i = 0; i < f->choice_count; i++) list_push(&names, f->choices[i].name);
+    for (size_t i = 0; i < f->choice_count; i++)
+        list_push(&names, f->choices[i].name);
     out_fmt("%-37s %s\n", "", list_join(a, &names, ", "));
 }
 
@@ -159,8 +172,10 @@ static void show_features(Arena *a, Monitor *m, const Args *args, Json **result)
     size_t count = monitor_features(m, args->all, features);
     Json *list = json_array(a);
     for (size_t i = 0; i < count; i++) {
-        if (args->json) json_add(list, feature_json(a, features[i]));
-        else print_feature(a, features[i]);
+        if (args->json)
+            json_add(list, feature_json(a, features[i]));
+        else
+            print_feature(a, features[i]);
     }
     *result = about_monitor(a, m);
     json_set(*result, "features", list);
@@ -222,13 +237,15 @@ static bool caps(Arena *a, Monitor *m, const Args *args, Json **result, Err *err
         size_t count;
         const u16 *values = caps_values(c, (u8)code, &count);
         StrList shown = {.arena = a};
-        for (size_t i = 0; i < count; i++) list_push(&shown, str_fmt(a, args->json ? "0x%02X" : "%02X", values[i]));
+        for (size_t i = 0; i < count; i++)
+            list_push(&shown, str_fmt(a, args->json ? "0x%02X" : "%02X", values[i]));
         if (!args->json) {
             out_fmt("0x%02X %s\n", code, list_join(a, &shown, " "));
             continue;
         }
         Json *list = json_array(a);
-        for (size_t i = 0; i < shown.len; i++) json_add(list, json_new_str(a, shown.at[i]));
+        for (size_t i = 0; i < shown.len; i++)
+            json_add(list, json_new_str(a, shown.at[i]));
         json_set(codes, str_fmt(a, "0x%02X", code), list);
     }
     *result = about_monitor(a, m);
@@ -239,9 +256,11 @@ static bool caps(Arena *a, Monitor *m, const Args *args, Json **result, Err *err
 
 static bool raw(Arena *a, Monitor *m, const Args *args, Json **result, Err *err) {
     i64 code, value;
-    if (!parse_number(args->text[0], &code) || code < 0 || code > UINT8_MAX) return fail(err, "code must be 0-255 (0xE2 or 226)");
+    if (!parse_number(args->text[0], &code) || code < 0 || code > UINT8_MAX)
+        return fail(err, "code must be 0-255 (0xE2 or 226)");
     if (args->text[1]) {
-        if (!parse_number(args->text[1], &value) || value < 0 || value > UINT16_MAX) return fail(err, "value must be 0-65535");
+        if (!parse_number(args->text[1], &value) || value < 0 || value > UINT16_MAX)
+            return fail(err, "value must be 0-65535");
         if (!monitor_set(m, (u8)code, (u16)value, err)) return false;
         *result = changed(a, m);
         json_set(*result, "code", hex_code(a, (u8)code));
@@ -254,18 +273,21 @@ static bool raw(Arena *a, Monitor *m, const Args *args, Json **result, Err *err)
     json_set(*result, "code", hex_code(a, (u8)code));
     json_set(*result, "current", json_new_int(a, vcp.current));
     json_set(*result, "max", json_new_int(a, vcp.max));
-    if (!args->json) out_fmt("current %u (0x%04X), max %u (0x%04X)\n", vcp.current, vcp.current, vcp.max, vcp.max);
+    if (!args->json)
+        out_fmt("current %u (0x%04X), max %u (0x%04X)\n", vcp.current, vcp.current, vcp.max,
+                vcp.max);
     return true;
 }
 
-// ---------------------------------------------------------------- profiles
+// ---- profiles
 
 static bool save_profile(Arena *a, Monitor *m, const Args *args, Json **result, Err *err) {
     Profile p;
     if (!profile_capture(a, m, args->text[0], &p, err)) return false;
     const char *path = profile_save(a, &p, err);
     if (!path) return false;
-    if (!args->json) out_fmt("saved profile '%s' (%zu settings) to %s\n", p.name, p.value_count, path);
+    if (!args->json)
+        out_fmt("saved profile '%s' (%zu settings) to %s\n", p.name, p.value_count, path);
     *result = about_monitor(a, m);
     json_set(*result, "name", json_new_str(a, p.name));
     json_set(*result, "settings", json_new_int(a, (i64)p.value_count));
@@ -285,7 +307,7 @@ static bool apply_profile(Arena *a, Monitor *m, const Args *args, Json **result,
     return true;
 }
 
-// ---------------------------------------------------------------- reports
+// ---- reports
 
 static void report(Arena *a, Monitor *m, const Args *args, Json **result) {
     const char *markdown = device_report(a, m);
@@ -298,7 +320,8 @@ static void print_firmware(Arena *a, const FirmwareCheck *c, const char *saved) 
     char current[12] = "unknown", latest[12] = "unknown";
     if (c->has_current) firmware_label(c->current, current);
     if (c->has_latest) firmware_label(c->latest, latest);
-    out_fmt("%s installed: %s (MCU: %s)\n", c->model, current, c->has_current_mcu ? str_fmt(a, "%u", c->current_mcu) : "-");
+    out_fmt("%s installed: %s (MCU: %s)\n", c->model, current,
+            c->has_current_mcu ? str_fmt(a, "%u", c->current_mcu) : "-");
     if (c->up_to_date) {
         out_puts("firmware is up to date\n");
         return;
@@ -311,7 +334,8 @@ static bool check_firmware(Arena *a, Monitor *m, const Args *args, Json **result
     FirmwareCheck c;
     if (!firmware_check(a, m, &c, err)) return false;
     const char *saved = NULL;
-    if (args->download && c.url && !(saved = firmware_download(a, c.url, args->download, err))) return false;
+    if (args->download && c.url && !(saved = firmware_download(a, c.url, args->download, err)))
+        return false;
     if (!args->json) print_firmware(a, &c, saved);
     *result = json_object(a);
     json_set(*result, "result", firmware_json(a, &c));
@@ -328,7 +352,8 @@ static bool color_report(Arena *a, const Monitor *m, const Args *args, Json **re
     if (!args->json) {
         out_fmt("%s (%s) · Date: %s · Meter: %s\n", r.model, r.serial, r.date, r.color_meter);
         out_fmt("sRGB coverage: %.2f%% (%s) · Avg dE: %.2f · Max dE: %.2f · Gamma: %.2f\n",
-                r.srgb_coverage, r.gamut_pass ? "pass" : "fail", r.delta_e_avg, r.delta_e_max, r.srgb_gamma);
+                r.srgb_coverage, r.gamut_pass ? "pass" : "fail", r.delta_e_avg, r.delta_e_max,
+                r.srgb_gamma);
         if (args->out) out_fmt("saved HTML report to %s\n", args->out);
     }
     *result = json_object(a);
@@ -337,18 +362,23 @@ static bool color_report(Arena *a, const Monitor *m, const Args *args, Json **re
     return true;
 }
 
-// ---------------------------------------------------------------- power and the operating system
+// ---- power and the operating system
 
 static OptU16 read_code(Monitor *m, u8 code) {
     Vcp vcp;
     return monitor_get(m, code, &vcp, NULL) ? SOME_U16(vcp.current) : (OptU16){0};
 }
 
-static const char *with_unit(Arena *a, OptU16 value, const char *unit) { return value.ok ? str_fmt(a, "%u%s", value.v, unit) : "-"; }
-static Json *optional_int(Arena *a, OptU16 value) { return value.ok ? json_new_int(a, value.v) : json_null(a); }
+static const char *with_unit(Arena *a, OptU16 value, const char *unit) {
+    return value.ok ? str_fmt(a, "%u%s", value.v, unit) : "-";
+}
+static Json *optional_int(Arena *a, OptU16 value) {
+    return value.ok ? json_new_int(a, value.v) : json_null(a);
+}
 
 static void zenscreen(Arena *a, Monitor *m, const Args *args, Json **result) {
-    OptU16 battery = read_code(m, VCP_BATTERY), pd_in = read_code(m, VCP_PD_IN), pd_out = read_code(m, VCP_PD_OUT);
+    OptU16 battery = read_code(m, VCP_BATTERY), pd_in = read_code(m, VCP_PD_IN),
+           pd_out = read_code(m, VCP_PD_OUT);
     if (battery.v > 100) battery.ok = false;
     HostPower host = host_power();
     OptU16 host_battery = {host.has_battery, host.percent};
@@ -357,7 +387,8 @@ static void zenscreen(Arena *a, Monitor *m, const Args *args, Json **result) {
         out_fmt("  monitor battery (0xD5): %s\n", with_unit(a, battery, "%"));
         out_fmt("  USB-C PD-In (0xD8):     %s\n", with_unit(a, pd_in, " W"));
         out_fmt("  USB-C PD-Out (0xD9):    %s\n", with_unit(a, pd_out, " W"));
-        out_fmt("  host power:             %s (%s)\n", host.on_ac ? "AC" : "Battery", with_unit(a, host_battery, "%"));
+        out_fmt("  host power:             %s (%s)\n", host.on_ac ? "AC" : "Battery",
+                with_unit(a, host_battery, "%"));
     }
     *result = about_monitor(a, m);
     json_set(*result, "battery_percent", optional_int(a, battery));
@@ -386,25 +417,25 @@ static bool rotate(Arena *a, const Monitor *m, const Args *args, Json **result, 
     return true;
 }
 
-// ---------------------------------------------------------------- which is which
+// ---- which is which
 
 bool monitor_command(Arena *a, Monitor *m, const Args *args, Json **result, Err *err) {
     switch (args->command) {
-        case CMD_STATUS: status(a, m, args, result); return true;
-        case CMD_FEATURES: show_features(a, m, args, result); return true;
-        case CMD_GET: return get(a, m, args, result, err);
-        case CMD_SET: return set(a, m, args, result, err);
-        case CMD_DEBUG: debug(a, m, args, result); return true;
-        case CMD_CAPS: return caps(a, m, args, result, err);
-        case CMD_RAW: return raw(a, m, args, result, err);
-        case CMD_PROFILE_SAVE: return save_profile(a, m, args, result, err);
-        case CMD_PROFILE_APPLY: return apply_profile(a, m, args, result, err);
-        case CMD_REPORT: report(a, m, args, result); return true;
-        case CMD_FIRMWARE_CHECK: return check_firmware(a, m, args, result, err);
-        case CMD_COLOR_REPORT: return color_report(a, m, args, result, err);
-        case CMD_ZENSCREEN: zenscreen(a, m, args, result); return true;
-        case CMD_OS_HDR: return set_hdr(a, m, args, result, err);
-        case CMD_OS_ROTATE: return rotate(a, m, args, result, err);
-        default: return fail(err, "this command needs no monitor");
+    case CMD_STATUS: status(a, m, args, result); return true;
+    case CMD_FEATURES: show_features(a, m, args, result); return true;
+    case CMD_GET: return get(a, m, args, result, err);
+    case CMD_SET: return set(a, m, args, result, err);
+    case CMD_DEBUG: debug(a, m, args, result); return true;
+    case CMD_CAPS: return caps(a, m, args, result, err);
+    case CMD_RAW: return raw(a, m, args, result, err);
+    case CMD_PROFILE_SAVE: return save_profile(a, m, args, result, err);
+    case CMD_PROFILE_APPLY: return apply_profile(a, m, args, result, err);
+    case CMD_REPORT: report(a, m, args, result); return true;
+    case CMD_FIRMWARE_CHECK: return check_firmware(a, m, args, result, err);
+    case CMD_COLOR_REPORT: return color_report(a, m, args, result, err);
+    case CMD_ZENSCREEN: zenscreen(a, m, args, result); return true;
+    case CMD_OS_HDR: return set_hdr(a, m, args, result, err);
+    case CMD_OS_ROTATE: return rotate(a, m, args, result, err);
+    default: return fail(err, "this command needs no monitor");
     }
 }

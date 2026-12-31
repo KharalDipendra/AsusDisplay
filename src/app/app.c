@@ -1,10 +1,13 @@
-// The running app: start and end, what the worker reports, and everything that ends by itself after a while.
+// The running app: start and end, what the worker reports, and everything that ends by itself after
+// a while.
 #include "app_parts.h"
 #include "desktop/window.h"
 
-// ---------------------------------------------------------------- talking to the worker and to the person
+// ---- talking to the worker and to the person
 
-u32 app_send(App *a, CommandKind kind) { return commands_push((Command){.kind = kind, .monitor = a->active}); }
+u32 app_send(App *a, CommandKind kind) {
+    return commands_push((Command){.kind = kind, .monitor = a->active});
+}
 
 u32 app_send_text(App *a, CommandKind kind, const char *text) {
     Command c = {.kind = kind, .monitor = a->active};
@@ -18,7 +21,10 @@ u32 app_send_path(App *a, CommandKind kind, const char *path) {
 }
 
 static void show_toast(App *a, bool is_error, UndoKind undo, const char *fmt, va_list args) {
-    enum { SHORT_MS = 4000, LONG_MS = 8000 };  // errors take longer to read, and Undo needs time to decide
+    enum {
+        SHORT_MS = 4000,
+        LONG_MS = 8000
+    }; // errors take longer to read, and Undo needs time to decide
     Arena t = {0};
     Buf text = {.arena = &t};
     buf_vfmt(&text, fmt, args);
@@ -41,7 +47,7 @@ void app_message(App *a, bool is_error, const char *fmt, ...) {
     va_end(args);
 }
 
-// ---------------------------------------------------------------- monitors come and go
+// ---- monitors come and go
 
 // The strings of the event become the app's own: its arena takes the place of the old one.
 static void keep_arena(Arena *own, WorkerEvent *e) {
@@ -51,8 +57,10 @@ static void keep_arena(Arena *own, WorkerEvent *e) {
 }
 
 static void release_monitor(AppMonitor *m) {
-    Arena *arenas[] = {&m->features_arena, &m->baselines_arena, &m->firmware_arena, &m->report_arena};
-    for (size_t i = 0; i < COUNT(arenas); i++) arena_release(arenas[i]);
+    Arena *arenas[] = {&m->features_arena, &m->baselines_arena, &m->firmware_arena,
+                       &m->report_arena};
+    for (size_t i = 0; i < COUNT(arenas); i++)
+        arena_release(arenas[i]);
 }
 
 // A factory report never changes, so it stays with its monitor.
@@ -65,7 +73,8 @@ static void move_report(AppMonitor *to, AppMonitor *from) {
 
 static size_t find_monitor(const AppMonitor *list, size_t count, const char *id) {
     size_t i = 0;
-    while (i < count && !str_eq(list[i].id, id)) i++;
+    while (i < count && !str_eq(list[i].id, id))
+        i++;
     return i;
 }
 
@@ -77,8 +86,14 @@ static void on_monitors(App *a, WorkerEvent *e) {
     for (size_t i = 0; i < e->count; i++) {
         const MonitorInfo *info = &infos[i];
         list[i] = (AppMonitor){
-            .id = info->id, .model = info->model, .connector = info->connector, .serial = info->serial, .line = info->line,
-            .is_oled = info->is_oled, .is_dock = info->is_dock, .is_self_calibrating = info->is_self_calibrating,
+            .id = info->id,
+            .model = info->model,
+            .connector = info->connector,
+            .serial = info->serial,
+            .line = info->line,
+            .is_oled = info->is_oled,
+            .is_dock = info->is_dock,
+            .is_self_calibrating = info->is_self_calibrating,
         };
         size_t before = find_monitor(a->monitors, a->monitor_count, info->id);
         if (before == a->monitor_count) continue;
@@ -87,11 +102,12 @@ static void on_monitors(App *a, WorkerEvent *e) {
         active = i;
         still_there = true;
     }
-    for (size_t i = 0; i < a->monitor_count; i++) release_monitor(&a->monitors[i]);
+    for (size_t i = 0; i < a->monitor_count; i++)
+        release_monitor(&a->monitors[i]);
     a->monitors = list;
     a->monitor_count = e->count;
     a->active = active < e->count ? active : 0;
-    if (!still_there) a->confirm.visible = false;  // the question was about a monitor that is gone
+    if (!still_there) a->confirm.visible = false; // the question was about a monitor that is gone
     a->scanning = false;
     a->idle_dimmed = false;
     copy_text(a->discovery_hint, sizeof a->discovery_hint, e->text ? e->text : "");
@@ -104,9 +120,11 @@ static void on_monitors(App *a, WorkerEvent *e) {
     app_send(a, CMD_LOAD);
 }
 
-// ---------------------------------------------------------------- settings of a monitor
+// ---- settings of a monitor
 
-static bool is_newer(const FeatureState *f, u32 seq) { return f && f->pending_seq > seq; }
+static bool is_newer(const FeatureState *f, u32 seq) {
+    return f && f->pending_seq > seq;
+}
 
 // The value as it was sent a moment ago, which this answer cannot know about yet.
 static void keep_sent_value(FeatureState *f, const FeatureState *sent) {
@@ -166,7 +184,8 @@ static void on_write_done(AppMonitor *m, const WorkerEvent *e) {
 static void on_failed(App *a, AppMonitor *m, const WorkerEvent *e) {
     m->failed = true;
     m->reloading_mode = false;
-    for (size_t i = 0; i < m->feature_count; i++) m->features[i].pending_seq = 0;
+    for (size_t i = 0; i < m->feature_count; i++)
+        m->features[i].pending_seq = 0;
     if (e->text) copy_text(a->discovery_hint, sizeof a->discovery_hint, e->text);
     a->tray_changed = true;
 }
@@ -174,7 +193,8 @@ static void on_failed(App *a, AppMonitor *m, const WorkerEvent *e) {
 static void on_baseline(AppMonitor *m, const WorkerEvent *e) {
     const FeatureState *list = e->data;
     if (e->kind == WE_BASELINE) m->baseline_count = 0;
-    for (size_t i = 0; i < e->count; i++) baseline_take(m, &list[i]);
+    for (size_t i = 0; i < e->count; i++)
+        baseline_take(m, &list[i]);
 }
 
 static void on_monitor_event(App *a, WorkerEvent *e) {
@@ -185,7 +205,8 @@ static void on_monitor_event(App *a, WorkerEvent *e) {
     case WE_FAILED: on_failed(a, m, e); break;
     case WE_FEATURES: on_features(a, m, e); break;
     case WE_WRITE_DONE: on_write_done(m, e); break;
-    case WE_BASELINE: case WE_BASELINE_FEATURE: on_baseline(m, e); break;
+    case WE_BASELINE:
+    case WE_BASELINE_FEATURE: on_baseline(m, e); break;
     case WE_COMPARING: m->comparing = e->on; break;
     case WE_FIRMWARE:
         m->firmware = e->data;
@@ -199,12 +220,14 @@ static void on_monitor_event(App *a, WorkerEvent *e) {
     }
 }
 
-// ---------------------------------------------------------------- devices and rules
+// ---- devices and rules
 
-// What was changed here since the worker looked is kept, or a colour slider would jump back while it is dragged.
+// What was changed here since the worker looked is kept, or a colour slider would jump back while
+// it is dragged.
 static void on_lightbar(App *a, WorkerEvent *e) {
     LightbarView *view = e->data;
-    if (view && a->has_lightbar && e->seq < a->seq_lightbar) view->state.zones = a->lightbar.state.zones;
+    if (view && a->has_lightbar && e->seq < a->seq_lightbar)
+        view->state.zones = a->lightbar.state.zones;
     if (view && a->has_lightbar && e->seq < a->seq_lightbar_auto) {
         view->automation = lightbar_config_copy(&e->arena, &a->lightbar.automation);
     }
@@ -248,7 +271,7 @@ static void on_os(App *a, WorkerEvent *e) {
     app_sync_target_mode(a);
 }
 
-// ---------------------------------------------------------------- updates, and what comes from outside
+// ---- updates, and what comes from outside
 
 static void on_update_info(App *a, WorkerEvent *e) {
     a->has_update = true;
@@ -256,8 +279,10 @@ static void on_update_info(App *a, WorkerEvent *e) {
     keep_arena(&a->update_arena, e);
     a->update_checking = false;
     if (!e->on) return;
-    if (a->update.available) a->update_dismissed[0] = 0;
-    else app_message(a, false, "AsusDisplay %s is up to date", a->update.current);
+    if (a->update.available)
+        a->update_dismissed[0] = 0;
+    else
+        app_message(a, false, "AsusDisplay %s is up to date", a->update.current);
 }
 
 static void on_update_event(App *a, WorkerEvent *e) {
@@ -265,7 +290,7 @@ static void on_update_event(App *a, WorkerEvent *e) {
     switch (e->kind) {
     case WE_UPDATE_INFO: on_update_info(a, e); break;
     case WE_UPDATE_CHECK_FAILED:
-        if (!e->on) break;  // nobody asked, so nobody needs to know
+        if (!e->on) break; // nobody asked, so nobody needs to know
         a->update_checking = false;
         app_message(a, true, "Update check failed: %s", e->text);
         break;
@@ -297,10 +322,15 @@ static void on_show(App *a, const WorkerEvent *e) {
 static void on_event(App *a, WorkerEvent *e) {
     switch (e->kind) {
     case WE_MONITORS: on_monitors(a, e); break;
-    case WE_LOADED: case WE_FAILED: case WE_FEATURES: case WE_WRITE_DONE: case WE_BASELINE: case WE_BASELINE_FEATURE:
-    case WE_COMPARING: case WE_FIRMWARE: case WE_COLOR_REPORT:
-        on_monitor_event(a, e);
-        break;
+    case WE_LOADED:
+    case WE_FAILED:
+    case WE_FEATURES:
+    case WE_WRITE_DONE:
+    case WE_BASELINE:
+    case WE_BASELINE_FEATURE:
+    case WE_COMPARING:
+    case WE_FIRMWARE:
+    case WE_COLOR_REPORT: on_monitor_event(a, e); break;
     case WE_IDLE_DIM: a->idle_dimmed = e->on; break;
     case WE_LIGHTBAR: on_lightbar(a, e); break;
     case WE_PROFILES:
@@ -315,7 +345,9 @@ static void on_event(App *a, WorkerEvent *e) {
         keep_arena(&a->apps_arena, e);
         break;
     case WE_SCHEDULE: on_schedule(a, e); break;
-    case WE_ZENSCREEN: if (e->seq >= a->seq_zenscreen) a->zenscreen = *(ZenConfig *)e->data; break;
+    case WE_ZENSCREEN:
+        if (e->seq >= a->seq_zenscreen) a->zenscreen = *(ZenConfig *)e->data;
+        break;
     case WE_ICC:
         a->icc_profiles = e->data;
         a->icc_count = e->count;
@@ -328,17 +360,19 @@ static void on_event(App *a, WorkerEvent *e) {
         app_message(a, false, "Support report copied to the clipboard");
         break;
     case WE_READY_TO_QUIT: a->quit = true; break;
-    case WE_UPDATE_INFO: case WE_UPDATE_CHECK_FAILED: case WE_UPDATE_PROGRESS: case WE_UPDATE_FAILED: case WE_UPDATE_MANUAL:
-    case WE_UPDATE_RESTART:
-        on_update_event(a, e);
-        break;
+    case WE_UPDATE_INFO:
+    case WE_UPDATE_CHECK_FAILED:
+    case WE_UPDATE_PROGRESS:
+    case WE_UPDATE_FAILED:
+    case WE_UPDATE_MANUAL:
+    case WE_UPDATE_RESTART: on_update_event(a, e); break;
     case WE_MESSAGE: app_message(a, e->on, "%s", e->text); break;
     case WE_SHOW: on_show(a, e); break;
     case WE_OSD_KEY: app_osd_key(a, (u16)e->number); break;
     }
 }
 
-// ---------------------------------------------------------------- timers
+// ---- timers
 
 static bool passed(u64 *until, u64 now) {
     if (!*until || now < *until) return false;
@@ -363,7 +397,8 @@ static void run_timers(App *a) {
         a->dirty = true;
     }
     if (passed(&a->linger_until, now)) {
-        for (size_t i = 0; i < a->monitor_count; i++) a->monitors[i].footer_linger = false;
+        for (size_t i = 0; i < a->monitor_count; i++)
+            a->monitors[i].footer_linger = false;
         a->dirty = true;
     }
     if (passed(&a->badge_at, now)) {
@@ -375,7 +410,8 @@ static void run_timers(App *a) {
 int app_next_timeout(const App *a) {
     const u64 times[] = {a->toast_until, a->linger_until, a->badge_at};
     u64 next = 0, now = now_ms();
-    for (size_t i = 0; i < COUNT(times); i++) if (times[i] && (!next || times[i] < next)) next = times[i];
+    for (size_t i = 0; i < COUNT(times); i++)
+        if (times[i] && (!next || times[i] < next)) next = times[i];
     if (!next) return -1;
     return next > now ? (int)(next - now) : 0;
 }
@@ -396,14 +432,19 @@ void app_update(App *a) {
     run_timers(a);
 }
 
-// ---------------------------------------------------------------- start and end
+// ---- start and end
 
 void app_start(App *a, const AppOptions *o) {
     *a = (App){
-        .dirty = true, .tray_changed = true, .show_window = !o->hidden,
-        .settings = settings_load(), .autostart = autostart_enabled(),
-        .active = o->monitor > 0 ? (size_t)o->monitor : 0, .scanning = true,
-        .appsync = {.default_mode = -1}, .next_id = 1,
+        .dirty = true,
+        .tray_changed = true,
+        .show_window = !o->hidden,
+        .settings = settings_load(),
+        .autostart = autostart_enabled(),
+        .active = o->monitor > 0 ? (size_t)o->monitor : 0,
+        .scanning = true,
+        .appsync = {.default_mode = -1},
+        .next_id = 1,
     };
     a->sent_settings = a->settings;
     a->hotkeys = hotkeys_load(a->settings.hotkeys_enabled);
@@ -425,10 +466,14 @@ void app_stop(App *a) {
     worker_stop(PATIENCE_MS);
     daemon_stop();
     events_close();
-    for (size_t i = 0; i < a->monitor_count; i++) release_monitor(&a->monitors[i]);
-    Arena *arenas[] = {&a->monitors_arena, &a->lightbar_arena, &a->profiles_arena, &a->schedule_arena, &a->appsync_arena,
-                       &a->apps_arena, &a->icc_arena, &a->os_arena, &a->update_arena, &a->undo_arena};
-    for (size_t i = 0; i < COUNT(arenas); i++) arena_release(arenas[i]);
+    for (size_t i = 0; i < a->monitor_count; i++)
+        release_monitor(&a->monitors[i]);
+    Arena *arenas[] = {&a->monitors_arena, &a->lightbar_arena, &a->profiles_arena,
+                       &a->schedule_arena, &a->appsync_arena,  &a->apps_arena,
+                       &a->icc_arena,      &a->os_arena,       &a->update_arena,
+                       &a->undo_arena};
+    for (size_t i = 0; i < COUNT(arenas); i++)
+        arena_release(arenas[i]);
     *a = (App){.quit = true};
 }
 
@@ -437,18 +482,22 @@ void app_window_shown(App *a, bool visible) {
     a->window_visible = visible;
     a->show_window = false;
     a->dirty |= visible;
-    if (!visible) {                                         // it opens again on the first page, without an old question
+    if (!visible) { // it opens again on the first page, without an old question
         a->confirm.visible = false;
         a->page = PAGE_PICTURE;
     }
-    if (visible && !a->installed_app_count) app_send(a, CMD_INSTALLED_APPS);  // takes a while, and only the window needs it
+    if (visible && !a->installed_app_count)
+        app_send(a, CMD_INSTALLED_APPS); // takes a while, and only the window needs it
 }
 
-void app_displays_changed(App *a) { app_send(a, CMD_CHECK_DISPLAYS); }
+void app_displays_changed(App *a) {
+    app_send(a, CMD_CHECK_DISPLAYS);
+}
 
 void app_request_quit(App *a) {
     size_t changed = 0;
-    for (size_t i = 0; i < a->monitor_count; i++) changed += app_changed_count(a, i);
+    for (size_t i = 0; i < a->monitor_count; i++)
+        changed += app_changed_count(a, i);
     if (!changed) {
         a->quit = true;
         return;
@@ -465,4 +514,6 @@ void app_quit_revert(App *a) {
     a->dirty = true;
     app_send(a, CMD_REVERT_AND_QUIT);
 }
-void app_quit_keep(App *a) { a->quit = true; }
+void app_quit_keep(App *a) {
+    a->quit = true;
+}

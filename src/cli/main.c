@@ -1,4 +1,5 @@
-// asusdisplay, the command-line tool. Exit codes: 0 done, 1 failed, 2 the command line makes no sense.
+// asusdisplay, the command-line tool. Exit codes: 0 done, 1 failed, 2 the command line makes no
+// sense.
 #include "commands.h"
 #include <math.h>
 
@@ -15,7 +16,8 @@ static bool no_monitors(Arena *a, Err *err) {
 // Runs the command on every selected monitor. The first failure ends it.
 static bool run_on_selected(Arena *a, const Args *args, Monitor *monitors, size_t count, Err *err) {
     size_t *picked, picked_count;
-    if (!monitors_select(a, monitors, count, args->display, &picked, &picked_count, err)) return false;
+    if (!monitors_select(a, monitors, count, args->display, &picked, &picked_count, err))
+        return false;
     Json *results = json_array(a);
     for (size_t i = 0; i < picked_count; i++) {
         Monitor *m = &monitors[picked[i]];
@@ -23,7 +25,7 @@ static bool run_on_selected(Arena *a, const Args *args, Monitor *monitors, size_
         if (!args->json && picked_count > 1) out_fmt("== %s (%s)\n", m->model, m->id);
         if (!monitor_command(a, m, args, &result, err)) return false;
         if (result) json_add(results, result);
-        out_flush();  // the next monitor may take seconds
+        out_flush(); // the next monitor may take seconds
     }
     if (args->json && results->count) print_one_or_all(a, results);
     return true;
@@ -40,27 +42,44 @@ static bool run_on_monitors(Arena *a, const Args *args, Err *err) {
     Monitor *monitors = monitors_find(a, &options, &count);
     if (!count) return no_monitors(a, err);
     bool ok = true;
-    if (args->command == CMD_LIST) list_monitors(a, monitors, count, args->json);
-    else ok = run_on_selected(a, args, monitors, count, err);
+    if (args->command == CMD_LIST)
+        list_monitors(a, monitors, count, args->json);
+    else
+        ok = run_on_selected(a, args, monitors, count, err);
     monitors_close(monitors, count);
     return ok;
 }
 
-// The app decides itself which bus to use and how long to wait, so a command with such wishes is done here.
+// The app decides itself which bus to use and how long to wait, so a command with such wishes is
+// done here.
 static bool may_use_app(const Args *args) {
-    return args->bus < 0 && !args->no_cache && !args->verbose && fabs(args->sleep_mult - 1.0) < 1e-15;
+    return args->bus < 0 && !args->no_cache && !args->verbose
+           && fabs(args->sleep_mult - 1.0) < 1e-15;
 }
 
 static bool run(Arena *a, const Args *args, Err *err) {
     switch (args->command) {
-        case CMD_LIGHTBAR_STATUS: case CMD_LIGHTBAR_WHITE: case CMD_LIGHTBAR_FRONT_OFF: case CMD_LIGHTBAR_RGB: case CMD_LIGHTBAR_RGB_OFF:
-        case CMD_LIGHTBAR_PRESET: case CMD_LIGHTBAR_OFF: return lightbar_command(a, args, err);
-        case CMD_DIAL_STATUS: case CMD_DIAL_MODE: case CMD_DIAL_VIBRATION: return dial_command(a, args, err);
-        case CMD_ICC_LIST: case CMD_ICC_INSTALL: return icc_command(a, args, err);
-        case CMD_PROFILE_LIST: case CMD_PROFILE_DELETE: case CMD_PROFILE_EXPORT: case CMD_PROFILE_IMPORT: return profile_file_command(a, args, err);
-        case CMD_OS_INFO: case CMD_OS_THEME: case CMD_OS_TASKBAR: return os_command(a, args, err);
-        case CMD_UPDATE: return update_command(a, args, err);
-        default: break;
+    case CMD_LIGHTBAR_STATUS:
+    case CMD_LIGHTBAR_WHITE:
+    case CMD_LIGHTBAR_FRONT_OFF:
+    case CMD_LIGHTBAR_RGB:
+    case CMD_LIGHTBAR_RGB_OFF:
+    case CMD_LIGHTBAR_PRESET:
+    case CMD_LIGHTBAR_OFF: return lightbar_command(a, args, err);
+    case CMD_DIAL_STATUS:
+    case CMD_DIAL_MODE:
+    case CMD_DIAL_VIBRATION: return dial_command(a, args, err);
+    case CMD_ICC_LIST:
+    case CMD_ICC_INSTALL: return icc_command(a, args, err);
+    case CMD_PROFILE_LIST:
+    case CMD_PROFILE_DELETE:
+    case CMD_PROFILE_EXPORT:
+    case CMD_PROFILE_IMPORT: return profile_file_command(a, args, err);
+    case CMD_OS_INFO:
+    case CMD_OS_THEME:
+    case CMD_OS_TASKBAR: return os_command(a, args, err);
+    case CMD_UPDATE: return update_command(a, args, err);
+    default: break;
     }
     AppAnswer answer = may_use_app(args) ? run_in_app(a, args, err) : APP_NOT_ASKED;
     return answer == APP_NOT_ASKED ? run_on_monitors(a, args, err) : answer == APP_DONE;

@@ -2,7 +2,11 @@
 #pragma once
 #include "base.h"
 
-typedef struct { u32 state[8]; u64 total; u8 block[64]; } Sha256;
+typedef struct {
+    u32 state[8];
+    u64 total;
+    u8 block[64];
+} Sha256;
 void sha256_init(Sha256 *h);
 void sha256_add(Sha256 *h, const void *data, size_t n);
-void sha256_hex(Sha256 *h, char out[65]);  // finishes the hash; lower-case hex
+void sha256_hex(Sha256 *h, char out[65]); // finishes the hash; lower-case hex

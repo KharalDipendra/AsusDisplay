@@ -1,8 +1,9 @@
-// The worker thread: takes commands one by one, and in between reads monitors, starts devices and runs what has a timer.
+// The worker thread: takes commands one by one, and in between reads monitors, starts devices and
+// runs what has a timer.
 #include "worker.h"
 #include <stdio.h>
 
-// ---------------------------------------------------------------- reporting back
+// ---- reporting back
 
 void worker_emit(Worker *w, WorkerEvent e) {
     e.seq = w->seq;
@@ -27,7 +28,7 @@ static void emit_profiles(Worker *w) {
     worker_emit(w, e);
 }
 
-// ---------------------------------------------------------------- state
+// ---- state
 
 static void worker_init(Worker *w, const Settings *s, bool all_vcp) {
     *w = (Worker){.settings = *s, .all_vcp = all_vcp, .last_pip_mode = 1, .osd_open_on = -1};
@@ -42,12 +43,14 @@ static void worker_init(Worker *w, const Settings *s, bool all_vcp) {
 
 static void worker_free(Worker *w) {
     if (w->monitor_count) monitors_close(w->found, w->monitor_count);
-    for (size_t i = 0; i < w->bar_count; i++) hid_close(&w->bars[i]);
+    for (size_t i = 0; i < w->bar_count; i++)
+        hid_close(&w->bars[i]);
     if (w->has_dial) hid_close(&w->dial);
     idle_end();
-    Arena *arenas[] = {&w->arena, &w->monitors_arena, &w->os_arena, &w->appsync_arena, &w->schedule_arena, &w->bar_arena,
-                       &w->bar_auto_arena};
-    for (size_t i = 0; i < COUNT(arenas); i++) arena_release(arenas[i]);
+    Arena *arenas[] = {&w->arena,          &w->monitors_arena, &w->os_arena,      &w->appsync_arena,
+                       &w->schedule_arena, &w->bar_arena,      &w->bar_auto_arena};
+    for (size_t i = 0; i < COUNT(arenas); i++)
+        arena_release(arenas[i]);
 }
 
 // The app sends all of its settings at once; what differs from before decides what has to be done.
@@ -55,12 +58,14 @@ static void use_settings(Worker *w, const Settings *new) {
     Settings old = w->settings;
     w->settings = *new;
     w->settings.sleep_multiplier = sane_sleep_multiplier(new->sleep_multiplier);
-    if (old.auto_rotate != new->auto_rotate) for (MonitorNote *n = w->notes; n; n = n->next) n->degrees = -1;
+    if (old.auto_rotate != new->auto_rotate)
+        for (MonitorNote *n = w->notes; n; n = n->next)
+            n->degrees = -1;
     if (!new->idle_dim_minutes) worker_undim(w);
     if (old.sleep_multiplier != w->settings.sleep_multiplier) worker_discover(w, false);
 }
 
-// ---------------------------------------------------------------- commands
+// ---- commands
 
 static void save_profile(Worker *w, size_t index, const char *name) {
     Monitor *m = worker_monitor(w, index);
@@ -79,15 +84,19 @@ static void save_profile(Worker *w, size_t index, const char *name) {
 
 static void delete_profile(Worker *w, const char *name) {
     Err err;
-    if (profile_delete(name, &err)) emit_profiles(w);
-    else worker_message(w, true, "Couldn't delete profile: %s", err.msg);
+    if (profile_delete(name, &err))
+        emit_profiles(w);
+    else
+        worker_message(w, true, "Couldn't delete profile: %s", err.msg);
 }
 
 static void restore_profile(Worker *w, const Profile *p) {
     Arena t = {0};
     Err err;
-    if (profile_save(&t, p, &err)) emit_profiles(w);
-    else worker_message(w, true, "Couldn't restore profile: %s", err.msg);
+    if (profile_save(&t, p, &err))
+        emit_profiles(w);
+    else
+        worker_message(w, true, "Couldn't restore profile: %s", err.msg);
     arena_release(&t);
 }
 
@@ -103,9 +112,12 @@ static void export_profile(Worker *w, const Command *c) {
     Profile p;
     Err err;
     bool ok = profile_load(&t, c->text, &p, &err)
-           && (c->on ? profile_export_dwc(&p, line_for_export(w, &p), c->path, &err) : profile_export(&p, c->path, &err));
-    if (ok) worker_message(w, false, "Exported \"%s\" to %s", c->text, c->path);
-    else worker_message(w, true, "Export failed: %s", err.msg);
+              && (c->on ? profile_export_dwc(&p, line_for_export(w, &p), c->path, &err)
+                        : profile_export(&p, c->path, &err));
+    if (ok)
+        worker_message(w, false, "Exported \"%s\" to %s", c->text, c->path);
+    else
+        worker_message(w, true, "Export failed: %s", err.msg);
     arena_release(&t);
 }
 
@@ -140,24 +152,31 @@ static void handle_command(Worker *w, Command *c) {
     case CMD_PROFILE_EXPORT: export_profile(w, c); break;
     case CMD_PROFILE_IMPORT: import_profile(w, c->path); break;
     case CMD_CLI: run_cli(w, c); break;
-    case CMD_APPSYNC: case CMD_SCHEDULE: case CMD_ZENSCREEN: case CMD_BAR_AUTOMATION: case CMD_INSTALLED_APPS:
-        worker_automation_command(w, c);
-        break;
+    case CMD_APPSYNC:
+    case CMD_SCHEDULE:
+    case CMD_ZENSCREEN:
+    case CMD_BAR_AUTOMATION:
+    case CMD_INSTALLED_APPS: worker_automation_command(w, c); break;
     default:
-        if (c->kind < CMD_PROFILE_SAVE) worker_monitor_command(w, c);
-        else worker_device_command(w, c);
+        if (c->kind < CMD_PROFILE_SAVE)
+            worker_monitor_command(w, c);
+        else
+            worker_device_command(w, c);
     }
 }
 
-// ---------------------------------------------------------------- timers
+// ---- timers
 
 static u64 timer_period(const Worker *w, WorkerTimer t) {
     switch (t) {
-    case TIMER_APPSYNC: return CLAMP(w->settings.appsync_poll_ms, APPSYNC_POLL_MIN_MS, APPSYNC_POLL_MAX_MS);
+    case TIMER_APPSYNC:
+        return CLAMP(w->settings.appsync_poll_ms, APPSYNC_POLL_MIN_MS, APPSYNC_POLL_MAX_MS);
     case TIMER_IDLE: return 2000;
     case TIMER_ROTATE: return 3000;
-    case TIMER_DISPLAYS: case TIMER_BAR: return 5000;
-    case TIMER_SCHEDULE: case TIMER_PERIPHERALS: return 15000;
+    case TIMER_DISPLAYS:
+    case TIMER_BAR: return 5000;
+    case TIMER_SCHEDULE:
+    case TIMER_PERIPHERALS: return 15000;
     case TIMER_UPDATE: return 6 * 3600 * 1000;
     case TIMER_COUNT: break;
     }
@@ -168,8 +187,10 @@ static u64 timer_period(const Worker *w, WorkerTimer t) {
 static void arm_timers(Worker *w, u64 now) {
     for (int t = 0; t < TIMER_COUNT; t++) {
         u64 latest = now + timer_period(w, (WorkerTimer)t);
-        if (!worker_timer_needed(w, (WorkerTimer)t)) w->due[t] = 0;
-        else if (!w->due[t] || w->due[t] > latest) w->due[t] = latest;
+        if (!worker_timer_needed(w, (WorkerTimer)t))
+            w->due[t] = 0;
+        else if (!w->due[t] || w->due[t] > latest)
+            w->due[t] = latest;
     }
 }
 
@@ -182,7 +203,8 @@ static bool is_due(Worker *w, WorkerTimer t, u64 now) {
 static void run_due_timers(Worker *w) {
     u64 now = now_ms();
     arm_timers(w, now);
-    // Both look at the running programs, so that list is made once for the two, and only when it is needed.
+    // Both look at the running programs, so that list is made once for the two, and only when it is
+    // needed.
     bool appsync = is_due(w, TIMER_APPSYNC, now), bar = is_due(w, TIMER_BAR, now);
     Arena t = {0};
     RunningApps apps = {0};
@@ -213,11 +235,12 @@ static u32 idle_wait(Worker *w) {
     if (w->has_dial) until = now + DIAL_MS;
 #endif
     arm_timers(w, now);
-    for (int t = 0; t < TIMER_COUNT; t++) if (w->due[t]) until = MIN(until, w->due[t]);
+    for (int t = 0; t < TIMER_COUNT; t++)
+        if (w->due[t]) until = MIN(until, w->due[t]);
     return until > now ? (u32)(until - now) : 0;
 }
 
-// ---------------------------------------------------------------- the thread
+// ---- the thread
 
 static struct {
     Mutex lock;

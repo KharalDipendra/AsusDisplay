@@ -1,4 +1,5 @@
-// What the widgets do when they are clicked, dragged and typed into. Events are made here and the picture goes to plain memory.
+// What the widgets do when they are clicked, dragged and typed into. Events are made here and the
+// picture goes to plain memory.
 #include "desktop/desktop.h"
 #include "ui/core.h"
 #include <stdio.h>
@@ -9,8 +10,12 @@ static u32 pixels[WIDTH * HEIGHT];
 static char clipboard[600];
 static int failures;
 
-char *clipboard_get(Arena *a) { return clipboard[0] ? str_dup(a, clipboard) : NULL; }
-void clipboard_set(const char *text) { copy_text(clipboard, sizeof clipboard, text); }
+char *clipboard_get(Arena *a) {
+    return clipboard[0] ? str_dup(a, clipboard) : NULL;
+}
+void clipboard_set(const char *text) {
+    copy_text(clipboard, sizeof clipboard, text);
+}
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 static void check(bool ok, const char *what, int line) {
@@ -19,10 +24,10 @@ static void check(bool ok, const char *what, int line) {
     failures++;
 }
 
-// ---------------------------------------------------------------- driving it
+// ---- driving it
 
 static void (*page)(void);
-static size_t painted;                                      // rectangles changed since the last event
+static size_t painted; // rectangles changed since the last event
 
 static int run(void) {
     int frames = 0;
@@ -35,22 +40,32 @@ static int run(void) {
         painted += count;
         frames++;
     }
-    CHECK(frames < 50);                                     // it has to come to rest
+    CHECK(frames < 50); // it has to come to rest
     return frames;
 }
 static void show(void (*what)(void)) {
     ui_stop();
     Err err;
-    if (!ui_start(&err)) { printf("cannot start: %s\n", err.msg); exit(1); }
+    if (!ui_start(&err)) {
+        printf("cannot start: %s\n", err.msg);
+        exit(1);
+    }
     page = what;
     run();
 }
 
-static void send(Event e) { ui_event(&e); }
-static void move(int x, int y) { send((Event){.kind = EV_MOUSE_MOVE, .x = x, .y = y}); }
-static void down(int x, int y, int clicks) { send((Event){.kind = EV_MOUSE_DOWN, .button = MOUSE_LEFT, .x = x, .y = y,
-                                                          .clicks = clicks}); }
-static void up(int x, int y) { send((Event){.kind = EV_MOUSE_UP, .button = MOUSE_LEFT, .x = x, .y = y, .clicks = 1}); }
+static void send(Event e) {
+    ui_event(&e);
+}
+static void move(int x, int y) {
+    send((Event){.kind = EV_MOUSE_MOVE, .x = x, .y = y});
+}
+static void down(int x, int y, int clicks) {
+    send((Event){.kind = EV_MOUSE_DOWN, .button = MOUSE_LEFT, .x = x, .y = y, .clicks = clicks});
+}
+static void up(int x, int y) {
+    send((Event){.kind = EV_MOUSE_UP, .button = MOUSE_LEFT, .x = x, .y = y, .clicks = 1});
+}
 static void click(int x, int y) {
     down(x, y, 1);
     up(x, y);
@@ -83,9 +98,12 @@ static void click_on(const char *id) {
     click(r.x + r.w / 2, r.y + r.h / 2);
 }
 
-// ---------------------------------------------------------------- buttons and switches
+// ---- buttons and switches
 
-static struct { int presses, disabled; bool on; } buttons;
+static struct {
+    int presses, disabled;
+    bool on;
+} buttons;
 static void button_page(void) {
     ui_card("Buttons");
     buttons.presses += ui_button_row("press", "Press", NO_HINT, "Press", BUTTON_NORMAL, false);
@@ -99,13 +117,13 @@ static void test_buttons(void) {
     CHECK(buttons.presses == 1);
     CHECK(input_find(ui_id("off")) == NULL);
     Rect r = place("press");
-    down(r.x + 3, r.y + 3, 1);                              // two quick clicks before any frame
+    down(r.x + 3, r.y + 3, 1); // two quick clicks before any frame
     up(r.x + 3, r.y + 3);
     down(r.x + 3, r.y + 3, 2);
     up(r.x + 3, r.y + 3);
     run();
     CHECK(buttons.presses == 3);
-    down(r.x + 3, r.y + 3, 1);                              // changed their mind
+    down(r.x + 3, r.y + 3, 1); // changed their mind
     up(r.x - 60, r.y + 3);
     run();
     CHECK(buttons.presses == 3);
@@ -130,9 +148,12 @@ static void test_buttons(void) {
     CHECK(input.focus == ui_id("switch"));
 }
 
-// ---------------------------------------------------------------- sliders
+// ---- sliders
 
-static struct { int value, changes; bool refuse; } slider;
+static struct {
+    int value, changes;
+    bool refuse;
+} slider;
 static void slider_page(void) {
     ui_card("Slider");
     int v = ui_slider_row("slider", "Slider", NO_HINT, slider.value, 100, NULL, false);
@@ -154,16 +175,17 @@ static void test_slider(void) {
     CHECK(slider.value == 50);
 
     down(r.x + r.w / 2, y, 1);
-    for (int x = 0; x <= 300; x += 10) move(r.x + r.w / 2 + x, y + 200);
+    for (int x = 0; x <= 300; x += 10)
+        move(r.x + r.w / 2 + x, y + 200);
     run();
-    CHECK(slider.value == 100);                             // follows far outside
+    CHECK(slider.value == 100); // follows far outside
     move(r.x - 500, y);
     up(r.x - 500, y);
     run();
     CHECK(slider.value == 0);
     move(r.x + r.w / 2, y);
     run();
-    CHECK(slider.value == 0);                               // the button is up again
+    CHECK(slider.value == 0); // the button is up again
 
     wheel(r.x + 20, y, 1, 0);
     CHECK(slider.value == 1);
@@ -175,7 +197,7 @@ static void test_slider(void) {
     CHECK(slider.value == 5);
     wheel(r.x + 20, y, -0.4f, 0);
     wheel(r.x + 20, y, -0.4f, 0);
-    CHECK(slider.value == 4);                               // three small moves of a touchpad make one step
+    CHECK(slider.value == 4); // three small moves of a touchpad make one step
 
     key(KEY_RIGHT, 0);
     key(KEY_UP, 0);
@@ -186,7 +208,7 @@ static void test_slider(void) {
     key(KEY_END, 0);
     CHECK(slider.value == 100);
 
-    slider.refuse = true;                                   // a page that keeps the old value must not make it spin
+    slider.refuse = true; // a page that keeps the old value must not make it spin
     slider.changes = 0;
     down(r.x + 50, y, 1);
     run();
@@ -196,15 +218,19 @@ static void test_slider(void) {
     slider.refuse = false;
 }
 
-// ---------------------------------------------------------------- choices and menus
+// ---- choices and menus
 
-static const Option fruits[] = {{"a", "Apple"}, {"b", "Banana"}, {"c", "Cherry"}, {"d", "Date"}, {"e", "Elderberry"},
-                                {"f", "Fig"}, {"g", "Grape"}, {"h", "Honeydew"}, {"i", "Imbe"},
-                                {"j", "Jackfruit"}, {"k", "Kiwi"}, {"l", "Lemon"}, {"m", "Mango"}};
-static struct { int segment, choice, below; } choices;
+static const Option fruits[] = {
+    {"a", "Apple"}, {"b", "Banana"}, {"c", "Cherry"},   {"d", "Date"}, {"e", "Elderberry"},
+    {"f", "Fig"},   {"g", "Grape"},  {"h", "Honeydew"}, {"i", "Imbe"}, {"j", "Jackfruit"},
+    {"k", "Kiwi"},  {"l", "Lemon"},  {"m", "Mango"}};
+static struct {
+    int segment, choice, below;
+} choices;
 static void choice_page(void) {
     ui_card("Choices");
-    int s = ui_segmented_row("segment", "One of three", NO_HINT, fruits, 3, fruits[choices.segment].value, false);
+    int s = ui_segmented_row("segment", "One of three", NO_HINT, fruits, 3,
+                             fruits[choices.segment].value, false);
     if (s >= 0) choices.segment = s;
     int d = ui_dropdown_row("drop", "One of many", NO_HINT, fruits, COUNT(fruits),
                             choices.choice < 0 ? NULL : fruits[choices.choice].value, false, NULL);
@@ -225,17 +251,18 @@ static void test_choices(void) {
     click_on("drop");
     CHECK(!open_menu && choices.choice == 1);
     click_on("drop");
-    click_on("segment-a");                                  // a click beside the menu closes it and still counts
+    click_on("segment-a"); // a click beside the menu closes it and still counts
     CHECK(!open_menu && choices.segment == 0);
     click_on("drop");
     key(KEY_ESCAPE, 0);
     CHECK(!open_menu);
 
-    key(KEY_DOWN, 0);                                       // the trigger still has the keyboard
+    key(KEY_DOWN, 0); // the trigger still has the keyboard
     CHECK(open_menu != 0);
-    for (int i = 0; i < 20; i++) key(KEY_DOWN, 0);
+    for (int i = 0; i < 20; i++)
+        key(KEY_DOWN, 0);
     Rect menu = place("drop-menu"), last = place("drop-opt-m");
-    CHECK(last.y >= menu.y && last.y + last.h <= menu.y + menu.h);  // it scrolled along
+    CHECK(last.y >= menu.y && last.y + last.h <= menu.y + menu.h); // it scrolled along
     key(KEY_ENTER, 0);
     CHECK(choices.choice == 12 && !open_menu);
 
@@ -253,7 +280,7 @@ static void test_choices(void) {
     CHECK(!open_menu);
 }
 
-// ---------------------------------------------------------------- text field
+// ---- text field
 
 static TextField field;
 static int entered;
@@ -263,7 +290,9 @@ static void field_page(void) {
     ui_button("other", "Other", BUTTON_NORMAL, false);
     ui_end();
 }
-static bool text_is(const char *s) { return str_eq(field.text, s); }
+static bool text_is(const char *s) {
+    return str_eq(field.text, s);
+}
 static void test_field(void) {
     show(field_page);
     type("not in the field");
@@ -303,13 +332,13 @@ static void test_field(void) {
     key(KEY_RIGHT, MOD_CTRL);
     key(KEY_HOME, MOD_SHIFT);
     key(KEY_RIGHT, 0);
-    CHECK(field.cursor == 14 && field.anchor == 14);        // leaves the selection at its right end
+    CHECK(field.cursor == 14 && field.anchor == 14); // leaves the selection at its right end
 
     Rect r = place("field");
     down(r.x + 16, r.y + 16, 2);
     up(r.x + 16, r.y + 16);
     run();
-    CHECK(field.anchor == 0 && field.cursor == 3);          // a double click takes the word
+    CHECK(field.anchor == 0 && field.cursor == 3); // a double click takes the word
     down(r.x + 12, r.y + 16, 1);
     move(r.x + 700, r.y + 16);
     up(r.x + 700, r.y + 16);
@@ -327,9 +356,12 @@ static void test_field(void) {
     CHECK(field.text[0] == 'x');
 }
 
-// ---------------------------------------------------------------- dialogs and scrolling
+// ---- dialogs and scrolling
 
-static struct { bool open; int below, yes; } dialog;
+static struct {
+    bool open;
+    int below, yes;
+} dialog;
 static void dialog_page(void) {
     dialog.below += ui_button("below", "Below", BUTTON_NORMAL, false);
     if (!dialog.open) return;
@@ -346,13 +378,14 @@ static void test_dialog(void) {
     ui_refresh();
     run();
     key(KEY_ENTER, 0);
-    CHECK(dialog.below == 0);                               // the button below has lost the keyboard
+    CHECK(dialog.below == 0); // the button below has lost the keyboard
     key(KEY_TAB, 0);
     CHECK(input.focus == ui_id("yes"));
     key(KEY_ENTER, 0);
     CHECK(dialog.yes == 1);
     Rect panel = place("dialog-panel");
-    CHECK(panel.w == 400 && abs(panel.x * 2 + panel.w - WIDTH) <= 1 && abs(panel.y * 2 + panel.h - HEIGHT) <= 1);
+    CHECK(panel.w == 400 && abs(panel.x * 2 + panel.w - WIDTH) <= 1
+          && abs(panel.y * 2 + panel.h - HEIGHT) <= 1);
     click(panel.x + 5, panel.y + 5);
     CHECK(dialog.open);
     click_on("below");
@@ -370,13 +403,17 @@ static void scroll_page(void) {
     ui_content();
     ui_page("long", "Long page");
     ui_card("Rows");
-    for (int i = 0; i < 40; i++) scrolled_clicks += ui_button_row(ui_fmt("row-%d", i), "Row", NO_HINT, "Press", BUTTON_NORMAL, false);
+    for (int i = 0; i < 40; i++)
+        scrolled_clicks += ui_button_row(ui_fmt("row-%d", i), "Row", NO_HINT, "Press",
+                                         BUTTON_NORMAL, false);
     ui_end();
     ui_end();
     ui_end();
     ui_end();
 }
-static float offset(void) { return scroll_area(ui_id("page-long"))->offset; }
+static float offset(void) {
+    return scroll_area(ui_id("page-long"))->offset;
+}
 static void test_scrolling(void) {
     show(scroll_page);
     wheel(300, 300, -1, 0);
@@ -388,15 +425,16 @@ static void test_scrolling(void) {
     CHECK(offset() == (float)(s->content - s->view) && s->content > 2000);
     click_on("row-39");
     CHECK(scrolled_clicks == 1);
-    CHECK(input_find(ui_id("row-1"))->visible.h == 0);      // scrolled away: cannot be clicked
+    CHECK(input_find(ui_id("row-1"))->visible.h == 0); // scrolled away: cannot be clicked
     input_focus(0);
     key(KEY_HOME, 0);
     CHECK(offset() == 0);
     key(KEY_PAGE_DOWN, 0);
     CHECK(offset() > 300);
-    for (int i = 0; i < 35; i++) key(KEY_TAB, 0);
+    for (int i = 0; i < 35; i++)
+        key(KEY_TAB, 0);
     const Hit *h = input_find(input.focus);
-    CHECK(h && h->visible.h == h->at.h);                    // Tab brings what it reaches into view
+    CHECK(h && h->visible.h == h->at.h); // Tab brings what it reaches into view
     key(KEY_HOME, 0);
 
     move(400, 300);
@@ -410,7 +448,7 @@ static void test_scrolling(void) {
     CHECK(scrolled_clicks == 1);
 }
 
-// ---------------------------------------------------------------- the window
+// ---- the window
 
 static bool maximized;
 static void window_page(void) {
@@ -426,7 +464,7 @@ static void test_window(void) {
     CHECK(ui_window_ask(&edge) == ASK_NOTHING);
     down(500, 20, 1);
     run();
-    CHECK(ui_window_ask(&edge) == ASK_NOTHING);             // not before the mouse moves
+    CHECK(ui_window_ask(&edge) == ASK_NOTHING); // not before the mouse moves
     move(510, 24);
     run();
     CHECK(ui_window_ask(&edge) == ASK_MOVE);
@@ -465,7 +503,7 @@ static void test_idle(void) {
     CHECK(ui_timeout() == -1);
     move(300, 500);
     move(301, 501);
-    CHECK(ui_timeout() == -1);                              // moving over nothing is free
+    CHECK(ui_timeout() == -1); // moving over nothing is free
     Rect r = place("press");
     move(r.x + 5, r.y + 5);
     CHECK(ui_timeout() == 0);
@@ -475,7 +513,7 @@ static void test_idle(void) {
     CHECK(ui_timeout() == -1);
     ui_refresh();
     run();
-    CHECK(painted == 0);                                    // nothing looks different, so nothing is presented
+    CHECK(painted == 0); // nothing looks different, so nothing is presented
     ui_repaint();
     run();
     CHECK(painted == 1);
@@ -496,17 +534,22 @@ static void everything_page(void) {
 static void test_random_events(void) {
     show(everything_page);
     srand(7);
-    static const int keys[] = {KEY_TAB, KEY_ENTER, KEY_SPACE, KEY_ESCAPE, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME,
-                               KEY_END, KEY_PAGE_DOWN,
-                               KEY_BACKSPACE, KEY_DELETE, 'A', 'C', 'V', 'X'};
+    static const int keys[] = {
+        KEY_TAB,   KEY_ENTER, KEY_SPACE, KEY_ESCAPE,    KEY_UP,        KEY_DOWN,   KEY_LEFT,
+        KEY_RIGHT, KEY_HOME,  KEY_END,   KEY_PAGE_DOWN, KEY_BACKSPACE, KEY_DELETE, 'A',
+        'C',       'V',       'X'};
     for (int i = 0; i < 4000; i++) {
         int x = rand() % (WIDTH + 20) - 10, y = rand() % (HEIGHT + 20) - 10;
         switch (rand() % 9) {
         case 0: down(x, y, 1 + rand() % 3); break;
         case 1: up(x, y); break;
         case 2: send((Event){.kind = EV_WHEEL, .dy = (float)(rand() % 7 - 3)}); break;
-        case 3: case 4: send((Event){.kind = EV_KEY_DOWN, .key = keys[(size_t)rand() % COUNT(keys)],
-                                     .mods = (u8)(rand() % 3 ? 0 : rand() % 8)}); break;
+        case 3:
+        case 4:
+            send((Event){.kind = EV_KEY_DOWN,
+                         .key = keys[(size_t)rand() % COUNT(keys)],
+                         .mods = (u8)(rand() % 3 ? 0 : rand() % 8)});
+            break;
         case 5: send((Event){.kind = EV_TEXT, .text = "é日"}); break;
         case 6: send((Event){.kind = rand() % 2 ? EV_MOUSE_LEAVE : EV_BLUR}); break;
         default: move(x, y);
@@ -516,7 +559,8 @@ static void test_random_events(void) {
     run();
 }
 
-// A program that is busy for a while: a touchpad's many small turns may not push out what comes after them.
+// A program that is busy for a while: a touchpad's many small turns may not push out what comes
+// after them.
 static void test_event_queue(void) {
     static EventQueue q;
     Event e;
@@ -528,7 +572,8 @@ static void test_event_queue(void) {
     queue_push(&q, (Event){.kind = EV_QUIT});
     CHECK(queue_have(&q, EV_MOUSE_UP) && queue_have(&q, EV_QUIT));
     float turned = 0;
-    while (queue_pop(&q, &e)) if (e.kind == EV_WHEEL) turned += e.dy;
+    while (queue_pop(&q, &e))
+        if (e.kind == EV_WHEEL) turned += e.dy;
     CHECK(turned == 250);
 }
 

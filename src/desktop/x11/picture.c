@@ -1,5 +1,6 @@
-// The window's pixels. Best case: memory shared with the display server through a file descriptor. Failing that, a System V
-// segment; failing that too, as over a network, the pixels travel through the socket.
+// The window's pixels. Best case: memory shared with the display server through a file descriptor.
+// Failing that, a System V segment; failing that too, as over a network, the pixels travel through
+// the socket.
 #include "desktop/desktop_linux.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,13 @@
 #include <sys/shm.h>
 #include <unistd.h>
 
-enum { SHM_QUERY_VERSION = 0, SHM_ATTACH = 1, SHM_DETACH = 2, SHM_PUT_IMAGE = 3, SHM_ATTACH_FD = 6 };
+enum {
+    SHM_QUERY_VERSION = 0,
+    SHM_ATTACH = 1,
+    SHM_DETACH = 2,
+    SHM_PUT_IMAGE = 3,
+    SHM_ATTACH_FD = 6
+};
 enum { GRAIN = 64 };
 
 static bool share_file(Picture *p) {
@@ -17,7 +24,9 @@ static bool share_file(Picture *p) {
     if (!r || (get16(r + 8) == 1 && get16(r + 10) < 2)) return false;
     int fd = memfd_create("asusdisplay-window", MFD_CLOEXEC);
     if (fd < 0) return false;
-    void *memory = ftruncate(fd, (off_t)p->bytes) ? MAP_FAILED : mmap(NULL, p->bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void *memory = ftruncate(fd, (off_t)p->bytes)
+                       ? MAP_FAILED
+                       : mmap(NULL, p->bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     bool ok = memory != MAP_FAILED;
     if (ok) {
         p->segment = x11_new_id(x);
@@ -42,10 +51,11 @@ static bool share_segment(Picture *p) {
     bool ok = memory != (void *)-1;
     if (ok) {
         p->segment = x11_new_id(x);
-        ok = x11_succeeded(x, x11_call(x, desktop.shm.major, SHM_ATTACH, p->segment, (u32)id, true));
+        ok = x11_succeeded(x,
+                           x11_call(x, desktop.shm.major, SHM_ATTACH, p->segment, (u32)id, true));
         if (!ok) shmdt(memory);
     }
-    shmctl(id, IPC_RMID, NULL);                                       // it goes away by itself once both sides let go
+    shmctl(id, IPC_RMID, NULL); // it goes away by itself once both sides let go
     if (ok) p->pixels = memory;
     return ok;
 }
@@ -53,19 +63,24 @@ static bool share_segment(Picture *p) {
 void picture_free(Picture *p) {
     if (p->segment) {
         x11_call(&desktop.x, desktop.shm.major, SHM_DETACH, p->segment);
-        if (p->mapped_file) munmap(p->pixels, p->bytes);
-        else shmdt(p->pixels);
+        if (p->mapped_file)
+            munmap(p->pixels, p->bytes);
+        else
+            shmdt(p->pixels);
     } else {
         free(p->pixels);
     }
     *p = (Picture){0};
 }
 
-static int round_up(int n) { return (n + GRAIN - 1) / GRAIN * GRAIN; }
+static int round_up(int n) {
+    return (n + GRAIN - 1) / GRAIN * GRAIN;
+}
 
 void picture_resize(Picture *p, int width, int height) {
     bool share = desktop.x.local && desktop.shm.major;
-    // Shared memory is a little larger than needed, so that dragging an edge does not make a new one for every pixel.
+    // Shared memory is a little larger than needed, so that dragging an edge does not make a new
+    // one for every pixel.
     int stride = share ? round_up(width) : width, rows = share ? round_up(height) : height;
     size_t bytes = (size_t)stride * (size_t)rows * 4;
     if (p->segment && p->bytes >= bytes && p->bytes / 4 <= bytes) {
@@ -98,8 +113,10 @@ static void put_rect(const Picture *p, u32 window, u32 gc, int depth, Rect r) {
     for (int y = r.y, rows; y < r.y + r.h; y += rows) {
         rows = MIN(most, r.y + r.h - y);
         const u32 *from = p->pixels + (size_t)y * (size_t)p->stride + r.x;
-        for (int i = 0; copy && i < rows; i++) memcpy(copy + (size_t)i * row, from + (size_t)i * (size_t)p->stride, row);
-        x11_send(x, X_PUT_IMAGE, X_Z_PIXMAP, X11_WORDS(window, gc, x11_pair(r.w, rows), x11_pair(r.x, y), (u32)depth << 8),
+        for (int i = 0; copy && i < rows; i++)
+            memcpy(copy + (size_t)i * row, from + (size_t)i * (size_t)p->stride, row);
+        x11_send(x, X_PUT_IMAGE, X_Z_PIXMAP,
+                 X11_WORDS(window, gc, x11_pair(r.w, rows), x11_pair(r.x, y), (u32)depth << 8),
                  copy ? (const void *)copy : from, row * (size_t)rows);
     }
     free(copy);
@@ -114,16 +131,19 @@ void picture_present(Picture *p, u32 window, u32 gc, int depth, const Rect *chan
     }
     for (size_t i = 0; i < count; i++) {
         int left = MAX(changed[i].x, 0), top = MAX(changed[i].y, 0);
-        int right = MIN(changed[i].x + changed[i].w, p->width), bottom = MIN(changed[i].y + changed[i].h, p->height);
+        int right = MIN(changed[i].x + changed[i].w, p->width),
+            bottom = MIN(changed[i].y + changed[i].h, p->height);
         if (left >= right || top >= bottom) continue;
         if (!p->segment) {
             put_rect(p, window, gc, depth, (Rect){left, top, right - left, bottom - top});
             continue;
         }
         u32 at = x11_pair(left, top);
-        x11_call(x, desktop.shm.major, SHM_PUT_IMAGE, window, gc, x11_pair(p->stride, p->height), at, x11_pair(right - left, bottom - top), at,
-                 (u32)depth | X_Z_PIXMAP << 8, p->segment, 0);
+        x11_call(x, desktop.shm.major, SHM_PUT_IMAGE, window, gc, x11_pair(p->stride, p->height),
+                 at, x11_pair(right - left, bottom - top), at, (u32)depth | X_Z_PIXMAP << 8,
+                 p->segment, 0);
     }
-    if (p->segment) p->last_present = x11_ping(x);                    // its answer means that the server has read the pixels
+    if (p->segment)
+        p->last_present = x11_ping(x); // its answer means that the server has read the pixels
     x11_flush(x);
 }

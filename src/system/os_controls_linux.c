@@ -1,6 +1,7 @@
-// Linux has no single interface for these, so each one asks the desktop's own tool: Hyprland, X11, KDE Plasma or GNOME.
-#include "os_controls.h"
+// Linux has no single interface for these, so each one asks the desktop's own tool: Hyprland, X11,
+// KDE Plasma or GNOME.
 #include "base/folders.h"
+#include "os_controls.h"
 #include <math.h>
 
 static bool command_works(const char *const *argv) {
@@ -10,15 +11,18 @@ static bool command_works(const char *const *argv) {
     return ok;
 }
 
-// ---------------------------------------------------------------- display list
+// ---- display list
 
-static u32 rounded_u32(double v) { return v >= UINT32_MAX ? UINT32_MAX : v > 0 ? (u32)round(v) : 0; }
+static u32 rounded_u32(double v) {
+    return v >= UINT32_MAX ? UINT32_MAX : v > 0 ? (u32)round(v) : 0;
+}
 
 static bool hyprland_display(const Json *monitor, OsDisplay *out) {
     const char *name = json_str(json_get(monitor, "name"), NULL);
-    i64 width = json_int(json_get(monitor, "width"), -1), height = json_int(json_get(monitor, "height"), -1);
+    i64 width = json_int(json_get(monitor, "width"), -1),
+        height = json_int(json_get(monitor, "height"), -1);
     if (!name || width < 0 || height < 0) return false;
-    i64 transform = json_int(json_get(monitor, "transform"), 0);  // 4 and up are mirrored
+    i64 transform = json_int(json_get(monitor, "transform"), 0); // 4 and up are mirrored
     ScreenRect area = {
         (i32)json_int(json_get(monitor, "x"), 0),
         (i32)json_int(json_get(monitor, "y"), 0),
@@ -44,14 +48,17 @@ static bool hyprland_displays(Arena *a, OsDisplay **list, size_t *count) {
     Json *monitors = text ? json_parse(a, text, NULL) : NULL;
     if (!json_is(monitors, JSON_ARRAY)) return false;
     *list = NEW_ARRAY(a, OsDisplay, monitors->count);
-    JSON_EACH(monitor, monitors) if (hyprland_display(monitor, &(*list)[*count])) ++*count;
+    JSON_EACH (monitor, monitors)
+        if (hyprland_display(monitor, &(*list)[*count])) ++*count;
     return true;
 }
 
 static bool parse_i32(const char *s, i32 *out) {
     const char *digits = s + (*s == '-');
     i64 value;
-    if (strspn(digits, "0123456789") != strlen(digits) || !parse_number(s, &value) || value < INT32_MIN || value > INT32_MAX) return false;
+    if (strspn(digits, "0123456789") != strlen(digits) || !parse_number(s, &value)
+        || value < INT32_MIN || value > INT32_MAX)
+        return false;
     *out = (i32)value;
     return true;
 }
@@ -69,7 +76,7 @@ static bool parse_geometry(Arena *a, const char *word, ScreenRect *out) {
 }
 // "DP-1 connected primary 2560x1440+0+0 (normal left inverted right x axis y axis) 597mm x 336mm"
 static OsDisplay xrandr_display(Arena *a, const char *line) {
-    ScreenRect area = {0, 0, 1920, 1080};  // connected but switched off
+    ScreenRect area = {0, 0, 1920, 1080}; // connected but switched off
     const char *name = "";
     bool found = false;
     StrList words = str_split(a, line, ' ');
@@ -108,18 +115,25 @@ char *os_monitor_under_cursor(Arena *a) {
     return str_dup(a, json_str(json_get(workspace, "monitor"), NULL));
 }
 
-// ---------------------------------------------------------------- HDR and rotation
+// ---- HDR and rotation
 
 bool os_set_hdr(const char *id, bool on, Err *err) {
     Arena t = {0};
-    bool ok = command_works((const char *[]){"kscreen-doctor", str_fmt(&t, "output.%s.hdr.%s", id, on ? "enable" : "disable"), NULL});
+    bool ok = command_works((const char *[]){
+        "kscreen-doctor", str_fmt(&t, "output.%s.hdr.%s", id, on ? "enable" : "disable"), NULL});
     arena_release(&t);
-    return ok || fail(err, "OS HDR toggling on Linux currently requires KDE Plasma (kscreen-doctor)");
+    return ok
+           || fail(err, "OS HDR toggling on Linux currently requires KDE Plasma (kscreen-doctor)");
 }
 
 bool os_rotate(UNUSED const char *id, const char *connector, u16 degrees, Err *err) {
-    static const struct { const char *xrandr, *kde, *hyprland; } turns[] = {
-        {"normal", "none", "0"}, {"right", "right", "1"}, {"inverted", "inverted", "2"}, {"left", "left", "3"},
+    static const struct {
+        const char *xrandr, *kde, *hyprland;
+    } turns[] = {
+        {"normal", "none", "0"},
+        {"right", "right", "1"},
+        {"inverted", "inverted", "2"},
+        {"left", "left", "3"},
     };
     if (!connector) return fail(err, "missing connector name for Linux rotation");
     degrees %= 360;
@@ -127,23 +141,31 @@ bool os_rotate(UNUSED const char *id, const char *connector, u16 degrees, Err *e
     size_t turn = degrees / 90u;
     Arena t = {0};
     const char *kde = str_fmt(&t, "output.%s.rotation.%s", connector, turns[turn].kde);
-    const char *hyprland = str_fmt(&t, "%s,preferred,auto,1,transform,%s", connector, turns[turn].hyprland);
-    bool ok = command_works((const char *[]){"xrandr", "--output", connector, "--rotate", turns[turn].xrandr, NULL})
-        || command_works((const char *[]){"kscreen-doctor", kde, NULL})
-        || command_works((const char *[]){"hyprctl", "keyword", "monitor", hyprland, NULL});
+    const char *hyprland = str_fmt(&t, "%s,preferred,auto,1,transform,%s", connector,
+                                   turns[turn].hyprland);
+    bool ok = command_works((const char *[]){"xrandr", "--output", connector, "--rotate",
+                                             turns[turn].xrandr, NULL})
+              || command_works((const char *[]){"kscreen-doctor", kde, NULL})
+              || command_works((const char *[]){"hyprctl", "keyword", "monitor", hyprland, NULL});
     arena_release(&t);
     return ok || fail(err, "couldn't rotate %s (tried xrandr, kscreen-doctor, hyprctl)", connector);
 }
 
-// ---------------------------------------------------------------- taskbar and theme
+// ---- taskbar and theme
 
-bool os_taskbar_autohide(UNUSED bool *on, Err *err) { return fail(err, "Taskbar auto-hide toggle is Windows-only"); }
-bool os_set_taskbar_autohide(UNUSED bool on, Err *err) { return fail(err, "Taskbar auto-hide toggle is Windows-only"); }
+bool os_taskbar_autohide(UNUSED bool *on, Err *err) {
+    return fail(err, "Taskbar auto-hide toggle is Windows-only");
+}
+bool os_set_taskbar_autohide(UNUSED bool on, Err *err) {
+    return fail(err, "Taskbar auto-hide toggle is Windows-only");
+}
 
 // There is one theme for everything here.
 OsThemes os_themes(void) {
     Arena t = {0};
-    char *scheme = run_command(&t, (const char *[]){"gsettings", "get", "org.gnome.desktop.interface", "color-scheme", NULL});
+    char *scheme = run_command(
+        &t,
+        (const char *[]){"gsettings", "get", "org.gnome.desktop.interface", "color-scheme", NULL});
     bool light = !scheme || !strstr(scheme, "prefer-dark");
     arena_release(&t);
     return (OsThemes){.system_light = light, .app_light = light};
@@ -151,8 +173,11 @@ OsThemes os_themes(void) {
 bool os_set_app_theme(bool light, Err *err) {
     const char *gnome = light ? "default" : "prefer-dark";
     const char *kde = light ? "org.kde.breeze.desktop" : "org.kde.breezedark.desktop";
-    return command_works((const char *[]){"gsettings", "set", "org.gnome.desktop.interface", "color-scheme", gnome, NULL})
-        || command_works((const char *[]){"plasma-apply-colorscheme", kde, NULL})
-        || fail(err, "OS theme toggle requires GNOME gsettings or KDE plasma-apply-colorscheme");
+    return command_works((const char *[]){"gsettings", "set", "org.gnome.desktop.interface",
+                                          "color-scheme", gnome, NULL})
+           || command_works((const char *[]){"plasma-apply-colorscheme", kde, NULL})
+           || fail(err, "OS theme toggle requires GNOME gsettings or KDE plasma-apply-colorscheme");
 }
-bool os_set_system_theme(bool light, Err *err) { return os_set_app_theme(light, err); }
+bool os_set_system_theme(bool light, Err *err) {
+    return os_set_app_theme(light, err);
+}

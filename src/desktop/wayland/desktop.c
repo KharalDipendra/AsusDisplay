@@ -6,12 +6,18 @@
 
 WlDesktop wl;
 static u32 registry, sync_object;
-static bool started;                                                  // displays that appear from now on are news
+static bool started; // displays that appear from now on are news
 
-// ---------------------------------------------------------------- what there is
+// ---- what there is
 
 // The versions are the newest that this program knows; the compositor may have an older one.
-static const struct { const char *name; int version; WlKind kind; u32 *object; int *got_version; } WANTED[] = {
+static const struct {
+    const char *name;
+    int version;
+    WlKind kind;
+    u32 *object;
+    int *got_version;
+} WANTED[] = {
     {"wl_compositor", 6, WL_COMPOSITOR, &wl.compositor, &wl.compositor_version},
     {"wl_shm", 1, WL_SHM, &wl.shm, NULL},
     {"wl_seat", 8, WL_SEAT, &wl.seat, &wl.seat_version},
@@ -75,7 +81,7 @@ static void output_event(WlEvent *e) {
     }
 }
 
-// ---------------------------------------------------------------- events
+// ---- events
 
 static void handle(WlEvent *e) {
     enum { WM_BASE_PING = 0, SEAT_CAPABILITIES = 0 };
@@ -89,15 +95,19 @@ static void handle(WlEvent *e) {
     case WL_SEAT:
         if (e->code == SEAT_CAPABILITIES) wl_input_start(wl_u32(e));
         return;
-    case WL_POINTER: case WL_KEYBOARD: return wl_input_event(e);
-    case WL_DATA_DEVICE: case WL_DATA_SOURCE: case WL_DATA_OFFER: return wl_clipboard_event(e);
+    case WL_POINTER:
+    case WL_KEYBOARD: return wl_input_event(e);
+    case WL_DATA_DEVICE:
+    case WL_DATA_SOURCE:
+    case WL_DATA_OFFER: return wl_clipboard_event(e);
     default: return wl_window_event(e);
     }
 }
 
 bool wl_handle_events(void) {
     bool any = false;
-    for (WlEvent e; wl_next(&e); any = true) handle(&e);
+    for (WlEvent e; wl_next(&e); any = true)
+        handle(&e);
     return any;
 }
 
@@ -112,14 +122,15 @@ bool wl_round_trip(void) {
     return !wl_gone();
 }
 
-// ---------------------------------------------------------------- start and stop
+// ---- start and stop
 
 static bool find_globals(Err *err) {
     registry = wl_new(WL_REGISTRY);
     wl_call(1, DISPLAY_GET_REGISTRY, registry);
     if (!wl_round_trip()) return fail(err, "The Wayland compositor does not answer");
     enum { DAMAGE_BUFFER_SINCE = 4 };
-    bool enough = wl.compositor && wl.compositor_version >= DAMAGE_BUFFER_SINCE && wl.shm && wl.wm_base;
+    bool enough = wl.compositor && wl.compositor_version >= DAMAGE_BUFFER_SINCE && wl.shm
+                  && wl.wm_base;
     return enough || fail(err, "The Wayland compositor is too old");
 }
 
@@ -135,7 +146,7 @@ bool wl_start(Err *err) {
     }
     desktop.settings = (DesktopSettings){.scale = 1, .double_click_ms = 400};
     cursor_settings(&desktop.settings);
-    wl_round_trip();                                                  // the outputs' scales, the keyboard
+    wl_round_trip(); // the outputs' scales, the keyboard
     started = true;
     return true;
 }
@@ -149,25 +160,32 @@ void wl_stop(void) {
     started = false;
 }
 
-// ---------------------------------------------------------------- shared memory
+// ---- shared memory
 
 bool wl_memory_make(WlMemory *m, int width, int height, bool see_through) {
     enum { ARGB8888 = 0, XRGB8888 = 1 };
     size_t bytes = (size_t)width * (size_t)height * 4;
     int fd = memfd_create("asusdisplay-window", MFD_CLOEXEC);
-    void *memory = fd < 0 || ftruncate(fd, (off_t)bytes) ? MAP_FAILED : mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void *memory = fd < 0 || ftruncate(fd, (off_t)bytes)
+                       ? MAP_FAILED
+                       : mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (memory == MAP_FAILED) {
         if (fd >= 0) close(fd);
         return false;
     }
     u32 pool = wl_new(WL_POOL);
-    *m = (WlMemory){.id = wl_new(WL_BUFFER), .pixels = memory, .width = width, .height = height, .bytes = bytes};
+    *m = (WlMemory){.id = wl_new(WL_BUFFER),
+                    .pixels = memory,
+                    .width = width,
+                    .height = height,
+                    .bytes = bytes};
     wl_begin(wl.shm, SHM_CREATE_POOL);
     wl_put(pool);
     wl_put_fd(fd);
     wl_put((u32)bytes);
     wl_end();
-    wl_call(pool, POOL_CREATE_BUFFER, m->id, 0, (u32)width, (u32)height, (u32)width * 4, see_through ? ARGB8888 : XRGB8888);
+    wl_call(pool, POOL_CREATE_BUFFER, m->id, 0, (u32)width, (u32)height, (u32)width * 4,
+            see_through ? ARGB8888 : XRGB8888);
     wl_call(pool, POOL_DESTROY);
     close(fd);
     return true;

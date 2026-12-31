@@ -1,4 +1,5 @@
-// DDC/CI over /dev/i2c-N: plain writes and reads on the monitor's I2C bus, with the pauses the VESA standard asks for.
+// DDC/CI over /dev/i2c-N: plain writes and reads on the monitor's I2C bus, with the pauses the VESA
+// standard asks for.
 #include "ddc_parts.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -10,8 +11,8 @@
 
 // Milliseconds, before the user's multiplier.
 enum {
-    REPLY_DELAY = 40,   // the monitor prepares its answer; reading earlier returns an empty message
-    WRITE_DELAY = 50,   // after a set or a capabilities fragment, before the next message
+    REPLY_DELAY = 40, // the monitor prepares its answer; reading earlier returns an empty message
+    WRITE_DELAY = 50, // after a set or a capabilities fragment, before the next message
     RETRY_DELAY = 50,
     ATTEMPTS = 4,
     CAPS_LIMIT = 4096,
@@ -19,22 +20,27 @@ enum {
 
 struct Ddc {
     char path[32];
-    int fd;             // -1 until the first message
-    int address;        // I2C address the kernel sends to now; -1 for none
+    int fd;      // -1 until the first message
+    int address; // I2C address the kernel sends to now; -1 for none
     double sleep_multiplier;
-    u64 ready_at;       // no message before this time, in now_us() terms
+    u64 ready_at; // no message before this time, in now_us() terms
 };
 
-// ---------------------------------------------------------------- timing
+// ---- timing
 
-static u64 after_ms(const Ddc *d, u32 ms) { return now_us() + (u64)(ms * d->sleep_multiplier * 1000.0) + 1; }
+static u64 after_ms(const Ddc *d, u32 ms) {
+    return now_us() + (u64)(ms * d->sleep_multiplier * 1000.0) + 1;
+}
 static void wait_until(u64 us) {
     struct timespec t = {(time_t)(us / 1000000), (long)(us % 1000000) * 1000};
-    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {}
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
+    }
 }
-static void wait_ms(const Ddc *d, u32 ms) { wait_until(after_ms(d, ms)); }
+static void wait_ms(const Ddc *d, u32 ms) {
+    wait_until(after_ms(d, ms));
+}
 
-// ---------------------------------------------------------------- bus
+// ---- bus
 
 static bool bus_fail(const Ddc *d, const char *step, const char *hint, Err *err) {
     return fail(err, "%s: %s%s (os error %d)%s", d->path, step, strerror(errno), errno, hint);
@@ -54,7 +60,11 @@ static bool select_address(Ddc *d, u8 address, Err *err) {
     if (ioctl(d->fd, I2C_SLAVE, (unsigned long)address) < 0) {
         char step[24];
         snprintf(step, sizeof step, "select 0x%02X: ", address);
-        return bus_fail(d, step, errno == EBUSY ? " (bus busy: another DDC tool or the ddcci kernel driver is using it)" : "", err);
+        return bus_fail(d, step,
+                        errno == EBUSY
+                            ? " (bus busy: another DDC tool or the ddcci kernel driver is using it)"
+                            : "",
+                        err);
     }
     d->address = address;
     return true;
@@ -89,7 +99,7 @@ static bool send(Ddc *d, u8 address, const u8 *data, size_t len, Err *err) {
     return open_bus(d, err) && select_address(d, address, err) && write_bus(d, data, len, err);
 }
 
-// ---------------------------------------------------------------- DDC/CI messages
+// ---- DDC/CI messages
 
 // One try at a request and its reply. Tries after the first give the monitor time to recover.
 static bool ask(Ddc *d, const Packet *request, int attempt, u8 *reply, size_t reply_len, Err *err) {
@@ -101,7 +111,8 @@ static bool ask(Ddc *d, const Packet *request, int attempt, u8 *reply, size_t re
 
 static bool bad_reply(const Ddc *d, const u8 *reply, size_t len, Err *err) {
     char hex[CAPS_REPLY_LEN * 4 + 1], *p = hex;
-    for (size_t i = 0; i < len; i++) p += sprintf(p, "%s%02X", i ? ", " : "", reply[i]);
+    for (size_t i = 0; i < len; i++)
+        p += sprintf(p, "%s%02X", i ? ", " : "", reply[i]);
     return fail(err, "%s: no valid DDC/CI reply ([%s])", d->path, hex);
 }
 
@@ -121,7 +132,8 @@ bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
     Packet request = packet_set_vcp(code, value);
     bool ok = send(d, DDC_ADDRESS, request.buf, request.len, err);
-    d->ready_at = after_ms(d, WRITE_DELAY);  // the caller need not wait for it, only the next message does
+    d->ready_at = after_ms(
+        d, WRITE_DELAY); // the caller need not wait for it, only the next message does
     return ok;
 }
 
@@ -155,7 +167,8 @@ char *ddc_caps(Ddc *d, Arena *a, Err *err) {
 // The EDID chip is plain memory on the same bus: write the offset, read on without a pause.
 static bool read_edid(Ddc *d, Edid *out) {
     u8 data[128];
-    return send(d, EDID_ADDRESS, (u8[]){0}, 1, NULL) && read_bus(d, data, sizeof data, NULL) && edid_parse(data, sizeof data, out);
+    return send(d, EDID_ADDRESS, (u8[]){0}, 1, NULL) && read_bus(d, data, sizeof data, NULL)
+           && edid_parse(data, sizeof data, out);
 }
 
 void ddc_close(Ddc *d) {
@@ -163,9 +176,13 @@ void ddc_close(Ddc *d) {
     d->fd = -1;
 }
 
-// ---------------------------------------------------------------- finding buses
+// ---- finding buses
 
-typedef struct { Connector *connectors; Adapter *adapters; size_t connector_count, adapter_count; } Buses;
+typedef struct {
+    Connector *connectors;
+    Adapter *adapters;
+    size_t connector_count, adapter_count;
+} Buses;
 
 static int aux_bus_of(Arena *a, const char *dir) {
     StrList names = list_dir(a, dir);
@@ -175,7 +192,8 @@ static int aux_bus_of(Arena *a, const char *dir) {
     }
     return NO_BUS;
 }
-static int ddc_bus_of(Arena *a, const char *dir) {  // the ddc entry is a link to the adapter's folder
+static int ddc_bus_of(Arena *a,
+                      const char *dir) { // the ddc entry is a link to the adapter's folder
     char target[256];
     ssize_t len = readlink(path_join(a, dir, "ddc"), target, sizeof target - 1);
     if (len < 0) return NO_BUS;
@@ -184,26 +202,32 @@ static int ddc_bus_of(Arena *a, const char *dir) {  // the ddc entry is a link t
 }
 static bool sysfs_edid(Arena *a, const char *dir, Edid *out) {
     Bytes data;
-    return read_bytes(a, path_join(a, dir, "edid"), &data, NULL) && edid_parse(data.ptr, data.len, out);
+    return read_bytes(a, path_join(a, dir, "edid"), &data, NULL)
+           && edid_parse(data.ptr, data.len, out);
 }
 
 static void report_connector(const char *entry, const Connector *c) {
     int bus = connector_bus(c);
-    if (is_internal_panel(c->name)) err_fmt("%s: internal panel, skipping\n", entry);
-    else if (bus != NO_BUS) err_fmt("%s: i2c-%d\n", entry, bus);
-    else err_fmt("%s: connected, but no I2C bus\n", entry);
+    if (is_internal_panel(c->name))
+        err_fmt("%s: internal panel, skipping\n", entry);
+    else if (bus != NO_BUS)
+        err_fmt("%s: i2c-%d\n", entry, bus);
+    else
+        err_fmt("%s: connected, but no I2C bus\n", entry);
 }
 
 static void scan_connectors(Arena *a, Buses *b, bool verbose) {
     StrList entries = list_dir(a, "/sys/class/drm");
     b->connectors = NEW_ARRAY(a, Connector, entries.len);
     for (size_t i = 0; i < entries.len; i++) {
-        const char *entry = entries.at[i], *dash = strchr(entry, '-');  // "card1-DP-1"
+        const char *entry = entries.at[i], *dash = strchr(entry, '-'); // "card1-DP-1"
         if (!dash || !str_starts(entry, "card")) continue;
-        const char *dir = path_join(a, "/sys/class/drm", entry), *status = read_text(a, path_join(a, dir, "status"));
+        const char *dir = path_join(a, "/sys/class/drm", entry),
+                   *status = read_text(a, path_join(a, dir, "status"));
         if (!status || !str_eq(str_trim(a, status), "connected")) continue;
         Connector *c = &b->connectors[b->connector_count++];
-        *c = (Connector){.name = dash + 1, .aux_bus = aux_bus_of(a, dir), .ddc_bus = ddc_bus_of(a, dir)};
+        *c = (Connector){
+            .name = dash + 1, .aux_bus = aux_bus_of(a, dir), .ddc_bus = ddc_bus_of(a, dir)};
         c->has_edid = !is_internal_panel(c->name) && sysfs_edid(a, dir, &c->edid);
         if (verbose) report_connector(entry, c);
     }
@@ -230,12 +254,13 @@ static void report_adapters(const Probe *probes, size_t count, const Buses *b) {
     for (size_t i = 0; i < count; i++) {
         if (probes[i].connector) continue;
         const Adapter *ad = b->adapters;
-        while (ad->bus != probes[i].bus) ad++;
+        while (ad->bus != probes[i].bus)
+            ad++;
         err_fmt("i2c-%d (%s): probing\n", ad->bus, ad->name);
     }
 }
 
-// ---------------------------------------------------------------- finding monitors
+// ---- finding monitors
 
 static Ddc *new_ddc(Arena *a, int bus, double sleep_multiplier) {
     Ddc *d = NEW(a, Ddc);
@@ -258,11 +283,19 @@ Display *ddc_find(Arena *a, const DdcOptions *options, size_t *count) {
     size_t n = 0;
     for (const Probe *p = probes; p < probes + probe_count; p++) {
         const Connector *c = p->connector;
-        Display found = {.ddc = new_ddc(a, p->bus, sane_sleep_multiplier(options->sleep_multiplier))};
-        if (c && c->has_edid) { found.edid = c->edid; found.has_edid = true; }
-        else found.has_edid = read_edid(found.ddc, &found.edid);
-        // Nothing with an EDID is there. A bus the user asked for is kept all the same: some adapters hide the EDID.
-        if (!found.has_edid && options->bus == NO_BUS) { ddc_close(found.ddc); continue; }
+        Display found = {
+            .ddc = new_ddc(a, p->bus, sane_sleep_multiplier(options->sleep_multiplier))};
+        if (c && c->has_edid) {
+            found.edid = c->edid;
+            found.has_edid = true;
+        } else
+            found.has_edid = read_edid(found.ddc, &found.edid);
+        // Nothing with an EDID is there. A bus the user asked for is kept all the same: some
+        // adapters hide the EDID.
+        if (!found.has_edid && options->bus == NO_BUS) {
+            ddc_close(found.ddc);
+            continue;
+        }
         found.id = found.ddc->path;
         found.connector = c ? str_dup(a, c->name) : NULL;
         out[n++] = found;
@@ -273,14 +306,18 @@ Display *ddc_find(Arena *a, const DdcOptions *options, size_t *count) {
 }
 
 static char *permission_hint(Arena *a, bool appimage) {
-    return str_dup(a, appimage
-        ? "Permission denied opening /dev/i2c-*. Run the AppImage once in a terminal with '--setup-udev' to install the udev rule, then rescan."
-        : "Permission denied opening /dev/i2c-*. Install the udev rule (reinstall the .deb or run ./install.sh), then rescan.");
+    return str_dup(
+        a,
+        appimage
+            ? "Permission denied opening /dev/i2c-*. Run the AppImage once in a terminal with '--setup-udev' to install the udev rule, then rescan."
+            : "Permission denied opening /dev/i2c-*. Install the udev rule (reinstall the .deb or run ./install.sh), then rescan.");
 }
 static char *module_hint(Arena *a, bool appimage) {
-    return str_dup(a, appimage
-        ? "The i2c-dev kernel module isn't loaded. Run the AppImage once with '--setup-udev' (or 'sudo modprobe i2c-dev'), then rescan."
-        : "The i2c-dev kernel module isn't loaded. Run 'sudo modprobe i2c-dev' (or install the .deb / run ./install.sh), then rescan.");
+    return str_dup(
+        a,
+        appimage
+            ? "The i2c-dev kernel module isn't loaded. Run the AppImage once with '--setup-udev' (or 'sudo modprobe i2c-dev'), then rescan."
+            : "The i2c-dev kernel module isn't loaded. Run 'sudo modprobe i2c-dev' (or install the .deb / run ./install.sh), then rescan.");
 }
 
 char *ddc_hint(Arena *a) {
@@ -292,14 +329,21 @@ char *ddc_hint(Arena *a) {
     bool no_module = !buses.adapter_count, opened = false, denied = false, missing = false;
     for (size_t i = 0; i < count && !no_module; i++) {
         int fd = open(str_fmt(&scratch, "/dev/i2c-%d", probes[i].bus), O_RDWR | O_CLOEXEC);
-        if (fd >= 0) { opened = true; close(fd); }
-        else if (errno == EACCES || errno == EPERM) denied = true;
-        else if (errno == ENOENT) missing = true;
+        if (fd >= 0) {
+            opened = true;
+            close(fd);
+        } else if (errno == EACCES || errno == EPERM)
+            denied = true;
+        else if (errno == ENOENT)
+            missing = true;
     }
     arena_release(&scratch);
     if (no_module) return module_hint(a, appimage);
     if (opened) return NULL;
     if (denied) return permission_hint(a, appimage);
-    if (missing) return str_dup(a, "The i2c-dev device nodes (/dev/i2c-*) are missing. Run 'sudo modprobe i2c-dev', then rescan.");
+    if (missing)
+        return str_dup(
+            a,
+            "The i2c-dev device nodes (/dev/i2c-*) are missing. Run 'sudo modprobe i2c-dev', then rescan.");
     return NULL;
 }

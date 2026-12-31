@@ -4,5 +4,6 @@
 
 StrList icc_directories(Arena *a);
 StrList icc_list(Arena *a);
-char *icc_install(Arena *a, const char *source, Err *err);   // where it was put
-char *proart_calibration_launch(Arena *a, const char *model, const char *serial, const char *preset, Err *err);  // serial, preset may be NULL
+char *icc_install(Arena *a, const char *source, Err *err); // where it was put
+char *proart_calibration_launch(Arena *a, const char *model, const char *serial, const char *preset,
+                                Err *err); // serial, preset may be NULL

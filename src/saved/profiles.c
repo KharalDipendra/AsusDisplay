@@ -3,7 +3,7 @@
 #include "base/folders.h"
 #include <stdlib.h>
 
-// ---------------------------------------------------------------- names and codes
+// ---- names and codes
 
 char *profiles_dir(Arena *a) {
     char *dir = path_join(a, config_dir(a), "profiles");
@@ -13,27 +13,34 @@ char *profiles_dir(Arena *a) {
 
 // Windows keeps these names for devices, with any extension.
 static bool is_device_name(const char *s) {
-    if (str_eqi(s, "CON") || str_eqi(s, "PRN") || str_eqi(s, "AUX") || str_eqi(s, "NUL")) return true;
-    return strlen(s) == 4 && (str_startsi(s, "COM") || str_startsi(s, "LPT")) && s[3] >= '1' && s[3] <= '9';
+    if (str_eqi(s, "CON") || str_eqi(s, "PRN") || str_eqi(s, "AUX") || str_eqi(s, "NUL"))
+        return true;
+    return strlen(s) == 4 && (str_startsi(s, "COM") || str_startsi(s, "LPT")) && s[3] >= '1'
+           && s[3] <= '9';
 }
 
 char *profile_file_name(Arena *a, const char *name) {
     Buf safe = {.arena = a};
     for (u32 c; (c = utf8_next(&name));) {
-        bool allowed = is_digit((int)c) || (c < 128 && to_lower((int)c) >= 'a' && to_lower((int)c) <= 'z') || c == '-' || c == ' ';
+        bool allowed = is_digit((int)c)
+                       || (c < 128 && to_lower((int)c) >= 'a' && to_lower((int)c) <= 'z')
+                       || c == '-' || c == ' ';
         buf_putc(&safe, allowed ? (char)c : '_');
     }
     char *s = buf_str(&safe);
     size_t n = safe.len;
-    while (n && (s[n - 1] == ' ' || s[n - 1] == '_')) s[--n] = 0;
-    while (*s == ' ' || *s == '_') s++;
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '_'))
+        s[--n] = 0;
+    while (*s == ' ' || *s == '_')
+        s++;
     if (!*s) return str_dup(a, "profile");
     return is_device_name(s) ? str_fmt(a, "_%s", s) : s;
 }
 
 // "0x10", "0X10" or "10": one or two hexadecimal digits. -1 for anything else.
 static int parse_code(const char *key) {
-    while (is_space((u8)*key)) key++;
+    while (is_space((u8)*key))
+        key++;
     if (key[0] == '0' && to_lower(key[1]) == 'x') key += 2;
     int code = 0, digits = 0;
     for (; digits < 3; key++, digits++) {
@@ -44,28 +51,36 @@ static int parse_code(const char *key) {
     return digits >= 1 && digits <= 2 && is_blank(key) ? code : -1;
 }
 
-// ---------------------------------------------------------------- reading
+// ---- reading
 
 // Values by code, the common form of everything that is captured or imported.
-typedef struct { bool has[256]; i64 value[256]; } CodeValues;
-static void put_code(CodeValues *v, u8 code, i64 value) { v->has[code] = true; v->value[code] = value; }
+typedef struct {
+    bool has[256];
+    i64 value[256];
+} CodeValues;
+static void put_code(CodeValues *v, u8 code, i64 value) {
+    v->has[code] = true;
+    v->value[code] = value;
+}
 
 static ProfileValue *list_codes(Arena *a, const CodeValues *v, size_t *count) {
     ProfileValue *list = NEW_ARRAY(a, ProfileValue, 256);
     *count = 0;
     for (int code = 0; code < 256; code++) {
-        if (v->has[code]) list[(*count)++] = (ProfileValue){str_fmt(a, "0x%02X", code), v->value[code]};
+        if (v->has[code])
+            list[(*count)++] = (ProfileValue){str_fmt(a, "0x%02X", code), v->value[code]};
     }
     return list;
 }
 
 // An object of whole numbers, sorted by name. False if one is not a number or out of range.
-static bool read_values(Arena *a, Json *object, i64 min, i64 max, ProfileValue **out, size_t *count) {
+static bool read_values(Arena *a, Json *object, i64 min, i64 max, ProfileValue **out,
+                        size_t *count) {
     if (!json_is(object, JSON_OBJECT)) return false;
     json_sort(object);
     *out = NEW_ARRAY(a, ProfileValue, object->count);
     *count = 0;
-    JSON_EACH(item, object) {
+    JSON_EACH (item, object) {
         if (item->kind != JSON_INT || item->i < min || item->i > max) return false;
         (*out)[(*count)++] = (ProfileValue){item->key, item->i};
     }
@@ -77,11 +92,14 @@ static bool read_native(Arena *a, const Json *j, Profile *out) {
     Fields f = fields_of(j);
     *out = (Profile){.name = field_str(&f, "name"), .model = field_str(&f, "model")};
     Json *asus = json_get(j, "asus_compat");
-    return f.ok && read_values(a, json_get(j, "vcp_values"), 0, UINT16_MAX, &out->values, &out->value_count)
-        && (!asus || read_values(a, asus, INT32_MIN, INT32_MAX, &out->asus, &out->asus_count));
+    return f.ok
+           && read_values(a, json_get(j, "vcp_values"), 0, UINT16_MAX, &out->values,
+                          &out->value_count)
+           && (!asus || read_values(a, asus, INT32_MIN, INT32_MAX, &out->asus, &out->asus_count));
 }
 
-// ASUS DisplayWidget Center: {"ModelName", "DisplayMode", "vcp": {"10": "40"}}, or just the codes without anything around them.
+// ASUS DisplayWidget Center: {"ModelName", "DisplayMode", "vcp": {"10": "40"}}, or just the codes
+// without anything around them.
 static void read_dwc(Arena *a, Json *j, const char *fallback_name, Profile *out) {
     const Json *model = json_get(j, "ModelName");
     if (!model) model = json_get(j, "model");
@@ -89,13 +107,17 @@ static void read_dwc(Arena *a, Json *j, const char *fallback_name, Profile *out)
     const char *mode = json_str(json_get(j, "DisplayMode"), "");
     Json *codes = json_get(j, "vcp");
     if (!json_is(codes, JSON_OBJECT)) codes = j;
-    json_sort(codes);  // when a code is there twice ("10" and "0x10") the last name in this order counts
+    json_sort(
+        codes); // when a code is there twice ("10" and "0x10") the last name in this order counts
 
     CodeValues values = {0}, asus = {0};
-    JSON_EACH(item, codes) {
+    JSON_EACH (item, codes) {
         int code = parse_code(item->key);
         i64 value = json_int(item, 0);
-        if (code < 0 || (item->kind != JSON_INT && !(item->kind == JSON_STRING && parse_number(item->s, &value)))) continue;
+        if (code < 0
+            || (item->kind != JSON_INT
+                && !(item->kind == JSON_STRING && parse_number(item->s, &value))))
+            continue;
         if (value >= 0 && value <= UINT16_MAX) put_code(&values, (u8)code, value);
         if (value >= INT32_MIN && value <= INT32_MAX) put_code(&asus, (u8)code, value);
     }
@@ -117,21 +139,25 @@ bool profile_parse(Arena *a, const char *json, const char *fallback_name, Profil
     return out->value_count || fail(err, "no VCP values found in profile JSON");
 }
 
-// ---------------------------------------------------------------- the profiles folder
+// ---- the profiles folder
 
 static bool read_profile(Arena *a, const char *file, Profile *out) {
     return read_native(a, load_json(a, path_join(a, "profiles", file)), out);
 }
-static bool is_profile_file(const char *file) { return str_ends(file, ".json") && strlen(file) > 5; }
+static bool is_profile_file(const char *file) {
+    return str_ends(file, ".json") && strlen(file) > 5;
+}
 
-// The file that holds the profile with this name, or NULL. Usually it is called after the profile, but it may have been renamed.
+// The file that holds the profile with this name, or NULL. Usually it is called after the profile,
+// but it may have been renamed.
 static const char *find_profile(Arena *a, const char *name, Profile *out) {
     const char *dir = profiles_dir(a), *usual = str_fmt(a, "%s.json", profile_file_name(a, name));
     if (read_profile(a, usual, out) && str_eqi(out->name, name)) return path_join(a, dir, usual);
     StrList files = list_dir(a, dir);
     for (size_t i = 0; i < files.len; i++) {
         const char *file = files.at[i];
-        if (is_profile_file(file) && read_profile(a, file, out) && str_eqi(out->name, name)) return path_join(a, dir, file);
+        if (is_profile_file(file) && read_profile(a, file, out) && str_eqi(out->name, name))
+            return path_join(a, dir, file);
     }
     return NULL;
 }
@@ -146,7 +172,8 @@ Profiles profiles_list(Arena *a) {
     StrList files = list_dir(a, profiles_dir(a));
     Profiles list = {.at = NEW_ARRAY(a, Profile, files.len)};
     for (size_t i = 0; i < files.len; i++) {
-        if (is_profile_file(files.at[i]) && read_profile(a, files.at[i], &list.at[list.count])) list.count++;
+        if (is_profile_file(files.at[i]) && read_profile(a, files.at[i], &list.at[list.count]))
+            list.count++;
     }
     if (list.count) qsort(list.at, list.count, sizeof *list.at, by_name);
     return list;
@@ -160,16 +187,18 @@ bool profile_delete(const char *name, Err *err) {
     Arena t = {0};
     Profile ignored;
     const char *path = find_profile(&t, name, &ignored);
-    bool ok = path ? remove_file(path) || fail_system(err, path, system_error()) : fail(err, "profile '%s' not found", name);
+    bool ok = path ? remove_file(path) || fail_system(err, path, system_error())
+                   : fail(err, "profile '%s' not found", name);
     arena_release(&t);
     return ok;
 }
 
-// ---------------------------------------------------------------- writing
+// ---- writing
 
 static Json *values_json(Arena *a, const ProfileValue *values, size_t count) {
     Json *j = json_object(a);
-    for (size_t i = 0; i < count; i++) json_set(j, values[i].key, json_new_int(a, values[i].value));
+    for (size_t i = 0; i < count; i++)
+        json_set(j, values[i].key, json_new_int(a, values[i].value));
     return j;
 }
 
@@ -190,7 +219,8 @@ bool profile_export(const Profile *p, const char *path, Err *err) {
 }
 
 char *profile_save(Arena *a, const Profile *p, Err *err) {
-    char *path = path_join(a, profiles_dir(a), str_fmt(a, "%s.json", profile_file_name(a, p->name)));
+    char *path = path_join(a, profiles_dir(a),
+                           str_fmt(a, "%s.json", profile_file_name(a, p->name)));
     return profile_export(p, path, err) ? path : NULL;
 }
 
@@ -204,7 +234,8 @@ bool profile_export_dwc(const Profile *p, ProductLine line, const char *path, Er
     Json *vcp = json_object(&t), *j = json_object(&t);
     for (int code = 0; code < 256; code++) {
         if (!values.has[code]) continue;
-        json_set(vcp, str_fmt(&t, "%02X", code), json_new_str(&t, str_fmt(&t, "%lld", (long long)values.value[code])));
+        json_set(vcp, str_fmt(&t, "%02X", code),
+                 json_new_str(&t, str_fmt(&t, "%lld", (long long)values.value[code])));
     }
     json_set(j, "ModelName", json_new_str(&t, p->model));
     json_set(j, "ProductLine", json_new_str(&t, product_line_name(line)));
@@ -216,7 +247,9 @@ bool profile_export_dwc(const Profile *p, ProductLine line, const char *path, Er
 }
 
 bool profile_import(Arena *a, const char *path, Profile *out, Err *err) {
-    enum { TOO_LARGE = 256 * 1024 };  // a real one has a few kilobytes, and a huge one would keep the app busy for minutes
+    enum {
+        TOO_LARGE = 256 * 1024
+    }; // a real one has a few kilobytes, and a huge one would keep the app busy for minutes
     Bytes file;
     if (!read_bytes(a, path, &file, err)) return fail_context(err, "%s", path);
     if (file.len > TOO_LARGE) return fail(err, "%s: too large for a profile", path);
@@ -224,14 +257,16 @@ bool profile_import(Arena *a, const char *path, Profile *out, Err *err) {
     const char *file_name = path_name(path), *dot = strrchr(file_name, '.');
     size_t stem = dot && dot > file_name ? (size_t)(dot - file_name) : strlen(file_name);
     const char *fallback_name = profile_file_name(a, str_dupn(a, file_name, stem));
-    return profile_parse(a, (const char *)file.ptr, fallback_name, out, err) && profile_save(a, out, err);
+    return profile_parse(a, (const char *)file.ptr, fallback_name, out, err)
+           && profile_save(a, out, err);
 }
 
-// ---------------------------------------------------------------- monitors
+// ---- monitors
 
 static bool is_core_code(u8 code) {
-    return code == VCP_MODE || code == VCP_BRIGHTNESS || code == VCP_CONTRAST || code == VCP_COLOR_TEMP || code == VCP_RED_GAIN
-        || code == VCP_GREEN_GAIN || code == VCP_BLUE_GAIN;
+    return code == VCP_MODE || code == VCP_BRIGHTNESS || code == VCP_CONTRAST
+           || code == VCP_COLOR_TEMP || code == VCP_RED_GAIN || code == VCP_GREEN_GAIN
+           || code == VCP_BLUE_GAIN;
 }
 
 // 0xFC holds the key locks: a profile must never lock the joystick when applied.
@@ -239,7 +274,8 @@ static bool is_saved(Monitor *m, const Feature *f) {
     return is_changeable(f) && f->code != VCP_SYSTEM_SWITCHES && !monitor_is_blocked(m, f->code);
 }
 
-// Whether the monitor holds this code back at the moment, so that its value means nothing. `saved` are the settings to look it up in.
+// Whether the monitor holds this code back at the moment, so that its value means nothing. `saved`
+// are the settings to look it up in.
 static bool is_held_back(const Feature *const *saved, size_t count, u8 code, Vcp vcp) {
     bool known = false;
     for (size_t i = 0; i < count; i++) {
@@ -260,7 +296,8 @@ bool profile_capture(Arena *a, Monitor *m, const char *name, Profile *out, Err *
         wanted[features[i]->code] = true;
     }
     u8 mode_code = m->line == LINE_PROART ? VCP_PROART_PRESET : VCP_MODE;
-    for (int code = 0; code < 256; code++) if (is_core_code((u8)code) && code != VCP_MODE) wanted[code] = true;
+    for (int code = 0; code < 256; code++)
+        if (is_core_code((u8)code) && code != VCP_MODE) wanted[code] = true;
     if (m->is_asus || monitor_speaks_asus(m)) wanted[mode_code] = true;
 
     CodeValues values = {0}, asus = {0};
@@ -268,7 +305,10 @@ bool profile_capture(Arena *a, Monitor *m, const char *name, Profile *out, Err *
     for (int code = 0; code < 256; code++) {
         Vcp vcp;
         if (!wanted[code]) continue;
-        if (!monitor_get(m, (u8)code, &vcp, err)) { failed = true; continue; }
+        if (!monitor_get(m, (u8)code, &vcp, err)) {
+            failed = true;
+            continue;
+        }
         if (is_held_back(saved, saved_count, (u8)code, vcp)) continue;
         u16 value = code == VCP_TOGGLES ? vcp.current & ~PIXEL_CLEANING_BIT : vcp.current;
         put_code(&values, (u8)code, value);

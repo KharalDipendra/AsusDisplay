@@ -1,9 +1,10 @@
-// The settings that Revert goes back to and Compare shows, profiles, and the commands for one monitor.
-#include "worker_parts.h"
+// The settings that Revert goes back to and Compare shows, profiles, and the commands for one
+// monitor.
 #include "remote/report.h"
+#include "worker_parts.h"
 #include <stdio.h>
 
-// ---------------------------------------------------------------- the baseline that Revert goes back to
+// ---- the baseline that Revert goes back to
 
 void worker_keep_all(Worker *w, size_t index, bool tell) {
     Monitor *m = worker_monitor(w, index);
@@ -31,8 +32,10 @@ void worker_keep_all(Worker *w, size_t index, bool tell) {
 static void put_in_base(VcpSet *base, const FeatureState *s, Vcp vcp) {
     const Feature *f = &s->def;
     u16 before = set_has(base, f->code) ? base->value[f->code] : vcp.current, after = vcp.current;
-    if (f->code == VCP_TOGGLES) after = (s->on ? before | f->bit : before & ~f->bit) & ~PIXEL_CLEANING_BIT;
-    else if (f->packed) after = (before & ~f->mask) | (vcp.current & f->mask);
+    if (f->code == VCP_TOGGLES)
+        after = (s->on ? before | f->bit : before & ~f->bit) & ~PIXEL_CLEANING_BIT;
+    else if (f->packed)
+        after = (before & ~f->mask) | (vcp.current & f->mask);
     set_put(base, f->code, after);
 }
 
@@ -64,7 +67,8 @@ void worker_keep_written(Worker *w, size_t index, const char *key) {
     }
     const Link *link = link_of(key);
     if (!link) keep_one(w, index, key);
-    for (size_t i = 0; link && i < COUNT(link->changed) && link->changed[i]; i++) keep_one(w, index, link->changed[i]);
+    for (size_t i = 0; link && i < COUNT(link->changed) && link->changed[i]; i++)
+        keep_one(w, index, link->changed[i]);
 }
 
 static void emit_comparing(Worker *w, size_t index, bool on) {
@@ -93,8 +97,10 @@ static void worker_revert_all(Worker *w, size_t index) {
     if (!m || !w->monitors[index].has_base) return;
     w->monitors[index].has_live = false;
     Err err;
-    if (monitor_apply(m, &w->monitors[index].base, true, &err) < 0) worker_message(w, true, "Couldn't revert settings: %s", err.msg);
-    else worker_message(w, false, "Reverted monitor settings");
+    if (monitor_apply(m, &w->monitors[index].base, true, &err) < 0)
+        worker_message(w, true, "Couldn't revert settings: %s", err.msg);
+    else
+        worker_message(w, false, "Reverted monitor settings");
     worker_load(w, index);
     emit_comparing(w, index, false);
 }
@@ -102,12 +108,13 @@ static void worker_revert_all(Worker *w, size_t index) {
 static void worker_revert_and_quit(Worker *w) {
     worker_undim(w);
     for (size_t i = 0; i < w->monitor_count; i++) {
-        if (w->monitors[i].has_base) monitor_apply(w->monitors[i].m, &w->monitors[i].base, true, NULL);
+        if (w->monitors[i].has_base)
+            monitor_apply(w->monitors[i].m, &w->monitors[i].base, true, NULL);
     }
     worker_emit(w, (WorkerEvent){.kind = WE_READY_TO_QUIT});
 }
 
-// ---------------------------------------------------------------- profiles, menu keys, firmware
+// ---- profiles, menu keys, firmware
 
 void worker_apply_profile(Worker *w, size_t index, const char *name, bool keep) {
     Monitor *m = worker_monitor(w, index);
@@ -148,8 +155,10 @@ static void check_firmware(Worker *w, size_t index) {
         worker_message(w, true, "Firmware check failed: %s", err.msg);
         return;
     }
-    if (check->up_to_date) worker_message(w, false, "%s firmware is up to date", check->model);
-    else worker_message(w, false, "Firmware update available for %s", check->model);
+    if (check->up_to_date)
+        worker_message(w, false, "%s firmware is up to date", check->model);
+    else
+        worker_message(w, false, "Firmware update available for %s", check->model);
     worker_emit(w, e);
 }
 
@@ -157,8 +166,10 @@ static void download_firmware(Worker *w, const Command *c) {
     Arena t = {0};
     Err err;
     const char *path = firmware_download(&t, c->text, c->path, &err);
-    if (path) worker_message(w, false, "Downloaded firmware to %s", path);
-    else worker_message(w, true, "Firmware download failed: %s", err.msg);
+    if (path)
+        worker_message(w, false, "Downloaded firmware to %s", path);
+    else
+        worker_message(w, true, "Firmware download failed: %s", err.msg);
     arena_release(&t);
 }
 
@@ -175,15 +186,20 @@ void worker_monitor_command(Worker *w, Command *c) {
     char step[16];
     switch (c->kind) {
     case CMD_DISCOVER:
-        for (MonitorNote *n = w->notes; n; n = n->next) n->retried = false;
+        for (MonitorNote *n = w->notes; n; n = n->next)
+            n->retried = false;
         worker_discover(w, true);
         break;
     case CMD_CHECK_DISPLAYS: worker_check_displays(w); break;
-    case CMD_LOAD: if (i < w->monitor_count && !w->monitors[i].loaded) worker_load(w, i); break;
+    case CMD_LOAD:
+        if (i < w->monitor_count && !w->monitors[i].loaded) worker_load(w, i);
+        break;
     case CMD_SET_ACTIVE: w->active = i; break;
     case CMD_WRITE:
-        if (c->keep) worker_write_and_keep(w, i, c->key, c->input, c->force);
-        else if (!worker_write_batch(w, c)) worker_write(w, i, c->key, c->input, c->force, true);
+        if (c->keep)
+            worker_write_and_keep(w, i, c->key, c->input, c->force);
+        else if (!worker_write_batch(w, c))
+            worker_write(w, i, c->key, c->input, c->force, true);
         break;
     case CMD_STEP_BRIGHTNESS:
         snprintf(step, sizeof step, "%+d", c->number);

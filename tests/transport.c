@@ -1,4 +1,5 @@
-// The parts of the transports that need no hardware: which buses to try, HID matching, addresses and headers.
+// The parts of the transports that need no hardware: which buses to try, HID matching, addresses
+// and headers.
 #include "bus/ddc_parts.h"
 #include "bus/hid.h"
 #include "bus/http.h"
@@ -17,67 +18,99 @@ static void check(bool ok, const char *what, const char *detail) {
     g_failed++;
 }
 static void check_text(const char *got, const char *want, const char *what) {
-    check(str_eq(got, want), what, str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)", want));
+    check(str_eq(got, want), what,
+          str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)", want));
 }
 
-// ---------------------------------------------------------------- buses
+// ---- buses
 
 static void test_names(void) {
-    static const char *const gpu[] = {"DPDDC-A", "dpddc-b", "NVIDIA i2c adapter 1", "AMDGPU DM aux hw bus 0", "i915 gmbus dpc", "DPMST"};
-    static const char *const other[] = {"SMBus PIIX4 adapter", "NVIDIA SMBus adapter", "Synopsys DesignWare I2C", "SPD EEPROM bus", "Unknown", ""};
+    static const char *const gpu[] = {
+        "DPDDC-A",        "dpddc-b", "NVIDIA i2c adapter 1", "AMDGPU DM aux hw bus 0",
+        "i915 gmbus dpc", "DPMST"};
+    static const char *const other[] = {"SMBus PIIX4 adapter",
+                                        "NVIDIA SMBus adapter",
+                                        "Synopsys DesignWare I2C",
+                                        "SPD EEPROM bus",
+                                        "Unknown",
+                                        ""};
     static const char *const internal[] = {"eDP-1", "EDP-2", "LVDS-1", "lvds-2", "DSI-1", "dsi-0"};
     static const char *const external[] = {"DP-1", "HDMI-A-1", "DVI-D-1", "VGA-1", "ED", ""};
-    for (size_t i = 0; i < COUNT(gpu); i++) check(is_gpu_adapter(gpu[i]), "graphics card adapter", gpu[i]);
-    for (size_t i = 0; i < COUNT(other); i++) check(!is_gpu_adapter(other[i]), "adapter to leave alone", other[i]);
-    for (size_t i = 0; i < COUNT(internal); i++) check(is_internal_panel(internal[i]), "internal panel", internal[i]);
-    for (size_t i = 0; i < COUNT(external); i++) check(!is_internal_panel(external[i]), "external output", external[i]);
+    for (size_t i = 0; i < COUNT(gpu); i++)
+        check(is_gpu_adapter(gpu[i]), "graphics card adapter", gpu[i]);
+    for (size_t i = 0; i < COUNT(other); i++)
+        check(!is_gpu_adapter(other[i]), "adapter to leave alone", other[i]);
+    for (size_t i = 0; i < COUNT(internal); i++)
+        check(is_internal_panel(internal[i]), "internal panel", internal[i]);
+    for (size_t i = 0; i < COUNT(external); i++)
+        check(!is_internal_panel(external[i]), "external output", external[i]);
 
-    static const struct { const char *name; int bus; } buses[] = {
-        {"i2c-5", 5}, {"i2c-12", 12}, {"i2c-", NO_BUS}, {"i2c-5x", NO_BUS}, {"i2c--5", NO_BUS}, {"i2c-99999999999", NO_BUS}, {"card1", NO_BUS},
+    static const struct {
+        const char *name;
+        int bus;
+    } buses[] = {
+        {"i2c-5", 5},       {"i2c-12", 12},     {"i2c-", NO_BUS},
+        {"i2c-5x", NO_BUS}, {"i2c--5", NO_BUS}, {"i2c-99999999999", NO_BUS},
+        {"card1", NO_BUS},
     };
-    for (size_t i = 0; i < COUNT(buses); i++) check(bus_number(buses[i].name) == buses[i].bus, "bus number", buses[i].name);
+    for (size_t i = 0; i < COUNT(buses); i++)
+        check(bus_number(buses[i].name) == buses[i].bus, "bus number", buses[i].name);
 }
 
-static const char *chosen(const Connector *c, size_t connectors, const Adapter *ad, size_t adapters) {
+static const char *chosen(const Connector *c, size_t connectors, const Adapter *ad,
+                          size_t adapters) {
     size_t count;
     Probe *p = choose_buses(&g_arena, c, connectors, ad, adapters, &count);
     Buf b = {.arena = &g_arena};
-    for (size_t i = 0; i < count; i++) buf_fmt(&b, "%s%d %s", i ? ", " : "", p[i].bus, p[i].connector ? p[i].connector->name : "-");
+    for (size_t i = 0; i < count; i++)
+        buf_fmt(&b, "%s%d %s", i ? ", " : "", p[i].bus,
+                p[i].connector ? p[i].connector->name : "-");
     return buf_str(&b);
 }
 
 static void test_choosing(void) {
     const Connector c[] = {
         {.name = "HDMI-A-1", .aux_bus = NO_BUS, .ddc_bus = 9},
-        {.name = "DP-1", .aux_bus = 4, .ddc_bus = 3},          // AUX is preferred, its other bus not probed again
-        {.name = "eDP-1", .aux_bus = 6, .ddc_bus = 7},         // neither bus may be touched
+        {.name = "DP-1",
+         .aux_bus = 4,
+         .ddc_bus = 3}, // AUX is preferred, its other bus not probed again
+        {.name = "eDP-1", .aux_bus = 6, .ddc_bus = 7}, // neither bus may be touched
         {.name = "DP-2", .aux_bus = NO_BUS, .ddc_bus = NO_BUS},
     };
     const Adapter ad[] = {
-        {3, "AMDGPU DM i2c hw bus 3"}, {4, "AMDGPU DM aux hw bus 0"}, {6, "AMDGPU DM aux hw bus 2"}, {7, "AMDGPU DM i2c hw bus 7"},
-        {9, "AMDGPU DM i2c hw bus 9"}, {0, "SMBus I801 adapter"}, {2, "NVIDIA i2c adapter 2 at 1:00.0"}, {2, "NVIDIA i2c adapter 2 at 1:00.0"},
+        {3, "AMDGPU DM i2c hw bus 3"},         {4, "AMDGPU DM aux hw bus 0"},
+        {6, "AMDGPU DM aux hw bus 2"},         {7, "AMDGPU DM i2c hw bus 7"},
+        {9, "AMDGPU DM i2c hw bus 9"},         {0, "SMBus I801 adapter"},
+        {2, "NVIDIA i2c adapter 2 at 1:00.0"}, {2, "NVIDIA i2c adapter 2 at 1:00.0"},
     };
     check_text(chosen(c, COUNT(c), ad, COUNT(ad)), "2 -, 4 DP-1, 9 HDMI-A-1", "buses");
     check_text(chosen(NULL, 0, ad, 2), "3 -, 4 -", "buses without connectors");
     check_text(chosen(NULL, 0, NULL, 0), "", "no buses");
     // An internal panel that shares its bus with an external output does not hide that output.
-    const Connector shared[] = {{.name = "eDP-1", .aux_bus = 1, .ddc_bus = 2}, {.name = "DP-1", .aux_bus = 1, .ddc_bus = NO_BUS}};
+    const Connector shared[] = {{.name = "eDP-1", .aux_bus = 1, .ddc_bus = 2},
+                                {.name = "DP-1", .aux_bus = 1, .ddc_bus = NO_BUS}};
     check_text(chosen(shared, 2, NULL, 0), "1 DP-1", "shared bus");
 }
 
 static void test_caps_text(void) {
     check_text(caps_text(&g_arena, (u8[]){'(', 'a', ')', 0, ' ', 0}, 6, true), "(a)", "padding");
     check_text(caps_text(&g_arena, (u8[]){'(', 'a', ')', ' ', 0}, 5, false), "(a) ", "space kept");
-    check_text(caps_text(&g_arena, (u8[]){'a', 0, 'b', 0x80, 'c'}, 5, true), "a\uFFFDb\uFFFDc", "bytes that are not text");
+    check_text(caps_text(&g_arena, (u8[]){'a', 0, 'b', 0x80, 'c'}, 5, true), "a\uFFFDb\uFFFDc",
+               "bytes that are not text");
     check_text(caps_text(&g_arena, (u8[]){0, 0}, 2, true), "", "only padding");
 }
 
-// ---------------------------------------------------------------- HID
+// ---- HID
 
 static void test_uevent(void) {
-    static const struct { const char *text; bool match; const char *serial; } cases[] = {
+    static const struct {
+        const char *text;
+        bool match;
+        const char *serial;
+    } cases[] = {
         {"HID_ID=0003:00000B05:00001AC8\nHID_UNIQ=SN1\n", true, "SN1"},
-        {"DRIVER=hid-generic\r\nHID_ID=0003:00000b05:00001ac8\r\nHID_UNIQ= SN 1 \r\n", true, "SN 1"},
+        {"DRIVER=hid-generic\r\nHID_ID=0003:00000b05:00001ac8\r\nHID_UNIQ= SN 1 \r\n", true,
+         "SN 1"},
         {"HID_ID=0003:00000B05:00001AC8\nHID_UNIQ=\n", true, ""},
         {"HID_ID=0003:00000B05:00001AC8", true, ""},
         {"HID_ID=0003:00000B05:00001CE0\nHID_UNIQ=SN1\n", false, NULL},
@@ -95,32 +128,43 @@ static void test_uevent(void) {
     }
     char serial[128], line[400] = "HID_ID=3:B05:1AC8\nHID_UNIQ=";
     memset(line + strlen(line), 'x', 300);
-    check(hid_parse_uevent(line, 0x0B05, 0x1AC8, serial) && strlen(serial) == 127, "uevent", "long serial number is cut");
+    check(hid_parse_uevent(line, 0x0B05, 0x1AC8, serial) && strlen(serial) == 127, "uevent",
+          "long serial number is cut");
 }
 
 static void test_hid_filter(void) {
-    const HidFilter dial = {.vid = 0x0B05, .pid = 0x1CE0, .usages = {{0xFFC0, 0x0E}, {0xFF00, 0}}, .usage_count = 2, .min_feature_len = 32};
+    const HidFilter dial = {.vid = 0x0B05,
+                            .pid = 0x1CE0,
+                            .usages = {{0xFFC0, 0x0E}, {0xFF00, 0}},
+                            .usage_count = 2,
+                            .min_feature_len = 32};
     check(hid_caps_match(&dial, 0xFFC0, 0x0E, 0, 32), "HID filter", "exact usage");
     check(hid_caps_match(&dial, 0xFF00, 0x77, 0, 64), "HID filter", "any usage of a page");
     check(!hid_caps_match(&dial, 0xFFC0, 0x0F, 0, 32), "HID filter", "wrong usage");
     check(!hid_caps_match(&dial, 0x0001, 0x02, 0, 32), "HID filter", "mouse collection");
     check(!hid_caps_match(&dial, 0xFFC0, 0x0E, 0, 8), "HID filter", "feature report too short");
     const HidFilter bar = {.min_output_len = 65};
-    check(hid_caps_match(&bar, 1, 2, 65, 0) && !hid_caps_match(&bar, 1, 2, 64, 0), "HID filter", "output report length");
+    check(hid_caps_match(&bar, 1, 2, 65, 0) && !hid_caps_match(&bar, 1, 2, 64, 0), "HID filter",
+          "output report length");
 }
 
 #ifndef _WIN32
 // A pipe behaves like hidraw as far as poll() and read() go.
 static void test_hid_read(void) {
     int fds[2];
-    if (pipe2(fds, O_NONBLOCK)) { check(false, "HID read", "no pipe"); return; }
+    if (pipe2(fds, O_NONBLOCK)) {
+        check(false, "HID read", "no pipe");
+        return;
+    }
     Hid h = {.path = "/dev/hidraw9", .fd = fds[0]};
     u8 report[8];
     Err err;
     check(hid_read(&h, report, sizeof report, 0, &err) == 0, "HID read", "nothing waiting");
     check(!hid_read_exact(&h, report, sizeof report, 5, &err), "HID read", "timeout");
     check_text(err.msg, "/dev/hidraw9: HID read timed out", "HID timeout text");
-    check(write(fds[1], "abcde", 5) == 5 && hid_read(&h, report, 3, 100, &err) == 3 && !memcmp(report, "abc", 3), "HID read", "three bytes");
+    check(write(fds[1], "abcde", 5) == 5 && hid_read(&h, report, 3, 100, &err) == 3
+              && !memcmp(report, "abc", 3),
+          "HID read", "three bytes");
     check(!hid_read_exact(&h, report, sizeof report, 100, &err), "HID read", "short report");
     check_text(err.msg, "/dev/hidraw9: short HID read (2/8 bytes)", "short report text");
     check(write(fds[1], "abcde", 5) == 5, "HID read", "write");
@@ -129,15 +173,23 @@ static void test_hid_read(void) {
     close(fds[1]);
     check(hid_read(&h, report, sizeof report, 100, &err) == -1, "HID read", "unplugged");
     check_text(err.msg, "/dev/hidraw9: HID device disconnected", "unplugged text");
-    check(!hid_set_feature(&h, report, 0, &err) && str_eq(err.msg, "invalid HID feature report length"), "HID feature", err.msg);
+    check(!hid_set_feature(&h, report, 0, &err)
+              && str_eq(err.msg, "invalid HID feature report length"),
+          "HID feature", err.msg);
     hid_close(&h);
 }
 #endif
 
-// ---------------------------------------------------------------- HTTP
+// ---- HTTP
 
 static void test_good_urls(void) {
-    static const struct { const char *text; bool https; const char *host; u16 port; const char *path; } cases[] = {
+    static const struct {
+        const char *text;
+        bool https;
+        const char *host;
+        u16 port;
+        const char *path;
+    } cases[] = {
         {"https://github.com/a/b?c=d", true, "github.com", 443, "/a/b?c=d"},
         {"https://[::1]:8443/v1?x=1#sec", true, "::1", 8443, "/v1?x=1"},
         {"http://[2001:db8::1]/", false, "2001:db8::1", 80, "/"},
@@ -149,8 +201,12 @@ static void test_good_urls(void) {
     for (size_t i = 0; i < COUNT(cases); i++) {
         Url u;
         Err err = {0};
-        if (!url_parse(&g_arena, cases[i].text, &u, &err)) { check(false, cases[i].text, err.msg); continue; }
-        check(u.https == cases[i].https && u.port == cases[i].port, "scheme and port", cases[i].text);
+        if (!url_parse(&g_arena, cases[i].text, &u, &err)) {
+            check(false, cases[i].text, err.msg);
+            continue;
+        }
+        check(u.https == cases[i].https && u.port == cases[i].port, "scheme and port",
+              cases[i].text);
         check_text(u.host, cases[i].host, cases[i].text);
         check_text(u.path, cases[i].path, cases[i].text);
     }
@@ -158,12 +214,38 @@ static void test_good_urls(void) {
 
 static void test_bad_urls(void) {
     static const char *const bad[] = {
-        "", "ftp://github.com/a", "file:///etc/passwd", "javascript:alert(1)", "//github.com/a", "HTTPS://github.com", "https://", "https:///",
-        "https://:443/", "https://?a=1", "https://#frag", "https://[]/", "https://[::1]:0/", "https://example.com:0/x",
-        "https://example.com:65536/x", "https://example.com:4294967739/x", "https://example.com:+443/x", "https://example.com:-443/x",
-        "https://example.com:/x", "https://github.com@evil.com/x", "https://user:pass@github.com/x", "https://[::1/a", "https://::1]/a",
-        "https://[::1]evil/a", "https://[bad!]/a", "https://a:1:2/", "https://example.com/a b", "https://example.com/\r\nX-Inject: 1",
-        "https://example.com/\nX-Inject: 1", "https://example.com/\tpath", "https://example.com/\u00A0nb", "https://example.com/\u2028",
+        "",
+        "ftp://github.com/a",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "//github.com/a",
+        "HTTPS://github.com",
+        "https://",
+        "https:///",
+        "https://:443/",
+        "https://?a=1",
+        "https://#frag",
+        "https://[]/",
+        "https://[::1]:0/",
+        "https://example.com:0/x",
+        "https://example.com:65536/x",
+        "https://example.com:4294967739/x",
+        "https://example.com:+443/x",
+        "https://example.com:-443/x",
+        "https://example.com:/x",
+        "https://github.com@evil.com/x",
+        "https://user:pass@github.com/x",
+        "https://[::1/a",
+        "https://::1]/a",
+        "https://[::1]evil/a",
+        "https://[bad!]/a",
+        "https://a:1:2/",
+        "https://example.com/a b",
+        "https://example.com/\r\nX-Inject: 1",
+        "https://example.com/\nX-Inject: 1",
+        "https://example.com/\tpath",
+        "https://example.com/\u00A0nb",
+        "https://example.com/\u2028",
         "https://example.com/\x7F",
     };
     for (size_t i = 0; i < COUNT(bad); i++) {
@@ -176,33 +258,49 @@ static void test_bad_urls(void) {
 }
 
 static void test_headers(void) {
-    static const struct { HttpHeader header; bool ok; } cases[] = {
-        {{"Accept", "application/json"}, true}, {{"X", ""}, true}, {{"", "v"}, false}, {{"Bad:Name", "v"}, false}, {{"Bad Name", "v"}, false},
-        {{"Key\r\n", "v"}, false}, {{"Key", "val\r\nEvil: 1"}, false}, {{"Key", "val\nEvil: 1"}, false}, {{"Key\x7F", "v"}, false},
+    static const struct {
+        HttpHeader header;
+        bool ok;
+    } cases[] = {
+        {{"Accept", "application/json"}, true},
+        {{"X", ""}, true},
+        {{"", "v"}, false},
+        {{"Bad:Name", "v"}, false},
+        {{"Bad Name", "v"}, false},
+        {{"Key\r\n", "v"}, false},
+        {{"Key", "val\r\nEvil: 1"}, false},
+        {{"Key", "val\nEvil: 1"}, false},
+        {{"Key\x7F", "v"}, false},
     };
-    for (size_t i = 0; i < COUNT(cases); i++) check(http_headers_valid(&cases[i].header, 1, NULL) == cases[i].ok, "header", cases[i].header.name);
+    for (size_t i = 0; i < COUNT(cases); i++)
+        check(http_headers_valid(&cases[i].header, 1, NULL) == cases[i].ok, "header",
+              cases[i].header.name);
     // Refused before anything is sent, wherever the bad one stands.
     const HttpHeader mixed[] = {{"Accept", "x"}, {"Key", "a\nb"}};
     Err err;
-    check(!http_post_json(&g_arena, "http://127.0.0.1:9/", "{}", mixed, 2, 1, &err), "header", "second one is bad");
+    check(!http_post_json(&g_arena, "http://127.0.0.1:9/", "{}", mixed, 2, 1, &err), "header",
+          "second one is bad");
     check_text(err.msg, "invalid HTTP header value for Key", "header text");
 }
 
 static void test_download_refusal(void) {
     const char *file = path_join(&g_arena, temp_dir(&g_arena), "asusdisplay-transport-test");
     write_text(file, "keep", NULL);
-    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL, NULL), "download", "bad address");
+    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL, NULL), "download",
+          "bad address");
     check_text(read_text(&g_arena, file), "keep", "a refused download leaves the file alone");
     remove_file(file);
 }
 
 #ifndef _WIN32
-// Nothing listens on port 1, so curl fails before there is any answer. Its reason must reach the person.
+// Nothing listens on port 1, so curl fails before there is any answer. Its reason must reach the
+// person.
 static void test_no_connection(void) {
     Err err;
     setenv("https_proxy", "http://127.0.0.1:1", 1);
     setenv("no_proxy", "", 1);
-    check(!http_get(&g_arena, "https://example.com/", NULL, 0, 5, &err), "no connection", "gave an answer");
+    check(!http_get(&g_arena, "https://example.com/", NULL, 0, 5, &err), "no connection",
+          "gave an answer");
     check(str_findi(err.msg, "curl") && !str_findi(err.msg, "HTTP 0"), "no connection", err.msg);
 }
 #endif

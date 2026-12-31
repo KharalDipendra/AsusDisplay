@@ -3,11 +3,11 @@
 #include "http.h"
 
 typedef struct {
-    const char *method, *text;   // the address as it was given
-    Url url;                     // and taken apart
+    const char *method, *text; // the address as it was given
+    Url url;                   // and taken apart
     const HttpHeader *headers;
     size_t header_count;
-    const char *body;            // NULL for none
+    const char *body; // NULL for none
     u32 timeout_s;
 } HttpRequest;
 

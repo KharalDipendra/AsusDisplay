@@ -16,16 +16,21 @@ void font_files(Arena *a, StrList *out) {
 
 bool font_map(const char *path, FontData *out) {
     Arena scratch = {0};
-    HANDLE file = CreateFileW(utf16(&scratch, path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE file = CreateFileW(utf16(&scratch, path), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     arena_release(&scratch);
     if (file == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size = {0};
-    HANDLE mapping = GetFileSizeEx(file, &size) && size.QuadPart > 0 ? CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+    HANDLE mapping = GetFileSizeEx(file, &size) && size.QuadPart > 0
+                         ? CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL)
+                         : NULL;
     const void *data = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
-    if (mapping) CloseHandle(mapping);                      // the view keeps the mapping and the file open
+    if (mapping) CloseHandle(mapping); // the view keeps the mapping and the file open
     CloseHandle(file);
     if (!data) return false;
     *out = (FontData){data, (size_t)size.QuadPart};
     return true;
 }
-void font_unmap(FontData data) { UnmapViewOfFile(data.ptr); }
+void font_unmap(FontData data) {
+    UnmapViewOfFile(data.ptr);
+}

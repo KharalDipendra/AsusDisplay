@@ -1,5 +1,6 @@
-// The connection to the X server: signing on, the keyboard layout, and handing every event to the file that it concerns.
-// Under Wayland this runs too, but only once the app wants a global shortcut.
+// The connection to the X server: signing on, the keyboard layout, and handing every event to the
+// file that it concerns. Under Wayland this runs too, but only once the app wants a global
+// shortcut.
 #include "desktop/desktop_linux.h"
 
 static const char *const ATOM_NAMES[ATOM_COUNT_OURS] = {
@@ -38,9 +39,15 @@ static const char *const ATOM_NAMES[ATOM_COUNT_OURS] = {
     [A_CLIP_DATA] = "ASUSDISPLAY_CLIPBOARD",
 };
 
-// ---------------------------------------------------------------- keyboard layout
+// ---- keyboard layout
 
-enum { XKB_USE = 0, XKB_SELECT_EVENTS = 1, XKB_GET_MAP = 8, XKB_CLIENT_FLAGS = 21, XKB_CORE_KEYBOARD = 0x100 };
+enum {
+    XKB_USE = 0,
+    XKB_SELECT_EVENTS = 1,
+    XKB_GET_MAP = 8,
+    XKB_CLIENT_FLAGS = 21,
+    XKB_CORE_KEYBOARD = 0x100
+};
 
 static bool start_keyboard(Err *err) {
     enum { NEW_KEYBOARD_AND_MAP = 3, DETECTABLE_REPEAT = 1 };
@@ -48,9 +55,10 @@ static bool start_keyboard(Err *err) {
     u8 major = desktop.xkb.major;
     const u8 *r = major ? x11_reply(x, x11_call(x, major, XKB_USE, x11_pair(1, 0)), NULL) : NULL;
     if (!r || !r[1]) return fail(err, "The X server has no XKEYBOARD extension");
-    x11_call(x, major, XKB_CLIENT_FLAGS, XKB_CORE_KEYBOARD, DETECTABLE_REPEAT, DETECTABLE_REPEAT, 0, 0, 0);
-    x11_call(x, major, XKB_SELECT_EVENTS, x11_pair(XKB_CORE_KEYBOARD, NEW_KEYBOARD_AND_MAP), x11_pair(0, NEW_KEYBOARD_AND_MAP),
-             x11_pair(0xFF, 0xFF));
+    x11_call(x, major, XKB_CLIENT_FLAGS, XKB_CORE_KEYBOARD, DETECTABLE_REPEAT, DETECTABLE_REPEAT, 0,
+             0, 0);
+    x11_call(x, major, XKB_SELECT_EVENTS, x11_pair(XKB_CORE_KEYBOARD, NEW_KEYBOARD_AND_MAP),
+             x11_pair(0, NEW_KEYBOARD_AND_MAP), x11_pair(0xFF, 0xFF));
     return true;
 }
 
@@ -58,48 +66,53 @@ static void load_keymap(void) {
     enum { TYPES_SYMBOLS_AND_MODIFIERS = 1 | 2 | 4 };
     X11 *x = &desktop.x;
     size_t len;
-    u32 request = x11_call(x, desktop.xkb.major, XKB_GET_MAP, x11_pair(XKB_CORE_KEYBOARD, TYPES_SYMBOLS_AND_MODIFIERS), 0, 0, 0, 0, 0);
+    u32 request = x11_call(x, desktop.xkb.major, XKB_GET_MAP,
+                           x11_pair(XKB_CORE_KEYBOARD, TYPES_SYMBOLS_AND_MODIFIERS), 0, 0, 0, 0, 0);
     const u8 *r = x11_reply(x, request, &len);
     if (r) keymap_read(&desktop.keymap, r, len);
 }
 
-// ---------------------------------------------------------------- events
+// ---- events
 
-static bool layout_changed;                                           // the new one is not loaded yet
+static bool layout_changed; // the new one is not loaded yet
 
 static void settings_changed(void) {
     if (desktop.wayland) return;
     DesktopSettings before = desktop.settings;
     bool was_dark = desktop_prefers_dark();
     desktop.settings = x_settings_read();
-    if (desktop_prefers_dark() != was_dark || desktop.settings.subpixel != before.subpixel) push_event((Event){.kind = EV_THEME});
-    bool same = before.scale == desktop.settings.scale && before.cursor_size == desktop.settings.cursor_size &&
-                str_eq(before.cursor_theme, desktop.settings.cursor_theme);
+    if (desktop_prefers_dark() != was_dark || desktop.settings.subpixel != before.subpixel)
+        push_event((Event){.kind = EV_THEME});
+    bool same = before.scale == desktop.settings.scale
+                && before.cursor_size == desktop.settings.cursor_size
+                && str_eq(before.cursor_theme, desktop.settings.cursor_theme);
     if (!same) x_window_settings_changed();
 }
 
 static void x_event(const u8 *p, size_t len) {
     int type = p[0] & 0x7F;
     const u32 *atom = desktop.atom;
-    if (type >= desktop.randr.event && type <= desktop.randr.event + 1 && desktop.randr.major) return push_event((Event){.kind = EV_DISPLAYS});
+    if (type >= desktop.randr.event && type <= desktop.randr.event + 1 && desktop.randr.major)
+        return push_event((Event){.kind = EV_DISPLAYS});
     if (type == desktop.xkb.event) {
         layout_changed = true;
         return;
     }
     switch (type) {
-    case X_KEY_PRESS: case X_KEY_RELEASE:
-        if (layout_changed) load_keymap();                            // a key pressed after the change must use the new layout
+    case X_KEY_PRESS:
+    case X_KEY_RELEASE:
+        if (layout_changed) load_keymap(); // a key pressed after the change must use the new layout
         desktop.time = get32(p + 4);
         if (!x_shortcut_event(p)) x_window_event(p, len);
         return;
-    case X_BUTTON_PRESS:
-        desktop.time = get32(p + 4);
-        break;
-    case X_SELECTION_CLEAR: case X_SELECTION_REQUEST: case X_SELECTION_NOTIFY:
-        return x_clipboard_event(p);
+    case X_BUTTON_PRESS: desktop.time = get32(p + 4); break;
+    case X_SELECTION_CLEAR:
+    case X_SELECTION_REQUEST:
+    case X_SELECTION_NOTIFY: return x_clipboard_event(p);
     case X_PROPERTY_NOTIFY:
         x_clipboard_event(p);
-        if (get32(p + 8) == ATOM_RESOURCE_MANAGER || get32(p + 8) == atom[A_XSETTINGS_SETTINGS]) return settings_changed();
+        if (get32(p + 8) == ATOM_RESOURCE_MANAGER || get32(p + 8) == atom[A_XSETTINGS_SETTINGS])
+            return settings_changed();
         break;
     case X_CLIENT_MESSAGE:
         if (get32(p + 8) != atom[A_MANAGER] || get32(p + 16) != atom[A_XSETTINGS_SELECTION]) break;
@@ -113,7 +126,8 @@ static void x_event(const u8 *p, size_t len) {
 bool x_handle_events(void) {
     size_t len;
     bool any = false;
-    for (const u8 *p; (p = x11_next_event(&desktop.x, &len)); any = true) x_event(p, len);
+    for (const u8 *p; (p = x11_next_event(&desktop.x, &len)); any = true)
+        x_event(p, len);
     if (layout_changed) {
         layout_changed = false;
         load_keymap();
@@ -122,11 +136,12 @@ bool x_handle_events(void) {
     return any;
 }
 
-// ---------------------------------------------------------------- start and stop
+// ---- start and stop
 
 static void intern_atoms(X11 *x) {
     u32 request[ATOM_COUNT_OURS];
-    for (int i = 0; i < ATOM_COUNT_OURS; i++) {                       // all questions first, so that this takes one round trip
+    for (int i = 0; i < ATOM_COUNT_OURS;
+         i++) { // all questions first, so that this takes one round trip
         size_t len = strlen(ATOM_NAMES[i]);
         request[i] = x11_send(x, X_INTERN_ATOM, 0, X11_WORDS((u32)len), ATOM_NAMES[i], len);
     }
@@ -138,14 +153,17 @@ static void intern_atoms(X11 *x) {
 
 static void watch_displays(X11 *x) {
     enum { SELECT_INPUT = 4, SCREEN_CRTC_AND_OUTPUT = 1 | 2 | 4 };
-    if (desktop.randr.major) x11_call(x, desktop.randr.major, SELECT_INPUT, x->root, SCREEN_CRTC_AND_OUTPUT);
+    if (desktop.randr.major)
+        x11_call(x, desktop.randr.major, SELECT_INPUT, x->root, SCREEN_CRTC_AND_OUTPUT);
 }
 
 static void make_helper(X11 *x) {
     enum { INPUT_ONLY = 2 };
     desktop.helper = x11_new_id(x);
-    x11_call(x, X_CREATE_WINDOW, 0, desktop.helper, x->root, 0, x11_pair(1, 1), x11_pair(0, INPUT_ONLY), 0, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY);
-    x11_call(x, X_CHANGE_WINDOW, 0, x->root, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY | X_WANT_STRUCTURE);
+    x11_call(x, X_CREATE_WINDOW, 0, desktop.helper, x->root, 0, x11_pair(1, 1),
+             x11_pair(0, INPUT_ONLY), 0, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY);
+    x11_call(x, X_CHANGE_WINDOW, 0, x->root, X_ATTRIBUTE_EVENTS,
+             X_WANT_PROPERTY | X_WANT_STRUCTURE);
 }
 
 static bool connect_to_server(Err *err) {
@@ -161,7 +179,7 @@ static bool connect_to_server(Err *err) {
     intern_atoms(x);
     load_keymap();
     make_helper(x);
-    if (desktop.wayland) return true;                                 // only the shortcuts are X's business then
+    if (desktop.wayland) return true; // only the shortcuts are X's business then
     watch_displays(x);
     x_settings_watch();
     desktop.settings = x_settings_read();
@@ -169,7 +187,7 @@ static bool connect_to_server(Err *err) {
 }
 
 bool x_start(Err *err) {
-    x_stop();                                                         // under Wayland the X server may have ended and come back
+    x_stop(); // under Wayland the X server may have ended and come back
     if (connect_to_server(err)) return true;
     x_stop();
     return false;
@@ -183,6 +201,6 @@ void x_stop(void) {
 
 void ask_manager(AtomIndex message, u32 window, const u32 data[5]) {
     X11 *x = &desktop.x;
-    x11_call(x, X_SEND_EVENT, 0, x->root, X_WANT_MANAGER, X_CLIENT_MESSAGE | 32 << 8, window, desktop.atom[message],
-             data[0], data[1], data[2], data[3], data[4]);
+    x11_call(x, X_SEND_EVENT, 0, x->root, X_WANT_MANAGER, X_CLIENT_MESSAGE | 32 << 8, window,
+             desktop.atom[message], data[0], data[1], data[2], data[3], data[4]);
 }

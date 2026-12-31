@@ -1,9 +1,17 @@
-// How long nobody has touched the keyboard or the mouse. There is no common way to ask on Linux, so the first one that
-// answers is used from then on: xprintidle on X11, the screen saver service (KDE), GNOME's idle monitor, or the login manager.
+// How long nobody has touched the keyboard or the mouse. There is no common way to ask on Linux, so
+// the first one that answers is used from then on: xprintidle on X11, the screen saver service
+// (KDE), GNOME's idle monitor, or the login manager.
 #include "desktop/dbus/dbus.h"
 #include "service/worker.h"
 
-typedef enum { SOURCE_UNKNOWN, SOURCE_XPRINTIDLE, SOURCE_SCREENSAVER, SOURCE_GNOME, SOURCE_LOGIN, SOURCE_NONE } Source;
+typedef enum {
+    SOURCE_UNKNOWN,
+    SOURCE_XPRINTIDLE,
+    SOURCE_SCREENSAVER,
+    SOURCE_GNOME,
+    SOURCE_LOGIN,
+    SOURCE_NONE
+} Source;
 enum { ANSWER_LIMIT_MS = 1000 };
 
 static Source source;
@@ -23,9 +31,12 @@ static bool ask_xprintidle(u64 *ms) {
 
 // Some services count in 32 bits and some in 64.
 static bool read_number(BusReader body, u64 *out) {
-    if (reader_is(&body, "t")) *out = read_u64(&body);
-    else if (reader_is(&body, "u")) *out = read_u32(&body);
-    else return false;
+    if (reader_is(&body, "t"))
+        *out = read_u64(&body);
+    else if (reader_is(&body, "u"))
+        *out = read_u32(&body);
+    else
+        return false;
     return body.ok;
 }
 
@@ -46,7 +57,8 @@ static bool ask_service(const char *name, const char *path, const char *method, 
 
 static bool session_property(const char *name, DBusMessage *answer, BusReader *value) {
     const char *session = "/org/freedesktop/login1/session/self";
-    dbus_begin_call(&bus, "org.freedesktop.login1", session, "org.freedesktop.DBus.Properties", "Get", "ss");
+    dbus_begin_call(&bus, "org.freedesktop.login1", session, "org.freedesktop.DBus.Properties",
+                    "Get", "ss");
     put_text(&bus.out, "org.freedesktop.login1.Session");
     put_text(&bus.out, name);
     if (!dbus_call(&bus, ANSWER_LIMIT_MS, answer, NULL)) return false;
@@ -55,7 +67,8 @@ static bool session_property(const char *name, DBusMessage *answer, BusReader *v
     return value->ok;
 }
 
-// The login manager only knows since when the session is idle, on the clock that now_us() reads too.
+// The login manager only knows since when the session is idle, on the clock that now_us() reads
+// too.
 static bool ask_login_manager(u64 *ms) {
     DBusMessage answer;
     BusReader value;
@@ -74,8 +87,12 @@ static bool ask_login_manager(u64 *ms) {
 static bool ask(Source s, u64 *ms) {
     switch (s) {
     case SOURCE_XPRINTIDLE: return ask_xprintidle(ms);
-    case SOURCE_SCREENSAVER: return ask_service("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "GetSessionIdleTime", ms);
-    case SOURCE_GNOME: return ask_service("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", "GetIdletime", ms);
+    case SOURCE_SCREENSAVER:
+        return ask_service("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+                           "GetSessionIdleTime", ms);
+    case SOURCE_GNOME:
+        return ask_service("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+                           "GetIdletime", ms);
     case SOURCE_LOGIN: return ask_login_manager(ms);
     default: return false;
     }
@@ -84,7 +101,7 @@ static bool ask(Source s, u64 *ms) {
 bool idle_time_ms(u64 *out) {
     if (source != SOURCE_UNKNOWN) return ask(source, out);
     for (Source s = SOURCE_XPRINTIDLE; s < SOURCE_NONE; s++) {
-        if (s == SOURCE_LOGIN) dbus_close(&bus);  // that one is on the other bus
+        if (s == SOURCE_LOGIN) dbus_close(&bus); // that one is on the other bus
         source = s;
         if (ask(s, out)) return true;
     }

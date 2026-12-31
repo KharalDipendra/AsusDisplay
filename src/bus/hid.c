@@ -9,9 +9,10 @@ bool hid_caps_match(const HidFilter *f, u16 page, u16 usage, u16 output_len, u16
     return !f->usage_count;
 }
 
-// ---------------------------------------------------------------- uevent
+// ---- uevent
 
-// One hexadecimal field that ends at a colon or at the end of the line. Returns -1 for anything else.
+// One hexadecimal field that ends at a colon or at the end of the line. Returns -1 for anything
+// else.
 static i64 hex_field(const char *s, size_t len) {
     i64 value = 0;
     if (!len) return -1;
@@ -31,7 +32,8 @@ static bool id_matches(const char *id, size_t len, u16 vid, u16 pid) {
     if (!product++) return false;
     const char *more = memchr(product, ':', (size_t)(end - product));
     if (more) end = more;
-    return hex_field(vendor, (size_t)(product - 1 - vendor)) == vid && hex_field(product, (size_t)(end - product)) == pid;
+    return hex_field(vendor, (size_t)(product - 1 - vendor)) == vid
+           && hex_field(product, (size_t)(end - product)) == pid;
 }
 
 bool hid_parse_uevent(const char *text, u16 vid, u16 pid, char serial[128]) {
@@ -41,8 +43,10 @@ bool hid_parse_uevent(const char *text, u16 vid, u16 pid, char serial[128]) {
         size_t line_len = strcspn(line, "\n");
         const char *value = memchr(line, '=', line_len), *end = line + line_len;
         if (value++) {
-            while (value < end && is_space((u8)*value)) value++;
-            while (end > value && is_space((u8)end[-1])) end--;
+            while (value < end && is_space((u8)*value))
+                value++;
+            while (end > value && is_space((u8)end[-1]))
+                end--;
             size_t len = (size_t)(end - value);
             if (str_starts(line, "HID_ID=")) matches |= id_matches(value, len, vid, pid);
             if (str_starts(line, "HID_UNIQ=") && !has_serial) {
@@ -57,7 +61,7 @@ bool hid_parse_uevent(const char *text, u16 vid, u16 pid, char serial[128]) {
     return matches;
 }
 
-// ---------------------------------------------------------------- reading
+// ---- reading
 
 bool hid_read_exact(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
     int n = hid_read(h, buf, len, timeout_ms, err);

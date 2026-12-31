@@ -1,33 +1,45 @@
-// The window under Wayland. The compositor says how large it may be and when it wants the next picture; the app draws into memory of
-// its own, and what changed is copied into a buffer that the compositor is not reading at the moment.
+// The window under Wayland. The compositor says how large it may be and when it wants the next
+// picture; the app draws into memory of its own, and what changed is copied into a buffer that the
+// compositor is not reading at the moment.
 #include "wayland.h"
 #include <stdlib.h>
 
-typedef struct { WlMemory memory; bool busy; Rect stale; } Buffer;    // stale: drawn since this buffer was last shown
+typedef struct {
+    WlMemory memory;
+    bool busy;
+    Rect stale;
+} Buffer; // stale: drawn since this buffer was last shown
 
 static struct {
     u32 surface, xdg_surface, toplevel, decoration, viewport, scale_object, frame;
     // Sizes are in the compositor's units, points.
-    int width, height;                                                // asked for last
-    int normal_width, normal_height;                                  // when not maximised
-    int next_width, next_height;                                      // of the configuration that is being announced
+    int width, height;               // asked for last
+    int normal_width, normal_height; // when not maximised
+    int next_width, next_height;     // of the configuration that is being announced
     bool next_maximized, next_suspended;
-    int drawn_width, drawn_height;                                    // what the picture is for
-    u32 configured, to_confirm, confirmed;                            // numbers of the last configuration, of the picture's, and of the last we answered
-    int fraction, whole;                                              // the scale: in 120ths, or as a whole number; 0 when not said
+    int drawn_width, drawn_height;         // what the picture is for
+    u32 configured, to_confirm, confirmed; // numbers of the last configuration, of the picture's,
+                                           // and of the last we answered
+    int fraction, whole; // the scale: in 120ths, or as a whole number; 0 when not said
     float scale;
-    u32 *pixels;                                                      // the app draws here
+    u32 *pixels; // the app draws here
     int pixel_width, pixel_height;
-    bool awaits_picture;                                              // the app was told a new size and has not drawn it yet
-    Rect changed;                                                     // since the last picture that was shown
+    bool awaits_picture; // the app was told a new size and has not drawn it yet
+    Rect changed;        // since the last picture that was shown
     Buffer buffers[4];
 } win;
 
-u32 wl_window_surface(void) { return win.surface; }
-float wl_scale(void) { return win.scale; }
-static int pixels_of(int points) { return MAX((int)((float)points * win.scale + 0.5f), 1); }
+u32 wl_window_surface(void) {
+    return win.surface;
+}
+float wl_scale(void) {
+    return win.scale;
+}
+static int pixels_of(int points) {
+    return MAX((int)((float)points * win.scale + 0.5f), 1);
+}
 
-// ---------------------------------------------------------------- buffers
+// ---- buffers
 
 static Rect both(Rect a, Rect b) {
     if (!a.w || !a.h) return b;
@@ -37,13 +49,15 @@ static Rect both(Rect a, Rect b) {
 }
 static Rect inside(Rect r) {
     int left = CLAMP(r.x, 0, win.pixel_width), top = CLAMP(r.y, 0, win.pixel_height);
-    return (Rect){left, top, CLAMP(r.x + r.w, left, win.pixel_width) - left, CLAMP(r.y + r.h, top, win.pixel_height) - top};
+    return (Rect){left, top, CLAMP(r.x + r.w, left, win.pixel_width) - left,
+                  CLAMP(r.y + r.h, top, win.pixel_height) - top};
 }
 
 static Buffer *free_buffer(void) {
     for (size_t i = 0; i < COUNT(win.buffers); i++) {
         Buffer *b = &win.buffers[i];
-        bool fits = b->memory.id && b->memory.width == win.pixel_width && b->memory.height == win.pixel_height;
+        bool fits = b->memory.id && b->memory.width == win.pixel_width
+                    && b->memory.height == win.pixel_height;
         if (b->busy) continue;
         if (fits) return b;
         wl_memory_free(&b->memory);
@@ -62,27 +76,36 @@ static void copy_picture(Buffer *b, Rect r) {
 
 static void confirm_size(void) {
     if (!win.to_confirm) return;
-    if (win.to_confirm != win.confirmed) wl_call(win.xdg_surface, XDG_SURFACE_ACK_CONFIGURE, win.to_confirm);
-    win.confirmed = win.to_confirm;                                   // a new scale alone brings no new number, and twice is an error
-    wl_call(win.xdg_surface, XDG_SURFACE_SET_GEOMETRY, 0, 0, (u32)win.drawn_width, (u32)win.drawn_height);
-    if (win.viewport) wl_call(win.viewport, VIEWPORT_SET_DESTINATION, (u32)win.drawn_width, (u32)win.drawn_height);
-    else wl_call(win.surface, SURFACE_SET_BUFFER_SCALE, (u32)the_window.scale);  // the picture's, which may lag behind win.scale
+    if (win.to_confirm != win.confirmed)
+        wl_call(win.xdg_surface, XDG_SURFACE_ACK_CONFIGURE, win.to_confirm);
+    win.confirmed = win.to_confirm; // a new scale alone brings no new number, and twice is an error
+    wl_call(win.xdg_surface, XDG_SURFACE_SET_GEOMETRY, 0, 0, (u32)win.drawn_width,
+            (u32)win.drawn_height);
+    if (win.viewport)
+        wl_call(win.viewport, VIEWPORT_SET_DESTINATION, (u32)win.drawn_width,
+                (u32)win.drawn_height);
+    else
+        wl_call(win.surface, SURFACE_SET_BUFFER_SCALE,
+                (u32)the_window.scale); // the picture's, which may lag behind win.scale
     win.to_confirm = 0;
 }
 
-// Shows what changed, unless the compositor has not taken the last picture yet or all buffers are in use: then its answer gets us here again.
+// Shows what changed, unless the compositor has not taken the last picture yet or all buffers are
+// in use: then its answer gets us here again.
 static void show_changes(void) {
     if (!win.toplevel || !win.configured || win.frame || !win.changed.w || !win.changed.h) return;
     Buffer *b = free_buffer();
     if (!b) return;
     copy_picture(b, both(b->stale, win.changed));
-    for (size_t i = 0; i < COUNT(win.buffers); i++) win.buffers[i].stale = both(win.buffers[i].stale, win.changed);
+    for (size_t i = 0; i < COUNT(win.buffers); i++)
+        win.buffers[i].stale = both(win.buffers[i].stale, win.changed);
     b->stale = (Rect){0};
     b->busy = true;
     confirm_size();
     win.frame = wl_new(WL_FRAME);
     wl_call(win.surface, SURFACE_ATTACH, b->memory.id, 0, 0);
-    wl_call(win.surface, SURFACE_DAMAGE_BUFFER, (u32)win.changed.x, (u32)win.changed.y, (u32)win.changed.w, (u32)win.changed.h);
+    wl_call(win.surface, SURFACE_DAMAGE_BUFFER, (u32)win.changed.x, (u32)win.changed.y,
+            (u32)win.changed.w, (u32)win.changed.h);
     wl_call(win.surface, SURFACE_FRAME, win.frame);
     wl_call(win.surface, SURFACE_COMMIT);
     wl_flush();
@@ -98,11 +121,12 @@ u32 *wl_window_pixels(int *stride) {
 
 void wl_window_present(const Rect *changed, size_t count) {
     if (!count) win.changed = (Rect){0, 0, win.pixel_width, win.pixel_height};
-    for (size_t i = 0; i < count; i++) win.changed = both(win.changed, inside(changed[i]));
+    for (size_t i = 0; i < count; i++)
+        win.changed = both(win.changed, inside(changed[i]));
     show_changes();
 }
 
-// ---------------------------------------------------------------- size and scale
+// ---- size and scale
 
 void wl_window_apply_size(int width, int height) {
     the_window.width = width;
@@ -117,21 +141,28 @@ void wl_window_apply_size(int width, int height) {
     if (!win.pixels) abort();
     win.pixel_width = width;
     win.pixel_height = height;
-    for (size_t i = 0; i < COUNT(win.buffers); i++) win.buffers[i].stale = (Rect){0, 0, width, height};
+    for (size_t i = 0; i < COUNT(win.buffers); i++)
+        win.buffers[i].stale = (Rect){0, 0, width, height};
     win.changed = (Rect){0};
     win.awaits_picture = true;
-    win.frame = 0;                                                    // the new size is shown at once
+    win.frame = 0; // the new size is shown at once
 }
 
 static void announce_size(void) {
-    push_event((Event){.kind = EV_RESIZE, .w = pixels_of(win.width), .h = pixels_of(win.height), .scale = win.scale});
+    push_event((Event){.kind = EV_RESIZE,
+                       .w = pixels_of(win.width),
+                       .h = pixels_of(win.height),
+                       .scale = win.scale});
 }
 
 static void find_scale(void) {
-    if (the_window.open && !win.surface) return;                      // hidden: the picture stays as it is, showing brings the real scale
+    if (the_window.open && !win.surface)
+        return; // hidden: the picture stays as it is, showing brings the real scale
     int whole = win.whole;
-    for (size_t i = 0; i < wl.output_count && !win.whole; i++) if (wl.outputs[i].shows_window) whole = MAX(whole, wl.outputs[i].scale);
-    for (size_t i = 0; i < wl.output_count && !whole; i++) whole = wl.outputs[i].scale;  // not on any yet: a guess
+    for (size_t i = 0; i < wl.output_count && !win.whole; i++)
+        if (wl.outputs[i].shows_window) whole = MAX(whole, wl.outputs[i].scale);
+    for (size_t i = 0; i < wl.output_count && !whole; i++)
+        whole = wl.outputs[i].scale; // not on any yet: a guess
     float scale = win.fraction && win.viewport ? (float)win.fraction / 120 : (float)MAX(whole, 1);
     if (scale == win.scale) return;
     win.scale = scale;
@@ -139,11 +170,15 @@ static void find_scale(void) {
     announce_size();
     wl_show_cursor();
 }
-void wl_outputs_changed(void) { find_scale(); }
+void wl_outputs_changed(void) {
+    find_scale();
+}
 
-static void set_min_size(const Window *w) { wl_call(win.toplevel, TOPLEVEL_SET_MIN_SIZE, (u32)w->min_width, (u32)w->min_height); }
+static void set_min_size(const Window *w) {
+    wl_call(win.toplevel, TOPLEVEL_SET_MIN_SIZE, (u32)w->min_width, (u32)w->min_height);
+}
 
-// ---------------------------------------------------------------- the surface
+// ---- the surface
 
 static void text_request(u32 object, u32 request, const char *text) {
     wl_begin(object, request);
@@ -176,7 +211,8 @@ static void create_surface(const Window *w) {
         wl_call(wl.scales, SCALE_MANAGER_GET, win.scale_object, win.surface);
     }
     if (w->maximized) wl_call(win.toplevel, TOPLEVEL_SET_MAXIMIZED);
-    wl_call(win.surface, SURFACE_COMMIT);                             // without a picture: this asks for the first configuration
+    wl_call(win.surface,
+            SURFACE_COMMIT); // without a picture: this asks for the first configuration
 }
 
 static void destroy(u32 *object, u32 request) {
@@ -195,14 +231,16 @@ static void destroy_surface(void) {
         wl_memory_free(&win.buffers[i].memory);
         win.buffers[i] = (Buffer){0};
     }
-    for (size_t i = 0; i < wl.output_count; i++) wl.outputs[i].shows_window = false;
+    for (size_t i = 0; i < wl.output_count; i++)
+        wl.outputs[i].shows_window = false;
     wl_input_left_window();
     win.configured = win.to_confirm = win.confirmed = win.frame = 0;
     win.fraction = win.whole = 0;
 }
 
 static bool wait_for_configuration(void) {
-    for (int i = 0; i < 10 && !win.configured; i++) if (!wl_round_trip()) return false;
+    for (int i = 0; i < 10 && !win.configured; i++)
+        if (!wl_round_trip()) return false;
     return win.configured != 0;
 }
 
@@ -234,10 +272,11 @@ void wl_window_close(void) {
     memset(&win, 0, sizeof win);
 }
 
-// ---------------------------------------------------------------- what the app asks
+// ---- what the app asks
 
 static void bring_to_front(void) {
-    if (!desktop.activation_token[0] || !wl.activation) return;       // only whoever was clicked on can give us the right to
+    if (!desktop.activation_token[0] || !wl.activation)
+        return; // only whoever was clicked on can give us the right to
     wl_begin(wl.activation, ACTIVATION_ACTIVATE);
     wl_put_text(desktop.activation_token);
     wl_put(win.surface);
@@ -250,7 +289,8 @@ void wl_window_show(Window *w) {
         create_surface(w);
         w->visible = true;
         push_event((Event){.kind = EV_STATE});
-        win.changed = (Rect){0, 0, win.pixel_width, win.pixel_height};  // shown as soon as the configuration comes
+        win.changed = (Rect){0, 0, win.pixel_width,
+                             win.pixel_height}; // shown as soon as the configuration comes
     }
     bring_to_front();
     wl_flush();
@@ -270,13 +310,17 @@ void wl_window_minimize(void) {
     wl_flush();
 }
 void wl_window_toggle_maximize(const Window *w) {
-    if (win.toplevel) wl_call(win.toplevel, w->maximized ? TOPLEVEL_UNSET_MAXIMIZED : TOPLEVEL_SET_MAXIMIZED);
+    if (win.toplevel)
+        wl_call(win.toplevel, w->maximized ? TOPLEVEL_UNSET_MAXIMIZED : TOPLEVEL_SET_MAXIMIZED);
     wl_flush();
 }
 
 static void drag_begun(void) {
     wl_flush();
-    push_event((Event){.kind = EV_MOUSE_UP, .button = wl_serials().button_pressed, .x = wl_serials().x, .y = wl_serials().y});
+    push_event((Event){.kind = EV_MOUSE_UP,
+                       .button = wl_serials().button_pressed,
+                       .x = wl_serials().x,
+                       .y = wl_serials().y});
 }
 void wl_window_start_move(void) {
     if (!win.toplevel) return;
@@ -285,14 +329,20 @@ void wl_window_start_move(void) {
 }
 void wl_window_start_resize(Edge edge) {
     enum { TOP = 1, BOTTOM = 2, LEFT = 4, RIGHT = 8 };
-    static const u8 edges[] = {[EDGE_TOP] = TOP, [EDGE_BOTTOM] = BOTTOM, [EDGE_LEFT] = LEFT, [EDGE_RIGHT] = RIGHT, [EDGE_TOP_LEFT] = TOP | LEFT,
-                               [EDGE_TOP_RIGHT] = TOP | RIGHT, [EDGE_BOTTOM_LEFT] = BOTTOM | LEFT, [EDGE_BOTTOM_RIGHT] = BOTTOM | RIGHT};
+    static const u8 edges[] = {[EDGE_TOP] = TOP,
+                               [EDGE_BOTTOM] = BOTTOM,
+                               [EDGE_LEFT] = LEFT,
+                               [EDGE_RIGHT] = RIGHT,
+                               [EDGE_TOP_LEFT] = TOP | LEFT,
+                               [EDGE_TOP_RIGHT] = TOP | RIGHT,
+                               [EDGE_BOTTOM_LEFT] = BOTTOM | LEFT,
+                               [EDGE_BOTTOM_RIGHT] = BOTTOM | RIGHT};
     if (!win.toplevel || edge == EDGE_NONE) return;
     wl_call(win.toplevel, TOPLEVEL_RESIZE, wl.seat, wl_serials().button, edges[edge]);
     drag_begun();
 }
 
-// ---------------------------------------------------------------- events
+// ---- events
 
 // The toplevel announces a size and a state; the xdg_surface's event then says that this was all.
 static void toplevel_event(WlEvent *e) {
@@ -309,13 +359,14 @@ static void toplevel_event(WlEvent *e) {
         u32 state;
         memcpy(&state, states.ptr + i, 4);
         if (state == MAXIMIZED) win.next_maximized = true;
-        if (state == SUSPENDED) win.next_suspended = true;            // minimised or fully covered
+        if (state == SUSPENDED) win.next_suspended = true; // minimised or fully covered
     }
 }
 
 static void configured(u32 serial) {
     Window *w = &the_window;
-    int width = win.next_width > 0 ? win.next_width : win.normal_width, height = win.next_height > 0 ? win.next_height : win.normal_height;
+    int width = win.next_width > 0 ? win.next_width : win.normal_width,
+        height = win.next_height > 0 ? win.next_height : win.normal_height;
     if (!win.next_maximized) {
         win.normal_width = width;
         win.normal_height = height;
@@ -329,7 +380,8 @@ static void configured(u32 serial) {
     win.width = width;
     win.height = height;
     if (resized) return announce_size();
-    if (event_waiting(EV_RESIZE) || !win.pixels) return;              // confirmed with the picture that is still to come
+    if (event_waiting(EV_RESIZE) || !win.pixels)
+        return; // confirmed with the picture that is still to come
     win.to_confirm = serial;
     if (first) show_changes();
     if (first || win.awaits_picture) return;
@@ -339,16 +391,18 @@ static void configured(u32 serial) {
 
 static void surface_event(WlEvent *e) {
     enum { ENTER = 0, LEAVE = 1, PREFERRED_BUFFER_SCALE = 2 };
-    if (e->object != win.surface) return;                             // the pointer has a surface too
+    if (e->object != win.surface) return; // the pointer has a surface too
     u32 value = wl_u32(e);
     if (e->code == PREFERRED_BUFFER_SCALE) win.whole = CLAMP((int)value, 1, 10);
     for (size_t i = 0; i < wl.output_count; i++)
-        if (e->code <= LEAVE && wl.outputs[i].object == value) wl.outputs[i].shows_window = e->code == ENTER;
+        if (e->code <= LEAVE && wl.outputs[i].object == value)
+            wl.outputs[i].shows_window = e->code == ENTER;
     find_scale();
 }
 
 static void buffer_released(u32 id) {
-    for (size_t i = 0; i < COUNT(win.buffers); i++) if (win.buffers[i].memory.id == id) win.buffers[i].busy = false;
+    for (size_t i = 0; i < COUNT(win.buffers); i++)
+        if (win.buffers[i].memory.id == id) win.buffers[i].busy = false;
     show_changes();
 }
 

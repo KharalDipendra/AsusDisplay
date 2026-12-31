@@ -3,12 +3,15 @@
 #include <stdio.h>
 
 // Shortcuts that only move a value up or down.
-typedef struct { const char *key; int amount; } Step;
+typedef struct {
+    const char *key;
+    int amount;
+} Step;
 static const Step STEPS[HK_COUNT] = {
     [HK_BRIGHTNESS_UP] = {"brightness", 5}, [HK_BRIGHTNESS_DOWN] = {"brightness", -5},
-    [HK_CONTRAST_UP] = {"contrast", 5}, [HK_CONTRAST_DOWN] = {"contrast", -5},
+    [HK_CONTRAST_UP] = {"contrast", 5},     [HK_CONTRAST_DOWN] = {"contrast", -5},
     [HK_SATURATION_UP] = {"saturation", 5}, [HK_SATURATION_DOWN] = {"saturation", -5},
-    [HK_OVERDRIVE_UP] = {"od", 1}, [HK_OVERDRIVE_DOWN] = {"od", -1},
+    [HK_OVERDRIVE_UP] = {"od", 1},          [HK_OVERDRIVE_DOWN] = {"od", -1},
     [HK_BLUE_LIGHT_UP] = {"blue-light", 1}, [HK_BLUE_LIGHT_DOWN] = {"blue-light", -1},
 };
 
@@ -42,7 +45,8 @@ static void next_choice(Worker *w, size_t index, const char *key, int step, bool
     const Choice *choices[MAX_CHOICES];
     int count = (int)feature_choices(&s, choices), at = 0;
     if (!count) return;
-    for (int i = 0; i < count; i++) if (str_eq(choices[i]->name, s.selected)) at = i;
+    for (int i = 0; i < count; i++)
+        if (str_eq(choices[i]->name, s.selected)) at = i;
     int next = wrap ? (at + step + count) % count : CLAMP(at + step, 0, count - 1);
     write_name(w, index, key, choices[next]->name);
 }
@@ -97,17 +101,20 @@ void worker_hotkey(Worker *w, HotkeyAction action, bool under_mouse) {
     case HK_EZ_OSD_TOGGLE: toggle_osd(w, index); break;
     case HK_TOGGLE_CROSSHAIR: toggle_crosshair(w, index); break;
     case HK_TOGGLE_PIP_PBP: toggle_pip(w, index); break;
-    case HK_TOGGLE_KVM: case HK_SWITCH_KVM_USB: switch_kvm(w, index, action); break;
+    case HK_TOGGLE_KVM:
+    case HK_SWITCH_KVM_USB: switch_kvm(w, index, action); break;
     case HK_SHADOW_BOOST_UP: next_choice(w, index, "shadow-boost", 1, false); break;
     case HK_SHADOW_BOOST_DOWN: next_choice(w, index, "shadow-boost", -1, false); break;
     case HK_CYCLE_FPS_COUNTER: next_choice(w, index, "fps-counter", 1, true); break;
     case HK_CYCLE_INPUT: next_choice(w, index, "input", 1, true); break;
     case HK_TOGGLE_ASCR:
         if (!worker_read_state(w, index, "ascr", &s)) break;
-        write_name(w, index, "ascr", s.on || (s.def.kind != KIND_TOGGLE && s.current) ? "off" : "on");
+        write_name(w, index, "ascr",
+                   s.on || (s.def.kind != KIND_TOGGLE && s.current) ? "off" : "on");
         break;
     case HK_TOGGLE_POWER_SAVING:
-        if (worker_read_state(w, index, "power-saving", &s)) write_number(w, index, "power-saving", s.current ? 0 : 1);
+        if (worker_read_state(w, index, "power-saving", &s))
+            write_number(w, index, "power-saving", s.current ? 0 : 1);
         break;
     default: break;
     }

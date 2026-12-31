@@ -2,9 +2,16 @@
 #include "path.h"
 #include <stdlib.h>
 
-typedef struct { FillRule rule; const char *data; } IconPath;
-typedef struct { int grid; IconPath paths[2]; } IconShape;
+typedef struct {
+    FillRule rule;
+    const char *data;
+} IconPath;
+typedef struct {
+    int grid;
+    IconPath paths[2];
+} IconShape;
 
+// clang-format off
 static const IconShape SHAPES[ICON_COUNT] = {
     [ICON_LOGO] = {24, {
         {FILL_EVENODD, "M3 4.5A2.5 2.5 0 0 1 5.5 2h13A2.5 2.5 0 0 1 21 4.5v11a2.5 2.5 0 0 1-2.5 2.5h-4.75v2h2.75a1 1 0 1 1 0 2h-9"
@@ -120,10 +127,15 @@ static const IconShape SHAPES[ICON_COUNT] = {
         {FILL_NONZERO, "M3.35 2.65 8 7.29l4.65-4.64.7.7L8.71 8l4.64 4.65-.7.7L8 8.71l-4.65 4.64-.7-.7L7.29 8 2.65 3.35l.7-.7Z"},
     }},
 };
+// clang-format on
 
 #define MAX_ICON_SIZE 256
 
-typedef struct { Icon icon; int size; u8 *mask; } CachedIcon;
+typedef struct {
+    Icon icon;
+    int size;
+    u8 *mask;
+} CachedIcon;
 
 static u8 *draw_shape(const IconShape *shape, int size) {
     size_t bytes = (size_t)size * (size_t)size;
@@ -136,7 +148,8 @@ static u8 *draw_shape(const IconShape *shape, int size) {
         raster_start(&r, &scratch, size, size);
         raster_svg_path(&r, shape->paths[p].data, (float)size / (float)shape->grid, 0, 0);
         raster_finish(&r, shape->paths[p].rule, one);
-        for (size_t i = 0; i < bytes; i++) mask[i] = (u8)(255 - (255 - mask[i]) * (255 - one[i]) / 255);
+        for (size_t i = 0; i < bytes; i++)
+            mask[i] = (u8)(255 - (255 - mask[i]) * (255 - one[i]) / 255);
     }
     arena_release(&scratch);
     return mask;
@@ -152,8 +165,9 @@ const u8 *icon_mask(Icon icon, int size) {
     }
     u8 *mask = draw_shape(&SHAPES[icon], size);
     if (!mask) return NULL;
-    if (count == COUNT(cache)) {                            // the window went through many scales: start over
-        while (count) free(cache[--count].mask);
+    if (count == COUNT(cache)) { // the window went through many scales: start over
+        while (count)
+            free(cache[--count].mask);
     }
     cache[count++] = (CachedIcon){icon, size, mask};
     return mask;

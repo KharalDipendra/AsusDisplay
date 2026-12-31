@@ -1,7 +1,11 @@
 // The 13 pages: their names, when they are shown, and which setting goes where.
 #include "app.h"
 
-typedef struct { const char *name, *other_names[3]; TextKey text; Icon icon; } PageInfo;
+typedef struct {
+    const char *name, *other_names[3];
+    TextKey text;
+    Icon icon;
+} PageInfo;
 
 static const PageInfo PAGES[PAGE_COUNT] = {
     [PAGE_PICTURE] = {"picture", {NULL}, TR_PICTURE, ICON_SUN},
@@ -19,13 +23,20 @@ static const PageInfo PAGES[PAGE_COUNT] = {
     [PAGE_SETTINGS] = {"settings", {"setting"}, TR_SETTINGS, ICON_GEAR},
 };
 
-const char *page_label(Page p, Language l) { return tr(l, PAGES[p].text); }
-Icon page_icon(Page p) { return PAGES[p].icon; }
-bool page_is_monitor_page(Page p) { return p <= PAGE_SYSTEM; }
+const char *page_label(Page p, Language l) {
+    return tr(l, PAGES[p].text);
+}
+Icon page_icon(Page p) {
+    return PAGES[p].icon;
+}
+bool page_is_monitor_page(Page p) {
+    return p <= PAGE_SYSTEM;
+}
 
 static bool page_has_name(const PageInfo *p, const char *name) {
     if (str_eqi(p->name, name)) return true;
-    for (size_t i = 0; i < COUNT(p->other_names) && p->other_names[i]; i++) if (str_eqi(p->other_names[i], name)) return true;
+    for (size_t i = 0; i < COUNT(p->other_names) && p->other_names[i]; i++)
+        if (str_eqi(p->other_names[i], name)) return true;
     return false;
 }
 bool page_parse(const char *name, Page *out) {
@@ -41,17 +52,24 @@ bool page_parse(const char *name, Page *out) {
     return found;
 }
 
-// ---------------------------------------------------------------- which setting goes where
+// ---- which setting goes where
 
-static bool is_input_switch(const Feature *f) { return str_eq(f->key, "input") || str_eq(f->key, "kvm"); }
+static bool is_input_switch(const Feature *f) {
+    return str_eq(f->key, "input") || str_eq(f->key, "kvm");
+}
 
 Page feature_page(const Feature *f) {
-    static const struct { const char *group; Page page; } GROUPS[] = {
-        {"PIP", PAGE_INPUTS}, {"Picture", PAGE_PICTURE}, {"HDR", PAGE_PICTURE}, {"Color", PAGE_COLOR}, {"Gaming", PAGE_GAMING},
-        {"GamePlus", PAGE_GAMING}, {"OLED Care", PAGE_OLED}, {"Spatial", PAGE_SPATIAL},
+    static const struct {
+        const char *group;
+        Page page;
+    } GROUPS[] = {
+        {"PIP", PAGE_INPUTS},     {"Picture", PAGE_PICTURE}, {"HDR", PAGE_PICTURE},
+        {"Color", PAGE_COLOR},    {"Gaming", PAGE_GAMING},   {"GamePlus", PAGE_GAMING},
+        {"OLED Care", PAGE_OLED}, {"Spatial", PAGE_SPATIAL},
     };
     if (is_input_switch(f)) return PAGE_INPUTS;
-    for (size_t i = 0; i < COUNT(GROUPS); i++) if (str_eq(f->group, GROUPS[i].group)) return GROUPS[i].page;
+    for (size_t i = 0; i < COUNT(GROUPS); i++)
+        if (str_eq(f->group, GROUPS[i].group)) return GROUPS[i].page;
     return PAGE_SYSTEM;
 }
 
@@ -63,4 +81,6 @@ const char *feature_section(const Feature *f) {
     return f->group;
 }
 
-bool feature_hidden(const Feature *f) { return str_eq(f->key, "vcp-version") || str_eq(f->key, "osd"); }
+bool feature_hidden(const Feature *f) {
+    return str_eq(f->key, "vcp-version") || str_eq(f->key, "osd");
+}

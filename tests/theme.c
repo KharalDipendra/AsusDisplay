@@ -1,6 +1,6 @@
 // Colours that can be read, and names that survive being stored.
-#include "app/words.h"
 #include "ui/theme.h"
+#include "app/words.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -11,22 +11,31 @@ static void check(bool ok, const char *theme, const char *what) {
     failures++;
 }
 
-// ---------------------------------------------------------------- contrast (WCAG 2.1)
+// ---- contrast (WCAG 2.1)
 
-typedef struct { double red, green, blue; } Light;
+typedef struct {
+    double red, green, blue;
+} Light;
 
-static Light channels(Color c) { return (Light){c >> 16 & 255, c >> 8 & 255, c & 255}; }
-static double blend(double over, double under, double alpha) { return over * alpha + under * (1 - alpha); }
+static Light channels(Color c) {
+    return (Light){c >> 16 & 255, c >> 8 & 255, c & 255};
+}
+static double blend(double over, double under, double alpha) {
+    return over * alpha + under * (1 - alpha);
+}
 static Light on_top(Color over, Color under) {
     Light a = channels(over), b = channels(under);
     double alpha = (over >> 24) / 255.0;
-    return (Light){blend(a.red, b.red, alpha), blend(a.green, b.green, alpha), blend(a.blue, b.blue, alpha)};
+    return (Light){blend(a.red, b.red, alpha), blend(a.green, b.green, alpha),
+                   blend(a.blue, b.blue, alpha)};
 }
 static double linear(double value) {
     double v = value / 255;
     return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
 }
-static double luminance(Light c) { return 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue); }
+static double luminance(Light c) {
+    return 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue);
+}
 static double contrast(Color a, Light b) {
     double x = luminance(channels(a)), y = luminance(b);
     return (MAX(x, y) + 0.05) / (MIN(x, y) + 0.05);
@@ -44,29 +53,40 @@ static void test_contrast(Theme t) {
         }
     }
     for (size_t g = 0; g < 2; g++) {
-        check(contrast(p->accent, on_top(p->accent_soft, grounds[g])) >= 4.5, name, "primary button");
-        check(contrast(p->accent, on_top(p->accent_hover, grounds[g])) >= 4.5, name, "primary button below the mouse");
+        check(contrast(p->accent, on_top(p->accent_soft, grounds[g])) >= 4.5, name,
+              "primary button");
+        check(contrast(p->accent, on_top(p->accent_hover, grounds[g])) >= 4.5, name,
+              "primary button below the mouse");
         check(contrast(p->love, on_top(p->love_soft, grounds[g])) >= 4.5, name, "danger button");
-        check(contrast(p->love, on_top(p->love_hover, grounds[g])) >= 4.5, name, "danger button below the mouse");
+        check(contrast(p->love, on_top(p->love_hover, grounds[g])) >= 4.5, name,
+              "danger button below the mouse");
         check(contrast(p->border_control, channels(grounds[g])) >= 3, name, "borders of controls");
     }
     check(contrast(p->base, channels(p->accent)) >= 4.5, name, "a switch that is on");
     check(contrast(p->text, channels(p->border_control)) >= 3, name, "a switch that is off");
 }
 
-// ---------------------------------------------------------------- names
+// ---- names
 
 static void test_themes(void) {
     Theme t;
     for (int i = 0; i < THEME_COUNT; i++) {
-        check(theme_from_id(theme_id((Theme)i), &t) && t == (Theme)i && *theme_label((Theme)i), theme_id((Theme)i), "id there and back");
+        check(theme_from_id(theme_id((Theme)i), &t) && t == (Theme)i && *theme_label((Theme)i),
+              theme_id((Theme)i), "id there and back");
     }
     check(theme_from_id("pro-art", &t) && t == THEME_PROART, "names", "the older pro-art");
     check(theme_from_id("dawn", &t) && t == THEME_ROSE_PINE_LIGHT, "names", "the older dawn");
-    check(!theme_from_id("nonsense", &t) && t == THEME_ROSE_PINE_LIGHT, "names", "an unknown theme changes nothing");
+    check(!theme_from_id("nonsense", &t) && t == THEME_ROSE_PINE_LIGHT, "names",
+          "an unknown theme changes nothing");
 
-    static const struct { ProductLine line; Theme same_as; } automatic[] = {
-        {LINE_GAMING, THEME_ROG}, {LINE_PROART, THEME_PROART}, {LINE_MAINSTREAM, THEME_STANDARD}, {LINE_UNKNOWN, THEME_STANDARD},
+    static const struct {
+        ProductLine line;
+        Theme same_as;
+    } automatic[] = {
+        {LINE_GAMING, THEME_ROG},
+        {LINE_PROART, THEME_PROART},
+        {LINE_MAINSTREAM, THEME_STANDARD},
+        {LINE_UNKNOWN, THEME_STANDARD},
     };
     for (size_t i = 0; i < COUNT(automatic); i++) {
         theme_apply(THEME_AUTO, automatic[i].line);
@@ -76,8 +96,9 @@ static void test_themes(void) {
     }
     TextRendering r;
     for (int i = 0; i < TEXT_RENDERING_COUNT; i++) {
-        check(text_rendering_from_id(text_rendering_id((TextRendering)i), &r) && r == (TextRendering)i, "text rendering",
-              "id there and back");
+        check(text_rendering_from_id(text_rendering_id((TextRendering)i), &r)
+                  && r == (TextRendering)i,
+              "text rendering", "id there and back");
     }
 }
 
@@ -86,7 +107,8 @@ static void test_languages(void) {
     for (int i = 0; i < LANGUAGE_COUNT; i++) {
         Language l = (Language)i;
         const char *id = language_id(l);
-        check(language_from_id(id, &found) && found == l && *language_label(l), id, "id there and back");
+        check(language_from_id(id, &found) && found == l && *language_label(l), id,
+              "id there and back");
         check(language_from_osd(id, &found) && found == l, id, "the monitor's name for it");
         int translated = 0;
         for (int key = 0; key < TR_COUNT; key++) {
@@ -95,13 +117,17 @@ static void test_languages(void) {
         }
         check(l == LANGUAGE_EN || translated * 10 >= TR_COUNT * 7, id, "too little is translated");
     }
-    check(language_from_osd("pt-br", &found) && found == LANGUAGE_PT && !language_from_osd("unknown", &found), "names",
-          "the monitor's codes");
-    check(str_eq(tr(LANGUAGE_JA, TR_PICTURE), "映像") && str_eq(tr(LANGUAGE_ZH_CN, TR_SETTINGS), "设置"), "texts", "in the right place");
+    check(language_from_osd("pt-br", &found) && found == LANGUAGE_PT
+              && !language_from_osd("unknown", &found),
+          "names", "the monitor's codes");
+    check(str_eq(tr(LANGUAGE_JA, TR_PICTURE), "映像")
+              && str_eq(tr(LANGUAGE_ZH_CN, TR_SETTINGS), "设置"),
+          "texts", "in the right place");
 }
 
 int main(void) {
-    for (int i = 0; i < THEME_AUTO; i++) test_contrast((Theme)i);
+    for (int i = 0; i < THEME_AUTO; i++)
+        test_contrast((Theme)i);
     test_themes();
     test_languages();
     if (!failures) printf("theme: all passed\n");

@@ -1,9 +1,11 @@
-// Profiles, the schedule, the automatic picture mode, the light bar's own rules, and taking back what was removed.
+// Profiles, the schedule, the automatic picture mode, the light bar's own rules, and taking back
+// what was removed.
 //
-// Each configuration is edited here and sent to the worker as a whole; it saves the file and answers with what is in effect.
+// Each configuration is edited here and sent to the worker as a whole; it saves the file and
+// answers with what is in effect.
 #include "app_parts.h"
 
-// ---------------------------------------------------------------- lists
+// ---- lists
 
 // A copy with room for one more element at the end.
 static void *list_with_room(Arena *a, const void *from, size_t count, size_t size) {
@@ -17,23 +19,29 @@ static void list_remove(void *list, size_t *count, size_t i, size_t size) {
     memmove(at, at + size, (*count - i) * size);
 }
 
-// ---------------------------------------------------------------- ids of rules and entries: "rule-3", "sched-2200-4"
+// ---- ids of rules and entries: "rule-3", "sched-2200-4"
 
 static void note_id(App *a, const char *id) {
     const char *dash = id ? strrchr(id, '-') : NULL;
     i64 number;
     const char *digits = dash ? dash + 1 : id;
-    if (digits && is_digit((u8)*digits) && parse_number(digits, &number) && (u64)number >= a->next_id) a->next_id = (u64)number + 1;
+    if (digits && is_digit((u8)*digits) && parse_number(digits, &number)
+        && (u64)number >= a->next_id)
+        a->next_id = (u64)number + 1;
 }
 
 void app_note_ids(App *a) {
-    for (size_t i = 0; i < a->appsync.rule_count; i++) note_id(a, a->appsync.rules[i].id);
-    for (size_t i = 0; i < a->schedule.count; i++) note_id(a, a->schedule.entries[i].id);
+    for (size_t i = 0; i < a->appsync.rule_count; i++)
+        note_id(a, a->appsync.rules[i].id);
+    for (size_t i = 0; i < a->schedule.count; i++)
+        note_id(a, a->schedule.entries[i].id);
 }
 
-static u64 take_id(App *a) { return a->next_id++; }
+static u64 take_id(App *a) {
+    return a->next_id++;
+}
 
-// ---------------------------------------------------------------- sending a configuration
+// ---- sending a configuration
 
 static void send_schedule(App *a) {
     Command c = {.kind = CMD_SCHEDULE};
@@ -57,7 +65,7 @@ static void send_bar_automation(App *a) {
     a->dirty = true;
 }
 
-// ---------------------------------------------------------------- profiles
+// ---- profiles
 
 bool app_save_profile(App *a, const char *name) {
     Command c = {.kind = CMD_PROFILE_SAVE, .monitor = a->active};
@@ -75,7 +83,8 @@ void app_apply_profile(App *a, const char *name, bool keep) {
 }
 
 static const Profile *find_profile(const App *a, const char *name) {
-    for (size_t i = 0; i < a->profiles.count; i++) if (str_eqi(a->profiles.at[i].name, name)) return &a->profiles.at[i];
+    for (size_t i = 0; i < a->profiles.count; i++)
+        if (str_eqi(a->profiles.at[i].name, name)) return &a->profiles.at[i];
     return NULL;
 }
 
@@ -96,9 +105,11 @@ void app_export_profile(App *a, const char *name, const char *path, bool display
     commands_push(c);
 }
 
-void app_import_profile(App *a, const char *path) { app_send_path(a, CMD_PROFILE_IMPORT, path); }
+void app_import_profile(App *a, const char *path) {
+    app_send_path(a, CMD_PROFILE_IMPORT, path);
+}
 
-// ---------------------------------------------------------------- schedule
+// ---- schedule
 
 void app_schedule_enable(App *a, bool on) {
     a->schedule.enabled = on;
@@ -119,7 +130,8 @@ static bool entry_target(Arena *arena, const char *target, ScheduleEntry *out) {
         out->name = str_fmt(arena, "Profile %s", out->profile);
         return true;
     }
-    if (!str_starts(target, "bright:") || !parse_number(target + strlen("bright:"), &percent)) return false;
+    if (!str_starts(target, "bright:") || !parse_number(target + strlen("bright:"), &percent))
+        return false;
     if (percent < 0 || percent > UINT16_MAX) return false;
     out->brightness = (i32)percent;
     out->name = str_fmt(arena, "Brightness %d%%", out->brightness);
@@ -128,18 +140,22 @@ static bool entry_target(Arena *arena, const char *target, ScheduleEntry *out) {
 
 static size_t entry_at(const Schedule *s, u8 hour, u8 minute) {
     size_t i = 0;
-    while (i < s->count && (s->entries[i].hour != hour || s->entries[i].minute != minute)) i++;
+    while (i < s->count && (s->entries[i].hour != hour || s->entries[i].minute != minute))
+        i++;
     return i;
 }
 
-static int minute_of_day(const ScheduleEntry *e) { return e->hour * 60 + e->minute; }
+static int minute_of_day(const ScheduleEntry *e) {
+    return e->hour * 60 + e->minute;
+}
 
 // The list is kept in order of time; an entry with the same time as others goes after them.
 static void insert_entry(App *a, ScheduleEntry entry) {
     Schedule *s = &a->schedule;
     size_t at = s->count;
     s->entries = list_with_room(&a->schedule_arena, s->entries, s->count, sizeof entry);
-    for (; at && minute_of_day(&s->entries[at - 1]) > minute_of_day(&entry); at--) s->entries[at] = s->entries[at - 1];
+    for (; at && minute_of_day(&s->entries[at - 1]) > minute_of_day(&entry); at--)
+        s->entries[at] = s->entries[at - 1];
     s->entries[at] = entry;
     s->count++;
 }
@@ -157,7 +173,8 @@ bool app_schedule_add(App *a, u8 hour, u8 minute, const char *target) {
         s->entries[same] = entry;
         app_message(a, false, "Updated %02u:%02u schedule", entry.hour, entry.minute);
     } else {
-        entry.id = str_fmt(&a->schedule_arena, "sched-%02u%02u-%llu", entry.hour, entry.minute, (unsigned long long)take_id(a));
+        entry.id = str_fmt(&a->schedule_arena, "sched-%02u%02u-%llu", entry.hour, entry.minute,
+                           (unsigned long long)take_id(a));
         insert_entry(a, entry);
     }
     send_schedule(a);
@@ -178,10 +195,11 @@ void app_schedule_remove(App *a, size_t entry) {
     ScheduleEntry removed = s->entries[entry];
     list_remove(s->entries, &s->count, entry, sizeof removed);
     send_schedule(a);
-    app_toast(a, false, UNDO_SCHEDULE, "Removed schedule entry %02u:%02u", removed.hour, removed.minute);
+    app_toast(a, false, UNDO_SCHEDULE, "Removed schedule entry %02u:%02u", removed.hour,
+              removed.minute);
 }
 
-// ---------------------------------------------------------------- automatic picture mode
+// ---- automatic picture mode
 
 void app_appsync_enable(App *a, bool on) {
     a->appsync.enabled = on;
@@ -216,7 +234,8 @@ static bool rule_target(Arena *arena, const char *target, AppRule *out) {
 
 static char *without_exe(Arena *arena, const char *process) {
     size_t length = strlen(process), suffix = strlen(".exe");
-    while (length >= suffix && !memcmp(process + length - suffix, ".exe", suffix)) length -= suffix;
+    while (length >= suffix && !memcmp(process + length - suffix, ".exe", suffix))
+        length -= suffix;
     return str_dupn(arena, process, length);
 }
 
@@ -253,7 +272,7 @@ void app_appsync_remove(App *a, size_t rule) {
     app_toast(a, false, UNDO_APPSYNC, "Removed rule \"%s\"", name);
 }
 
-// ---------------------------------------------------------------- light bar
+// ---- light bar
 
 void app_lightbar_auto_mode(App *a, LightbarAuto mode) {
     if (!a->has_lightbar) return;
@@ -270,7 +289,8 @@ bool app_lightbar_rule_add(App *a, const char *process, const char *preset) {
     Arena *arena = &a->lightbar_arena;
     LightbarConfig *c = &a->lightbar.automation;
     if (!a->has_lightbar || is_blank(process)) return false;
-    LightbarAppRule rule = {.process = str_trim(arena, process), .preset = str_dup(arena, preset), .enabled = true};
+    LightbarAppRule rule = {
+        .process = str_trim(arena, process), .preset = str_dup(arena, preset), .enabled = true};
     c->rules = list_with_room(arena, c->rules, c->rule_count, sizeof rule);
     c->rules[c->rule_count++] = rule;
     send_bar_automation(a);
@@ -288,7 +308,8 @@ void app_lightbar_night_slot_add(App *a, const char *preset) {
     Arena *arena = &a->lightbar_arena;
     LightbarConfig *c = &a->lightbar.automation;
     if (!a->has_lightbar || c->slot_count >= MOST_SLOTS) return;
-    LightbarSlot slot = {.start_hour = 22, .end_hour = 6, .preset = str_dup(arena, preset), .enabled = true};
+    LightbarSlot slot = {
+        .start_hour = 22, .end_hour = 6, .preset = str_dup(arena, preset), .enabled = true};
     c->slots = list_with_room(arena, c->slots, c->slot_count, sizeof slot);
     c->slots[c->slot_count++] = slot;
     send_bar_automation(a);
@@ -300,7 +321,7 @@ void app_lightbar_slot_remove(App *a, size_t slot) {
     send_bar_automation(a);
 }
 
-// ---------------------------------------------------------------- undo
+// ---- undo
 
 static void restore_deleted_profile(App *a) {
     Command c = {.kind = CMD_PROFILE_RESTORE, .monitor = a->active};

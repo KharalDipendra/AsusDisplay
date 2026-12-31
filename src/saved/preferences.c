@@ -17,17 +17,21 @@ Settings settings_defaults(void) {
 }
 
 static Theme read_theme(Fields *f, Theme theme) {
-    if (json_get(f->object, "theme") && !theme_from_id(field_str(f, "theme"), &theme)) f->ok = false;
+    if (json_get(f->object, "theme") && !theme_from_id(field_str(f, "theme"), &theme))
+        f->ok = false;
     return theme;
 }
 static TextRendering read_text_rendering(Fields *f, TextRendering r) {
-    if (json_get(f->object, "text_rendering") && !text_rendering_from_id(field_str(f, "text_rendering"), &r)) f->ok = false;
+    if (json_get(f->object, "text_rendering")
+        && !text_rendering_from_id(field_str(f, "text_rendering"), &r))
+        f->ok = false;
     return r;
 }
 static Language read_language(Fields *f, Language l) {
     if (!json_get(f->object, "ui_language")) return l;
     const char *id = field_str(f, "ui_language");
-    if (!language_from_id(str_eq(id, "pt") ? "pt-pt" : id, &l)) f->ok = false;  // "pt": from older versions
+    if (!language_from_id(str_eq(id, "pt") ? "pt-pt" : id, &l))
+        f->ok = false; // "pt": from older versions
     return l;
 }
 static double read_multiplier(Fields *f, double fallback) {
@@ -47,14 +51,17 @@ Settings settings_load(void) {
         .auto_rotate = field_bool_or(&f, "auto_rotate", d.auto_rotate),
         .sleep_multiplier = sane_sleep_multiplier(read_multiplier(&f, d.sleep_multiplier)),
         .hotkeys_enabled = field_bool_or(&f, "hotkeys_enabled", d.hotkeys_enabled),
-        .idle_dim_minutes = (u16)field_int_or(&f, "idle_dim_minutes", 0, UINT16_MAX, d.idle_dim_minutes),
-        .idle_dim_level = (u16)MIN(field_int_or(&f, "idle_dim_level", 0, UINT16_MAX, d.idle_dim_level), 100),
+        .idle_dim_minutes = (u16)field_int_or(&f, "idle_dim_minutes", 0, UINT16_MAX,
+                                              d.idle_dim_minutes),
+        .idle_dim_level = (u16)MIN(
+            field_int_or(&f, "idle_dim_level", 0, UINT16_MAX, d.idle_dim_level), 100),
         .target_mode = field_bool_or(&f, "target_mode", d.target_mode),
         .theme = read_theme(&f, d.theme),
         .text_rendering = read_text_rendering(&f, d.text_rendering),
         .language = read_language(&f, d.language),
         .sync_osd_language = field_bool_or(&f, "sync_osd_language", d.sync_osd_language),
-        .appsync_poll_ms = (u64)field_int_or(&f, "appsync_poll_ms", 0, INT64_MAX, (i64)d.appsync_poll_ms),
+        .appsync_poll_ms = (u64)field_int_or(&f, "appsync_poll_ms", 0, INT64_MAX,
+                                             (i64)d.appsync_poll_ms),
         .auto_check_updates = field_bool_or(&f, "auto_check_updates", d.auto_check_updates),
     };
     s.appsync_poll_ms = CLAMP(s.appsync_poll_ms, APPSYNC_POLL_MIN_MS, APPSYNC_POLL_MAX_MS);

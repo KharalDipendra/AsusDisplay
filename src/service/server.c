@@ -1,19 +1,21 @@
-// The local server. The command-line tool sends its work here while the app runs, and a second start of the app asks to be shown.
+// The local server. The command-line tool sends its work here while the app runs, and a second
+// start of the app asks to be shown.
 //
 // One thread, one caller at a time. A caller sends one line:
 //   AUTH token PING                 answered with OK
 //   AUTH token SHOW [m=1] [p=page]  brings the window to the front, answered with OK
 //   AUTH token CLI {"cmd": ...}     passed to the worker, answered with one line of JSON
 // Anything else gets no answer.
-#include "remote/connection.h"
 #include "base/folders.h"
+#include "remote/connection.h"
 #include "worker.h"
 
 enum { LINE_LIMIT_MS = 500, REPLY_LIMIT_MS = 8000, LONG_REPLY_LIMIT_MS = 20000 };
-// The server may be busy with a command of the tool. Giving up on it early would start a second app on the same monitors.
+// The server may be busy with a command of the tool. Giving up on it early would start a second app
+// on the same monitors.
 enum { SECOND_START_LIMIT_MS = LONG_REPLY_LIMIT_MS + 1000 };
 
-// ---------------------------------------------------------------- work for the worker
+// ---- work for the worker
 
 // Both threads know the call. Whoever is done with it last releases it.
 struct DaemonCall {
@@ -25,7 +27,7 @@ struct DaemonCall {
 
 static struct {
     Mutex lock;
-    Cond changed;             // a call was answered, or the server has to end
+    Cond changed; // a call was answered, or the server has to end
     bool stopping, running;
     Thread thread;
     Socket listener;
@@ -33,11 +35,15 @@ static struct {
     char token[33];
 } server = {.lock = MUTEX_INIT, .changed = COND_INIT};
 
-const CliRequest *daemon_call_request(const DaemonCall *c) { return &c->request; }
-Arena *daemon_call_arena(DaemonCall *c) { return &c->arena; }
+const CliRequest *daemon_call_request(const DaemonCall *c) {
+    return &c->request;
+}
+Arena *daemon_call_arena(DaemonCall *c) {
+    return &c->arena;
+}
 
 static void release_call(DaemonCall *c) {
-    Arena arena = c->arena;   // the call itself lives in it
+    Arena arena = c->arena; // the call itself lives in it
     arena_release(&arena);
 }
 
@@ -82,7 +88,9 @@ static void send_error(Socket s, const char *text) {
     arena_release(&t);
 }
 
-static bool takes_long(const CliRequest *r) { return r->kind == CLI_STATUS || r->kind == CLI_APPLY_PROFILE; }
+static bool takes_long(const CliRequest *r) {
+    return r->kind == CLI_STATUS || r->kind == CLI_APPLY_PROFILE;
+}
 
 static void answer_cli(Socket s, const char *text) {
     DaemonCall *c = new_call();
@@ -100,12 +108,14 @@ static void answer_cli(Socket s, const char *text) {
         send_error(s, "daemon timed out");
         return;
     }
-    if (c->reply) send_reply(s, c->reply);
-    else send_error(s, "daemon timed out");
+    if (c->reply)
+        send_reply(s, c->reply);
+    else
+        send_error(s, "daemon timed out");
     release_call(c);
 }
 
-// ---------------------------------------------------------------- a second start of the app
+// ---- a second start of the app
 
 static bool parse_index(const char *text, int *out) {
     i64 number;
@@ -123,13 +133,16 @@ static bool parse_show(Arena *a, const char *command, int *monitor, const char *
     if (!str_starts(command, "SHOW ")) return false;
     char *rest = str_trim(a, command + strlen("SHOW "));
     if (parse_index(rest, monitor)) return true;
-    for (char *c = rest; *c; c++) if (is_space((u8)*c)) *c = ' ';
+    for (char *c = rest; *c; c++)
+        if (is_space((u8)*c)) *c = ' ';
     StrList words = str_split(a, rest, ' ');
     for (size_t i = 0; i < words.len; i++) {
         const char *word = words.at[i];
         if (!*word) continue;
-        if (str_starts(word, "p=")) *page = word + 2;
-        else if (!str_starts(word, "m=") || !parse_index(word + 2, monitor)) return false;
+        if (str_starts(word, "p="))
+            *page = word + 2;
+        else if (!str_starts(word, "m=") || !parse_index(word + 2, monitor))
+            return false;
         any = true;
     }
     return any;
@@ -153,12 +166,12 @@ bool daemon_activate_existing(int monitor, const char *page, bool show) {
     if (show && monitor >= 0) buf_fmt(&line, " m=%d", monitor);
     if (show && !str_empty(name)) buf_fmt(&line, " p=%s", name);
     char *reply = ipc_send_line(&t, buf_str(&line), SECOND_START_LIMIT_MS);
-    bool running = reply && str_starts(reply, "OK");
+    bool is_running = reply && str_starts(reply, "OK");
     arena_release(&t);
-    return running;
+    return is_running;
 }
 
-// ---------------------------------------------------------------- the thread
+// ---- the thread
 
 static void serve(Socket s) {
     Arena t = {0};
@@ -198,7 +211,8 @@ void daemon_start(void) {
     server.listener = ipc_listen(&server.port);
     if (server.listener == NO_SOCKET) return;
     server.stopping = false;
-    server.running = endpoint_write(server.port, server.token, NULL) && thread_start(&server.thread, server_loop, NULL);
+    server.running = endpoint_write(server.port, server.token, NULL)
+                     && thread_start(&server.thread, server_loop, NULL);
     if (!server.running) socket_close(server.listener);
 }
 

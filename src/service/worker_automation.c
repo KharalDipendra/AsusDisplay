@@ -1,27 +1,36 @@
-// What happens by itself: rules for apps, the schedule, dimming when nobody is there, rotation, light bar and battery care.
+// What happens by itself: rules for apps, the schedule, dimming when nobody is there, rotation,
+// light bar and battery care.
 #include "worker.h"
 #include <stdio.h>
 
-// ---------------------------------------------------------------- what needs watching
+// ---- what needs watching
 
-static bool can_rotate(const Monitor *m) { return m->line == LINE_PORTABLE || m->line == LINE_PROART; }
+static bool can_rotate(const Monitor *m) {
+    return m->line == LINE_PORTABLE || m->line == LINE_PROART;
+}
 
 static bool any_can_rotate(const Worker *w) {
-    for (size_t i = 0; i < w->monitor_count; i++) if (can_rotate(w->monitors[i].m)) return true;
+    for (size_t i = 0; i < w->monitor_count; i++)
+        if (can_rotate(w->monitors[i].m)) return true;
     return false;
 }
 static bool any_portable(const Worker *w) {
-    for (size_t i = 0; i < w->monitor_count; i++) if (w->monitors[i].m->line == LINE_PORTABLE) return true;
+    for (size_t i = 0; i < w->monitor_count; i++)
+        if (w->monitors[i].m->line == LINE_PORTABLE) return true;
     return false;
 }
 static bool zenscreen_wanted(const Worker *w) {
     const ZenConfig *z = &w->zen;
-    return z->battery_mode || z->optimized_charging || z->balanced_laptop_battery || z->stop_pd_out || w->zen_changed;
+    return z->battery_mode || z->optimized_charging || z->balanced_laptop_battery || z->stop_pd_out
+           || w->zen_changed;
 }
 static bool bar_wanted(const Worker *w) {
-    return w->bar_count && (w->bar_auto.mode != BAR_AUTO_NONE || w->bar_auto.auto_off == BAR_OFF_WITH_SCREEN);
+    return w->bar_count
+           && (w->bar_auto.mode != BAR_AUTO_NONE || w->bar_auto.auto_off == BAR_OFF_WITH_SCREEN);
 }
-bool worker_bar_needs_apps(const Worker *w) { return w->bar_count && w->bar_auto.mode == BAR_AUTO_APPS; }
+bool worker_bar_needs_apps(const Worker *w) {
+    return w->bar_count && w->bar_auto.mode == BAR_AUTO_APPS;
+}
 
 bool worker_timer_needed(const Worker *w, WorkerTimer t) {
     switch (t) {
@@ -29,7 +38,7 @@ bool worker_timer_needed(const Worker *w, WorkerTimer t) {
     case TIMER_SCHEDULE: return w->schedule.enabled && w->monitor_count;
     case TIMER_IDLE: return w->settings.idle_dim_minutes || w->idle_dimmed;
 #ifdef _WIN32
-    case TIMER_DISPLAYS: return true;   // no message arrives when only the driver restarts
+    case TIMER_DISPLAYS: return true; // no message arrives when only the driver restarts
 #else
     case TIMER_DISPLAYS: return false;
 #endif
@@ -42,9 +51,11 @@ bool worker_timer_needed(const Worker *w, WorkerTimer t) {
     return false;
 }
 
-// ---------------------------------------------------------------- rules and schedule
+// ---- rules and schedule
 
-static u64 all_monitors(const Worker *w) { return w->monitor_count >= 64 ? ~0ull : (1ull << w->monitor_count) - 1; }
+static u64 all_monitors(const Worker *w) {
+    return w->monitor_count >= 64 ? ~0ull : (1ull << w->monitor_count) - 1;
+}
 
 // "all", a model name, or NULL for the usual ones. One bit for each monitor.
 static u64 find_targets(const Worker *w, const char *selector, bool usually_all) {
@@ -52,7 +63,8 @@ static u64 find_targets(const Worker *w, const char *selector, bool usually_all)
     if (str_eq(selector, "all") || (!selector && usually_all)) return all_monitors(w);
     if (!selector) return 1ull << MIN(w->active, w->monitor_count - 1);
     u64 targets = 0;
-    for (size_t i = 0; i < w->monitor_count && i < 64; i++) if (str_eqi(w->monitors[i].m->model, selector)) targets |= 1ull << i;
+    for (size_t i = 0; i < w->monitor_count && i < 64; i++)
+        if (str_eqi(w->monitors[i].m->model, selector)) targets |= 1ull << i;
     return targets;
 }
 
@@ -60,19 +72,23 @@ static u64 find_targets(const Worker *w, const char *selector, bool usually_all)
 static bool is_new(Applied *last, const char *id, u64 targets) {
     Applied now = {.valid = true, .any_rule = id != NULL, .targets = targets};
     copy_text(now.id, sizeof now.id, id ? id : "");
-    bool same = last->valid && last->any_rule == now.any_rule && last->targets == targets && str_eq(last->id, now.id);
+    bool same = last->valid && last->any_rule == now.any_rule && last->targets == targets
+                && str_eq(last->id, now.id);
     *last = now;
     return !same;
 }
 
-static void set_on_targets(Worker *w, u64 targets, const char *profile, const char *key, i32 value) {
+static void set_on_targets(Worker *w, u64 targets, const char *profile, const char *key,
+                           i32 value) {
     if (!profile && value < 0) return;
     char number[16];
     snprintf(number, sizeof number, "%d", value);
     for (size_t i = 0; i < 64; i++) {
         if (!(targets >> i & 1)) continue;
-        if (profile) worker_apply_profile(w, i, profile, true);
-        else worker_write_and_keep(w, i, key, number, false);
+        if (profile)
+            worker_apply_profile(w, i, profile, true);
+        else
+            worker_write_and_keep(w, i, key, number, false);
     }
 }
 
@@ -80,7 +96,8 @@ static void emit_schedule(Worker *w, const ScheduleEntry *active) {
     WorkerEvent e = {.kind = WE_SCHEDULE};
     Schedule *copy = e.data = NEW(&e.arena, Schedule);
     *copy = schedule_copy(&e.arena, &w->schedule);
-    if (active) e.text = str_fmt(&e.arena, "%s (%02d:%02d)", active->name, active->hour, active->minute);
+    if (active)
+        e.text = str_fmt(&e.arena, "%s (%02d:%02d)", active->name, active->hour, active->minute);
     worker_emit(w, e);
 }
 
@@ -105,17 +122,21 @@ static void emit_appsync(Worker *w, const char *rule) {
 void worker_poll_appsync(Worker *w, const RunningApps *apps) {
     if (!w->appsync.enabled || !w->monitor_count) return;
     const AppRule *rule = appsync_match(&w->appsync, apps->foreground, &apps->processes);
-    u64 targets = find_targets(w, rule && rule->monitor ? rule->monitor : w->appsync.monitor, false);
-    for (size_t i = 0; w->appsync.only_when_on_monitor && apps->monitor && i < w->monitor_count && i < 64; i++) {
+    u64 targets = find_targets(w, rule && rule->monitor ? rule->monitor : w->appsync.monitor,
+                               false);
+    for (size_t i = 0;
+         w->appsync.only_when_on_monitor && apps->monitor && i < w->monitor_count && i < 64; i++) {
         if (!same_display_id(w->monitors[i].m->id, apps->monitor)) targets &= ~(1ull << i);
     }
     if (!is_new(&w->appsync_applied, rule ? rule->id : NULL, targets)) return;
-    if (rule) set_on_targets(w, targets, rule->profile, "mode", rule->mode);
-    else set_on_targets(w, targets, NULL, "mode", w->appsync.default_mode);
+    if (rule)
+        set_on_targets(w, targets, rule->profile, "mode", rule->mode);
+    else
+        set_on_targets(w, targets, NULL, "mode", w->appsync.default_mode);
     emit_appsync(w, rule ? rule->name : NULL);
 }
 
-// ---------------------------------------------------------------- dimming when nobody is there
+// ---- dimming when nobody is there
 
 static void emit_dimmed(Worker *w, bool on) {
     w->idle_dimmed = on;
@@ -131,7 +152,8 @@ void worker_undim(Worker *w) {
         worker_reload_feature(w, i, "brightness");
     }
     // Also for monitors that are gone: whoever plugs one in again looks after its brightness.
-    for (MonitorNote *n = w->notes; n; n = n->next) n->dimmed = false;
+    for (MonitorNote *n = w->notes; n; n = n->next)
+        n->dimmed = false;
     emit_dimmed(w, false);
 }
 
@@ -159,12 +181,13 @@ void worker_poll_idle(Worker *w) {
         worker_undim(w);
     } else if (!w->idle_dimmed) {
         bool any = false;
-        for (size_t i = 0; i < w->monitor_count; i++) any |= dim(w, i);
+        for (size_t i = 0; i < w->monitor_count; i++)
+            any |= dim(w, i);
         if (any) emit_dimmed(w, true);
     }
 }
 
-// ---------------------------------------------------------------- rotation
+// ---- rotation
 
 void worker_poll_rotation(Worker *w) {
     if (!w->settings.auto_rotate) return;
@@ -175,16 +198,19 @@ void worker_poll_rotation(Worker *w) {
         int degrees = orientation_degrees(value.current);
         if (degrees < 0 || degrees == w->monitors[i].note->degrees) continue;
         w->monitors[i].note->degrees = degrees;
-        if (os_rotate(m->id, m->connector, (u16)degrees, NULL)) worker_message(w, false, "Auto-rotated display to %d°", degrees);
+        if (os_rotate(m->id, m->connector, (u16)degrees, NULL))
+            worker_message(w, false, "Auto-rotated display to %d°", degrees);
     }
 }
 
-// ---------------------------------------------------------------- light bar
+// ---- light bar
 
 static bool all_screens_off(Worker *w) {
     for (size_t i = 0; i < w->monitor_count; i++) {
         Vcp power;
-        if (!monitor_get(w->monitors[i].m, VCP_POWER, &power, NULL) || (power.current != 4 && power.current != 5)) return false;
+        if (!monitor_get(w->monitors[i].m, VCP_POWER, &power, NULL)
+            || (power.current != 4 && power.current != 5))
+            return false;
     }
     return true;
 }
@@ -194,17 +220,20 @@ static void follow_screen(Worker *w) {
     bool off = all_screens_off(w);
     if (off == w->bar_screen_off) return;
     w->bar_screen_off = off;
-    for (size_t i = 0; off && i < w->bar_count; i++) lightbar_off(&w->bars[i], NULL);
+    for (size_t i = 0; off && i < w->bar_count; i++)
+        lightbar_off(&w->bars[i], NULL);
     if (!off) worker_apply_bar_zones(w);
 }
 
 static bool rule_matches(const char *process, const RunningApps *apps) {
     Arena t = {0};
     char *name = str_trim(&t, process);
-    while (str_ends(name, ".exe")) name[strlen(name) - 4] = 0;
+    while (str_ends(name, ".exe"))
+        name[strlen(name) - 4] = 0;
     name = str_lower(&t, name);
     bool found = *name && apps->foreground && strstr(apps->foreground, name);
-    for (size_t i = 0; *name && !found && i < apps->processes.len; i++) found = strstr(apps->processes.at[i], name) != NULL;
+    for (size_t i = 0; *name && !found && i < apps->processes.len; i++)
+        found = strstr(apps->processes.at[i], name) != NULL;
     arena_release(&t);
     return found;
 }
@@ -232,7 +261,7 @@ void worker_poll_lightbar(Worker *w, const RunningApps *apps) {
     worker_apply_bar_preset(w, preset);
 }
 
-// ---------------------------------------------------------------- battery care of portable monitors
+// ---- battery care of portable monitors
 
 static OptU16 read_optional(Monitor *m, u8 code) {
     Vcp value;
@@ -240,15 +269,19 @@ static OptU16 read_optional(Monitor *m, u8 code) {
 }
 
 static void care_for_battery(Worker *w, Monitor *m, MonitorNote *note, HostPower host) {
-    static const u8 CODES[] = {[ZEN_BRIGHTNESS] = VCP_BRIGHTNESS, [ZEN_PD_IN] = VCP_PD_IN, [ZEN_PD_OUT] = VCP_PD_OUT};
-    OptU16 battery = read_optional(m, VCP_BATTERY), pd_in = read_optional(m, VCP_PD_IN), brightness = read_optional(m, VCP_BRIGHTNESS);
+    static const u8 CODES[] = {
+        [ZEN_BRIGHTNESS] = VCP_BRIGHTNESS, [ZEN_PD_IN] = VCP_PD_IN, [ZEN_PD_OUT] = VCP_PD_OUT};
+    OptU16 battery = read_optional(m, VCP_BATTERY), pd_in = read_optional(m, VCP_PD_IN),
+           brightness = read_optional(m, VCP_BRIGHTNESS);
     if (battery.v > 100) battery = (OptU16){0};
     const Caps *caps = monitor_caps(m, NULL);
     size_t value_count = 0;
     const u16 *values = caps ? caps_values(caps, VCP_PD_IN, &value_count) : NULL;
     ZenAction actions[ZEN_MAX_ACTIONS];
-    size_t count = zen_battery_step(&w->zen, &note->zen, battery, pd_in, values, value_count, brightness, host, actions);
-    for (size_t i = 0; i < count; i++) monitor_set(m, CODES[actions[i].what], actions[i].value, NULL);
+    size_t count = zen_battery_step(&w->zen, &note->zen, battery, pd_in, values, value_count,
+                                    brightness, host, actions);
+    for (size_t i = 0; i < count; i++)
+        monitor_set(m, CODES[actions[i].what], actions[i].value, NULL);
 }
 
 void worker_poll_zenscreen(Worker *w) {
@@ -257,11 +290,12 @@ void worker_poll_zenscreen(Worker *w) {
     if (!any_portable(w)) return;
     HostPower host = host_power();
     for (size_t i = 0; i < w->monitor_count; i++) {
-        if (w->monitors[i].m->line == LINE_PORTABLE) care_for_battery(w, w->monitors[i].m, w->monitors[i].note, host);
+        if (w->monitors[i].m->line == LINE_PORTABLE)
+            care_for_battery(w, w->monitors[i].m, w->monitors[i].note, host);
     }
 }
 
-// ---------------------------------------------------------------- commands
+// ---- commands
 
 static bool saved(Worker *w, bool ok, const char *what, const Err *err) {
     if (!ok) worker_message(w, true, "Couldn't save %s: %s", what, err->msg);

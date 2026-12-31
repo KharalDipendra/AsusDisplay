@@ -1,35 +1,53 @@
-// The text field: one line, edited with the usual keys. The page owns the TextField with the text in it.
+// The text field: one line, edited with the usual keys. The page owns the TextField with the text
+// in it.
 #include "core.h"
 
-// ---------------------------------------------------------------- places in the text
+// ---- places in the text
 
-static bool inside_character(const char *s, int at) { return ((u8)s[at] & 0xc0) == 0x80; }
+static bool inside_character(const char *s, int at) {
+    return ((u8)s[at] & 0xc0) == 0x80;
+}
 static int character_start(const char *s, int at) {
-    while (at > 0 && inside_character(s, at)) at--;
+    while (at > 0 && inside_character(s, at))
+        at--;
     return at;
 }
-static int before(const char *s, int at) { return at > 0 ? character_start(s, at - 1) : 0; }
+static int before(const char *s, int at) {
+    return at > 0 ? character_start(s, at - 1) : 0;
+}
 static int after(const char *s, int at) {
     if (!s[at]) return at;
-    do at++; while (inside_character(s, at));
+    do
+        at++;
+    while (inside_character(s, at));
     return at;
 }
 static int word_before(const char *s, int at) {
-    while (at > 0 && is_space(s[at - 1])) at--;
-    while (at > 0 && !is_space(s[at - 1])) at--;
+    while (at > 0 && is_space(s[at - 1]))
+        at--;
+    while (at > 0 && !is_space(s[at - 1]))
+        at--;
     return at;
 }
 static int word_after(const char *s, int at) {
-    while (s[at] && !is_space(s[at])) at++;
-    while (is_space(s[at])) at++;
+    while (s[at] && !is_space(s[at]))
+        at++;
+    while (is_space(s[at]))
+        at++;
     return at;
 }
 
-// ---------------------------------------------------------------- editing
+// ---- editing
 
-static int selection_start(const TextField *f) { return MIN(f->cursor, f->anchor); }
-static int selection_end(const TextField *f) { return MAX(f->cursor, f->anchor); }
-static bool has_selection(const TextField *f) { return f->cursor != f->anchor; }
+static int selection_start(const TextField *f) {
+    return MIN(f->cursor, f->anchor);
+}
+static int selection_end(const TextField *f) {
+    return MAX(f->cursor, f->anchor);
+}
+static bool has_selection(const TextField *f) {
+    return f->cursor != f->anchor;
+}
 
 void text_field_set(TextField *f, const char *text) {
     copy_text(f->text, sizeof f->text, text);
@@ -63,7 +81,8 @@ static void insert(TextField *f, const char *s) {
 
 static void copy_selection(const TextField *f) {
     if (!has_selection(f)) return;
-    clipboard_set(str_dupn(ui_arena(), f->text + selection_start(f), (size_t)(selection_end(f) - selection_start(f))));
+    clipboard_set(str_dupn(ui_arena(), f->text + selection_start(f),
+                           (size_t)(selection_end(f) - selection_start(f))));
 }
 
 // Where a key takes the caret, or -1 for keys that do not move it.
@@ -85,9 +104,12 @@ static int moved_to(const TextField *f, int key, bool by_word, bool select) {
 static bool delete_key(TextField *f, int key, bool by_word) {
     if (key != KEY_BACKSPACE && key != KEY_DELETE) return false;
     const char *s = f->text;
-    if (has_selection(f)) erase(f, selection_start(f), selection_end(f));
-    else if (key == KEY_BACKSPACE) erase(f, by_word ? word_before(s, f->cursor) : before(s, f->cursor), f->cursor);
-    else erase(f, f->cursor, by_word ? word_after(s, f->cursor) : after(s, f->cursor));
+    if (has_selection(f))
+        erase(f, selection_start(f), selection_end(f));
+    else if (key == KEY_BACKSPACE)
+        erase(f, by_word ? word_before(s, f->cursor) : before(s, f->cursor), f->cursor);
+    else
+        erase(f, f->cursor, by_word ? word_after(s, f->cursor) : after(s, f->cursor));
     return true;
 }
 
@@ -124,12 +146,14 @@ static bool edit_key(TextField *f, int key, u8 mods) {
     return delete_key(f, key, ctrl) || (ctrl && !shift && clipboard_key(f, key));
 }
 
-// ---------------------------------------------------------------- the mouse
+// ---- the mouse
 
 static void select_word(TextField *f, int at) {
-    f->anchor = word_before(f->text, f->text[at] && !is_space(f->text[at]) ? after(f->text, at) : at);
+    f->anchor = word_before(f->text,
+                            f->text[at] && !is_space(f->text[at]) ? after(f->text, at) : at);
     f->cursor = at;
-    while (f->text[f->cursor] && !is_space(f->text[f->cursor])) f->cursor++;
+    while (f->text[f->cursor] && !is_space(f->text[f->cursor]))
+        f->cursor++;
 }
 
 static void edit_with_mouse(TextField *f, Touch t, const TextLine *line, float left) {
@@ -143,14 +167,16 @@ static void edit_with_mouse(TextField *f, Touch t, const TextLine *line, float l
         f->anchor = 0;
         at = (int)strlen(f->text);
     }
-    if (input.clicks == 2) return;                          // moving a little during a double click keeps the word
+    if (input.clicks == 2) return; // moving a little during a double click keeps the word
     f->cursor = at;
     if (t.pressed && input.clicks < 2) f->anchor = at;
 }
 
-// ---------------------------------------------------------------- the widget
+// ---- the widget
 
-static const TextLine *shaped(const char *s) { return text_shape(s, WEIGHT_REGULAR, TYPE_NUM * ui_scale()); }
+static const TextLine *shaped(const char *s) {
+    return text_shape(s, WEIGHT_REGULAR, TYPE_NUM * ui_scale());
+}
 
 // The page may have changed the text since the last frame.
 static void check_field(TextField *f) {
@@ -193,10 +219,20 @@ bool ui_text_field(const char *id, TextField *f, const char *placeholder, bool d
     if (last && focused) keep_caret_visible(f, line, (float)last->at.w - 2 * inset);
 
     Node *n = ui_add(NODE_FIELD, (Box){
-        .id = field, .cursor = disabled ? CURSOR_ARROW : CURSOR_TEXT, .focusable = !disabled, .grow = true, .min_width = 160,
-        .min_height = CONTROL_HEIGHT, .pad = PAD(10, 6), .radius = RADIUS_SM, .fill = palette->base, .center = true,
-        .border = focused ? palette->accent : palette->border_control, .border_width = 1, .opacity = disabled ? DISABLED_OPACITY : 1,
-    });
+                                     .id = field,
+                                     .cursor = disabled ? CURSOR_ARROW : CURSOR_TEXT,
+                                     .focusable = !disabled,
+                                     .grow = true,
+                                     .min_width = 160,
+                                     .min_height = CONTROL_HEIGHT,
+                                     .pad = PAD(10, 6),
+                                     .radius = RADIUS_SM,
+                                     .fill = palette->base,
+                                     .center = true,
+                                     .border = focused ? palette->accent : palette->border_control,
+                                     .border_width = 1,
+                                     .opacity = disabled ? DISABLED_OPACITY : 1,
+                                 });
     n->line_height = text_height(TYPE_NUM, ui_scale());
     n->text = empty && !focused && placeholder ? shaped(placeholder) : line;
     n->color = empty ? palette->muted : palette->text;

@@ -1,4 +1,5 @@
-// The clipboard under Wayland: whoever copied last is asked to write the text into a pipe. We do both sides.
+// The clipboard under Wayland: whoever copied last is asked to write the text into a pipe. We do
+// both sides.
 #include "wayland.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -11,22 +12,28 @@
 enum { WAIT_MS = 1000 };
 
 // What text is called, the best first.
-static const char *const TEXT_TYPES[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
+static const char *const TEXT_TYPES[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain",
+                                         "TEXT", "STRING"};
 enum { NOT_TEXT = COUNT(TEXT_TYPES) };
 
-static char *owned;                                                   // our text while we own the clipboard
+static char *owned; // our text while we own the clipboard
 static u32 source;
 
-typedef struct { u32 id; size_t type; } Offer;                        // type: place in TEXT_TYPES
-static Offer current, announced;                                      // on the clipboard; and one whose use is not known yet
+typedef struct {
+    u32 id;
+    size_t type;
+} Offer;                         // type: place in TEXT_TYPES
+static Offer current, announced; // on the clipboard; and one whose use is not known yet
 
-// ---------------------------------------------------------------- giving
+// ---- giving
 
 // Waits, so that a pipe that nobody reads from cannot hold us up for ever.
 static bool pipe_ready(int fd, short events) {
     struct pollfd p = {.fd = fd, .events = events};
     int n;
-    do n = poll(&p, 1, WAIT_MS); while (n < 0 && errno == EINTR);
+    do
+        n = poll(&p, 1, WAIT_MS);
+    while (n < 0 && errno == EINTR);
     return n > 0;
 }
 
@@ -41,7 +48,8 @@ static void write_all(int fd, const char *text, size_t len) {
     }
 }
 
-// Writing to a pipe that the reader has closed raises SIGPIPE, which would end the program. It is held back meanwhile and taken away.
+// Writing to a pipe that the reader has closed raises SIGPIPE, which would end the program. It is
+// held back meanwhile and taken away.
 static void give_text(int fd) {
     sigset_t pipe_only, before, waiting;
     sigemptyset(&pipe_only);
@@ -49,7 +57,9 @@ static void give_text(int fd) {
     sigpending(&waiting);
     pthread_sigmask(SIG_BLOCK, &pipe_only, &before);
     if (owned) write_all(fd, owned, strlen(owned));
-    while (!sigismember(&waiting, SIGPIPE) && sigtimedwait(&pipe_only, NULL, &(struct timespec){0}) < 0 && errno == EINTR) {}
+    while (!sigismember(&waiting, SIGPIPE)
+           && sigtimedwait(&pipe_only, NULL, &(struct timespec){0}) < 0 && errno == EINTR) {
+    }
     pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
@@ -67,7 +77,7 @@ static void source_event(WlEvent *e) {
         if (fd < 0) return;
         if (e->object == source) give_text(fd);
         close(fd);
-    } else if (e->code == CANCELLED && e->object == source) {         // someone else copied something
+    } else if (e->code == CANCELLED && e->object == source) { // someone else copied something
         drop_source();
     }
 }
@@ -75,7 +85,7 @@ static void source_event(WlEvent *e) {
 void wl_clipboard_set(const char *text) {
     drop_source();
     owned = strdup(text);
-    if (!wl.data_device) return;                                      // at least for ourselves
+    if (!wl.data_device) return; // at least for ourselves
     source = wl_new(WL_DATA_SOURCE);
     wl_call(wl.data_manager, DATA_MANAGER_CREATE_SOURCE, source);
     for (size_t i = 0; i < COUNT(TEXT_TYPES); i++) {
@@ -87,7 +97,7 @@ void wl_clipboard_set(const char *text) {
     wl_flush();
 }
 
-// ---------------------------------------------------------------- receiving
+// ---- receiving
 
 static void drop_offer(Offer *o) {
     if (o->id) wl_call(o->id, OFFER_DESTROY);
@@ -95,7 +105,12 @@ static void drop_offer(Offer *o) {
 }
 
 static void device_event(WlEvent *e) {
-    enum { OFFER = 0, LEAVE = 2, DROP = 4, SELECTION = 5 };           // the others are about something being dragged over the window
+    enum {
+        OFFER = 0,
+        LEAVE = 2,
+        DROP = 4,
+        SELECTION = 5
+    }; // the others are about something being dragged over the window
     if (e->code == OFFER) {
         drop_offer(&announced);
         announced.id = wl_u32(e);
@@ -113,7 +128,8 @@ static void offer_event(WlEvent *e) {
     enum { OFFER = 0 };
     if (e->code != OFFER || e->object != announced.id) return;
     const char *type = wl_text(e);
-    for (size_t i = 0; i < announced.type; i++) if (str_eq(type, TEXT_TYPES[i])) announced.type = i;
+    for (size_t i = 0; i < announced.type; i++)
+        if (str_eq(type, TEXT_TYPES[i])) announced.type = i;
 }
 
 void wl_clipboard_event(WlEvent *e) {

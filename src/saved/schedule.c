@@ -4,7 +4,7 @@
 
 static const char FILE_NAME[] = "schedule.json";
 
-// ---------------------------------------------------------------- settings file
+// ---- settings file
 
 static bool read_entry(const Json *j, ScheduleEntry *out) {
     Fields f = fields_of(j);
@@ -22,11 +22,13 @@ static bool read_entry(const Json *j, ScheduleEntry *out) {
 
 Schedule schedule_load(Arena *a) {
     Fields f = fields_of(load_json(a, FILE_NAME));
-    Schedule s = {.enabled = field_bool(&f, "enabled"), .monitor = field_optional_str(&f, "target_monitor")};
+    Schedule s = {.enabled = field_bool(&f, "enabled"),
+                  .monitor = field_optional_str(&f, "target_monitor")};
     const Json *entries = field_list(&f, "entries");
     if (!f.ok) return (Schedule){0};
     s.entries = NEW_ARRAY(a, ScheduleEntry, entries->count);
-    JSON_EACH(entry, entries) if (!read_entry(entry, &s.entries[s.count++])) return (Schedule){0};
+    JSON_EACH (entry, entries)
+        if (!read_entry(entry, &s.entries[s.count++])) return (Schedule){0};
     return s;
 }
 
@@ -45,7 +47,8 @@ static Json *entry_json(Arena *a, const ScheduleEntry *e) {
 bool schedule_save(const Schedule *s, Err *err) {
     Arena t = {0};
     Json *entries = json_array(&t), *j = json_object(&t);
-    for (size_t i = 0; i < s->count; i++) json_add(entries, entry_json(&t, &s->entries[i]));
+    for (size_t i = 0; i < s->count; i++)
+        json_add(entries, entry_json(&t, &s->entries[i]));
     json_set(j, "enabled", json_new_bool(&t, s->enabled));
     json_set(j, "target_monitor", json_new_str(&t, s->monitor));
     json_set(j, "entries", entries);
@@ -54,12 +57,14 @@ bool schedule_save(const Schedule *s, Err *err) {
     return ok;
 }
 
-// ---------------------------------------------------------------- time of day
+// ---- time of day
 
 // Digits with white space around them, below `limit`. `end` is where the text must stop.
 static bool parse_part(const char *s, const char *end, int limit, u8 *out) {
-    while (s < end && is_space((u8)*s)) s++;
-    while (end > s && is_space((u8)end[-1])) end--;
+    while (s < end && is_space((u8)*s))
+        s++;
+    while (end > s && is_space((u8)end[-1]))
+        end--;
     if (s == end) return false;
     int value = 0;
     for (; s < end; s++) {
@@ -73,18 +78,26 @@ static bool parse_part(const char *s, const char *end, int limit, u8 *out) {
 
 bool parse_time(const char *text, u8 *hour, u8 *minute) {
     const char *colon = strchr(text, ':');
-    return colon && parse_part(text, colon, 24, hour) && parse_part(colon + 1, colon + strlen(colon), 60, minute);
+    return colon && parse_part(text, colon, 24, hour)
+           && parse_part(colon + 1, colon + strlen(colon), 60, minute);
 }
 
 const ScheduleEntry *schedule_active(const Schedule *s, int hour, int minute) {
     if (!s->enabled) return NULL;
     int now = CLAMP(hour, 0, 23) * 60 + CLAMP(minute, 0, 59), best_past = -1, best_any = -1;
-    const ScheduleEntry *past = NULL, *any = NULL;  // the latest one before now, else yesterday's last
+    const ScheduleEntry *past = NULL,
+                        *any = NULL; // the latest one before now, else yesterday's last
     for (const ScheduleEntry *e = s->entries; e < s->entries + s->count; e++) {
         if (!e->enabled) continue;
         int at = MIN(e->hour, 23) * 60 + MIN(e->minute, 59);
-        if (at >= best_any) { best_any = at; any = e; }
-        if (at <= now && at >= best_past) { best_past = at; past = e; }
+        if (at >= best_any) {
+            best_any = at;
+            any = e;
+        }
+        if (at <= now && at >= best_past) {
+            best_past = at;
+            past = e;
+        }
     }
     return past ? past : any;
 }

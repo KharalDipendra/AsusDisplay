@@ -1,8 +1,9 @@
-// The worker's half of everything that is not a monitor setting: light bar, dial, factory report, ICC, operating system, updates.
+// The worker's half of everything that is not a monitor setting: light bar, dial, factory report,
+// ICC, operating system, updates.
 #include "system/icc.h"
 #include "worker.h"
 
-// ---------------------------------------------------------------- light bar
+// ---- light bar
 
 typedef enum { LIGHT_FRONT, LIGHT_RGB, LIGHT_BOTH } Lights;
 
@@ -22,7 +23,8 @@ void worker_emit_lightbar(Worker *w, const char *active_preset) {
 }
 
 static void close_bars(Worker *w) {
-    for (size_t i = 0; i < w->bar_count; i++) hid_close(&w->bars[i]);
+    for (size_t i = 0; i < w->bar_count; i++)
+        hid_close(&w->bars[i]);
     w->bar_count = 0;
 }
 
@@ -51,18 +53,22 @@ static bool write_bar(Hid *bar, const LightbarZones *z, Lights lights, Err *err)
     case LIGHT_FRONT:
         if (!z->front_on || !z->brightness) return lightbar_front_off(bar, err);
         return lightbar_set_white(bar, z->brightness, z->kelvin, err);
-    case LIGHT_RGB: return z->rgb_on ? lightbar_set_rgb(bar, z->effect, z->r, z->g, z->b, err) : lightbar_rgb_off(bar, err);
+    case LIGHT_RGB:
+        return z->rgb_on ? lightbar_set_rgb(bar, z->effect, z->r, z->g, z->b, err)
+                         : lightbar_rgb_off(bar, err);
     case LIGHT_BOTH: return lightbar_apply(bar, z, err);
     }
     return false;
 }
 
 static bool write_bars(Worker *w, Lights lights, Err *err) {
-    for (size_t i = 0; i < w->bar_count; i++) if (!write_bar(&w->bars[i], &w->bar.zones, lights, err)) return false;
+    for (size_t i = 0; i < w->bar_count; i++)
+        if (!write_bar(&w->bars[i], &w->bar.zones, lights, err)) return false;
     return true;
 }
 
-// Sends the wanted state in w->bar.zones. A bar that was unplugged and came back needs to be found again first.
+// Sends the wanted state in w->bar.zones. A bar that was unplugged and came back needs to be found
+// again first.
 static void apply_bar(Worker *w, Lights lights, const char *active_preset) {
     Err err;
     if (!w->bar_count && !find_bars(w)) {
@@ -86,10 +92,13 @@ static void apply_bar(Worker *w, Lights lights, const char *active_preset) {
     worker_emit_lightbar(w, active_preset);
 }
 
-void worker_apply_bar_zones(Worker *w) { apply_bar(w, LIGHT_BOTH, NULL); }
+void worker_apply_bar_zones(Worker *w) {
+    apply_bar(w, LIGHT_BOTH, NULL);
+}
 
 static LightbarPreset *preset_named(LightbarPresets presets, const char *name) {
-    for (size_t i = 0; i < presets.count; i++) if (str_eqi(presets.at[i].name, name)) return &presets.at[i];
+    for (size_t i = 0; i < presets.count; i++)
+        if (str_eqi(presets.at[i].name, name)) return &presets.at[i];
     return NULL;
 }
 
@@ -159,7 +168,7 @@ static void bar_command(Worker *w, const Command *c) {
     }
 }
 
-// ---------------------------------------------------------------- dial
+// ---- dial
 
 static void emit_dial(Worker *w, const DialInfo *info) {
     WorkerEvent e = {.kind = WE_DIAL};
@@ -188,10 +197,14 @@ void worker_refresh_dial(Worker *w) {
 }
 
 // What to change on the dial: its mode, or the vibration when `mode` is 0.
-typedef struct { DialMode mode; bool vibration; } DialChange;
+typedef struct {
+    DialMode mode;
+    bool vibration;
+} DialChange;
 
 static bool write_dial(Worker *w, DialChange c, Err *err) {
-    return c.mode ? dial_set_mode(&w->dial, c.mode, err) : dial_set_vibration(&w->dial, c.vibration, err);
+    return c.mode ? dial_set_mode(&w->dial, c.mode, err)
+                  : dial_set_vibration(&w->dial, c.vibration, err);
 }
 
 static bool change_dial(Worker *w, const char *what, DialChange c) {
@@ -223,10 +236,11 @@ void worker_poll_dial(Worker *w) {
     int len = 0;
     while (w->has_dial && (len = hid_read(&w->dial, report, sizeof report, 0, NULL)) > 0) {
         size_t count = dial_parse_report(report, (size_t)len, actions);
-        for (size_t i = 0; i < count && w->monitor_count; i++) worker_osd_key(w, MIN(w->active, w->monitor_count - 1), actions[i]);
+        for (size_t i = 0; i < count && w->monitor_count; i++)
+            worker_osd_key(w, MIN(w->active, w->monitor_count - 1), actions[i]);
     }
     if (len >= 0) return;
-    close_dial(w);  // unplugged; worker_reconnect() finds it again
+    close_dial(w); // unplugged; worker_reconnect() finds it again
     emit_dial(w, NULL);
 }
 
@@ -237,13 +251,17 @@ void worker_reconnect(Worker *w) {
     }
     if (w->has_dial) return;
     DialInfo info;
-    if (find_dial(w) && dial_info(&w->dial, &info, NULL)) emit_dial(w, &info);
-    else close_dial(w);
+    if (find_dial(w) && dial_info(&w->dial, &info, NULL))
+        emit_dial(w, &info);
+    else
+        close_dial(w);
 }
 
-// ---------------------------------------------------------------- factory report, ICC, calibration
+// ---- factory report, ICC, calibration
 
-static const char *serial_of(const Monitor *m) { return m->has_edid && m->edid.has_serial ? m->edid.serial : NULL; }
+static const char *serial_of(const Monitor *m) {
+    return m->has_edid && m->edid.has_serial ? m->edid.serial : NULL;
+}
 
 static void fetch_color_report(Worker *w, size_t index) {
     const Monitor *m = worker_monitor(w, index);
@@ -295,7 +313,7 @@ static void launch_calibration(Worker *w, size_t index) {
     arena_release(&t);
 }
 
-// ---------------------------------------------------------------- operating system
+// ---- operating system
 
 static OsDisplay *displays_copy(Arena *a, const OsDisplay *from, size_t count) {
     OsDisplay *copy = NEW_ARRAY(a, OsDisplay, count);
@@ -320,12 +338,14 @@ void worker_emit_os(Worker *w) {
 }
 
 static void show_os_result(Worker *w, bool ok, const Err *err) {
-    if (ok) worker_emit_os(w);
-    else worker_message(w, true, "%s", err->msg);
+    if (ok)
+        worker_emit_os(w);
+    else
+        worker_message(w, true, "%s", err->msg);
 }
 
 static void set_os_hdr(Worker *w, size_t index, bool on) {
-    enum { SETTLE_MS = 250 };  // the monitor loses the picture for a moment
+    enum { SETTLE_MS = 250 }; // the monitor loses the picture for a moment
     const Monitor *m = worker_monitor(w, index);
     Err err;
     if (!m) return;
@@ -342,12 +362,17 @@ static void rotate(Worker *w, size_t index, u16 degrees) {
     if (m) show_os_result(w, os_rotate(m->id, m->connector, degrees, &err), &err);
 }
 
-// ---------------------------------------------------------------- updates
+// ---- updates
 
 // Checking and downloading take a while, so they get a thread of their own that ends by itself.
-typedef struct { Arena arena; bool by_hand; UpdateInfo info; } UpdateJob;
+typedef struct {
+    Arena arena;
+    bool by_hand;
+    UpdateInfo info;
+} UpdateJob;
 
-static void run_update_job(Worker *w, UpdateJob job, void (*work)(void *), WorkerEventKind failure) {
+static void run_update_job(Worker *w, UpdateJob job, void (*work)(void *),
+                           WorkerEventKind failure) {
     UpdateJob *own = NEW(&job.arena, UpdateJob);
     *own = job;
     Thread t;
@@ -357,7 +382,8 @@ static void run_update_job(Worker *w, UpdateJob job, void (*work)(void *), Worke
     }
     Arena arena = own->arena;
     arena_release(&arena);
-    worker_emit(w, (WorkerEvent){.kind = failure, .on = job.by_hand, .text = "couldn't start a thread"});
+    worker_emit(
+        w, (WorkerEvent){.kind = failure, .on = job.by_hand, .text = "couldn't start a thread"});
 }
 
 static void check_update(void *arg) {
@@ -405,7 +431,7 @@ static void start_apply(Worker *w, const UpdateInfo *info) {
     run_update_job(w, job, apply_update, WE_UPDATE_FAILED);
 }
 
-// ---------------------------------------------------------------- commands
+// ---- commands
 
 void worker_device_command(Worker *w, Command *c) {
     Err err;
@@ -416,14 +442,19 @@ void worker_device_command(Worker *w, Command *c) {
     case CMD_CALIBRATION: launch_calibration(w, c->monitor); break;
     case CMD_DIAL_REFRESH: worker_refresh_dial(w); break;
     case CMD_DIAL_MODE: set_dial_mode(w, (DialMode)c->number); break;
-    case CMD_DIAL_VIBRATION: change_dial(w, "Dial haptic toggle failed", (DialChange){.vibration = c->on}); break;
+    case CMD_DIAL_VIBRATION:
+        change_dial(w, "Dial haptic toggle failed", (DialChange){.vibration = c->on});
+        break;
     case CMD_OS_REFRESH: worker_emit_os(w); break;
     case CMD_OS_HDR: set_os_hdr(w, c->monitor, c->on); break;
     case CMD_OS_ROTATE: rotate(w, c->monitor, (u16)c->number); break;
     case CMD_OS_TASKBAR: show_os_result(w, os_set_taskbar_autohide(c->on, &err), &err); break;
-    case CMD_OS_THEMES: show_os_result(w, os_set_system_theme(c->on, &err) && os_set_app_theme(c->keep, &err), &err); break;
+    case CMD_OS_THEMES:
+        show_os_result(w, os_set_system_theme(c->on, &err) && os_set_app_theme(c->keep, &err),
+                       &err);
+        break;
     case CMD_UPDATE_CHECK:
-        w->due[TIMER_UPDATE] = 0;  // the next one by itself comes a full period later
+        w->due[TIMER_UPDATE] = 0; // the next one by itself comes a full period later
         worker_check_update(w, c->on);
         break;
     case CMD_UPDATE_APPLY: start_apply(w, c->data); break;

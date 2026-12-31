@@ -1,8 +1,11 @@
-// The factory calibration report ASUS keeps for ProArt monitors, and the gamut arithmetic shown with it.
+// The factory calibration report ASUS keeps for ProArt monitors, and the gamut arithmetic shown
+// with it.
 #pragma once
 #include "base/json.h"
 
-typedef struct { double x, y; } Point;
+typedef struct {
+    double x, y;
+} Point;
 typedef struct {
     const char *model, *serial, *date, *color_meter;
     double srgb_gamma, sdr_gamma, srgb_coverage, delta_e_avg, delta_e_max;

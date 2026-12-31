@@ -1,37 +1,51 @@
-// A dxva2.dll that answers from the files README.md describes, so the Windows programs can run under Wine without a monitor.
+// A dxva2.dll that answers from the files README.md describes, so the Windows programs can run
+// under Wine without a monitor.
 //
-//   x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -DUNICODE -D_WIN32_WINNT=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -shared -static
-//       tests/fake/dxva2.c src/base/base.c src/base/os_windows.c -lbcrypt -luser32 -ladvapi32 -o DIR/dxva2.dll
+//   x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -DUNICODE -D_WIN32_WINNT=0x0A00
+//   -D__USE_MINGW_ANSI_STDIO=1 -shared -static
+//       tests/fake/dxva2.c src/base/base.c src/base/os_windows.c -lbcrypt -luser32 -ladvapi32 -o
+//       DIR/dxva2.dll
 //   FAKE_MONITORS=/tmp/desk WINEDLLOVERRIDES=dxva2=n wine DIR/asusdisplay.exe status
 //
-// Wine has one screen, so every .mon file is a clone on it. Windows keeps one EDID per screen: that of the first file in the folder.
+// Wine has one screen, so every .mon file is a clone on it. Windows keeps one EDID per screen: that
+// of the first file in the folder.
 #include "base/base.h"
-#include <stdio.h>
 #include <windows.h>
-#include <physicalmonitorenumerationapi.h>
 #include <lowlevelmonitorconfigurationapi.h>
+#include <physicalmonitorenumerationapi.h>
+#include <stdio.h>
 
 // What dxva2 reports when the monitor's reply is damaged, missing or a refusal.
-enum { REPLY_MISSING = (int)0xC0262583, REPLY_REFUSED = (int)0xC0262584, REPLY_NOT_READY = (int)0xC0262585, REPLY_CHECKSUM = (int)0xC026258B };
+enum {
+    REPLY_MISSING = (int)0xC0262583,
+    REPLY_REFUSED = (int)0xC0262584,
+    REPLY_NOT_READY = (int)0xC0262585,
+    REPLY_CHECKSUM = (int)0xC026258B
+};
 
 static const char *g_folder;
-static StrList g_files;        // names of the .mon files; a monitor's handle is its place in this list, counted from 1
-static u32 g_replies[256];     // replies given by each one, for the "every Nth" faults
+static StrList g_files;    // names of the .mon files; a monitor's handle is its place in this list,
+                           // counted from 1
+static u32 g_replies[256]; // replies given by each one, for the "every Nth" faults
 static Arena g_arena;
 
-// ---------------------------------------------------------------- monitor files
+// ---- monitor files
 
-// Runs over the "keyword value" lines. Returns the value, with the spaces around it dropped, and moves *text to the next line.
+// Runs over the "keyword value" lines. Returns the value, with the spaces around it dropped, and
+// moves *text to the next line.
 static char *next_line(Arena *a, const char **text, const char *keyword) {
     while (**text) {
         size_t len = strcspn(*text, "\n"), skip = strlen(keyword);
         const char *line = *text;
         *text += len + (line[len] == '\n');
-        if (len > skip && !strncmp(line, keyword, skip) && is_space(line[skip])) return str_trim(a, str_dupn(a, line + skip, len - skip));
+        if (len > skip && !strncmp(line, keyword, skip) && is_space(line[skip]))
+            return str_trim(a, str_dupn(a, line + skip, len - skip));
     }
     return NULL;
 }
-static char *value_of(Arena *a, const char *text, const char *keyword) { return next_line(a, &text, keyword); }
+static char *value_of(Arena *a, const char *text, const char *keyword) {
+    return next_line(a, &text, keyword);
+}
 
 // The number behind "fault NAME", 1 for a fault without one, 0 when the monitor does not have it.
 static i64 fault(Arena *a, const char *text, const char *name) {
@@ -45,7 +59,8 @@ static i64 fault(Arena *a, const char *text, const char *name) {
     return 0;
 }
 static bool refuses(Arena *a, const char *text, BYTE code) {
-    for (char *line; (line = next_line(a, &text, "fault"));) if (str_eqi(line, str_fmt(a, "unsupported %02X", code))) return true;
+    for (char *line; (line = next_line(a, &text, "fault"));)
+        if (str_eqi(line, str_fmt(a, "unsupported %02X", code))) return true;
     return false;
 }
 
@@ -54,8 +69,10 @@ static const char *file_path(Arena *a, HANDLE monitor) {
     return i < g_files.len ? path_join(a, g_folder, g_files.at[i]) : NULL;
 }
 
-// Finds "vcp CODE current maximum". `from` and `to` are where the current value stands in the text, for writing it back.
-static bool find_vcp(Arena *a, const char *text, BYTE code, i64 *current, i64 *max, size_t *from, size_t *to) {
+// Finds "vcp CODE current maximum". `from` and `to` are where the current value stands in the text,
+// for writing it back.
+static bool find_vcp(Arena *a, const char *text, BYTE code, i64 *current, i64 *max, size_t *from,
+                     size_t *to) {
     for (const char *p = text; *p;) {
         const char *line = p;
         size_t len = strcspn(p, "\n");
@@ -63,7 +80,10 @@ static bool find_vcp(Arena *a, const char *text, BYTE code, i64 *current, i64 *m
         unsigned found;
         int start = 0, end = 0;
         char now[24], top[24];
-        if (sscanf(str_dupn(a, line, len), "vcp %2x %n%23s%n %23s", &found, &start, now, &end, top) != 3 || found != code) continue;
+        if (sscanf(str_dupn(a, line, len), "vcp %2x %n%23s%n %23s", &found, &start, now, &end, top)
+                != 3
+            || found != code)
+            continue;
         *from = (size_t)(line - text) + (size_t)start;
         *to = (size_t)(line - text) + (size_t)end;
         return parse_number(now, current) && parse_number(top, max);
@@ -79,9 +99,10 @@ static void log_write(Arena *a, HANDLE monitor, BYTE code, DWORD value) {
     fclose(log);
 }
 
-// ---------------------------------------------------------------- replies
+// ---- replies
 
-// Opens the file and plays the faults that concern the whole monitor. Returns the text, or NULL with *failure set.
+// Opens the file and plays the faults that concern the whole monitor. Returns the text, or NULL
+// with *failure set.
 static char *talk_to(Arena *a, HANDLE monitor, int *failure) {
     const char *path = file_path(a, monitor);
     char *text = path ? read_text(a, path) : NULL;
@@ -93,9 +114,12 @@ static char *talk_to(Arena *a, HANDLE monitor, int *failure) {
 static bool reply_is_damaged(Arena *a, const char *text, HANDLE monitor, int *failure) {
     u32 n = ++g_replies[(size_t)monitor & 255];
     i64 checksum = fault(a, text, "bad-checksum"), empty = fault(a, text, "empty-reply");
-    if (checksum > 0 && n % checksum == 0) *failure = REPLY_CHECKSUM;
-    else if (empty > 0 && n % empty == 0) *failure = REPLY_NOT_READY;
-    else return false;
+    if (checksum > 0 && n % checksum == 0)
+        *failure = REPLY_CHECKSUM;
+    else if (empty > 0 && n % empty == 0)
+        *failure = REPLY_NOT_READY;
+    else
+        return false;
     return true;
 }
 static BOOL finish(Arena *a, int failure) {
@@ -104,14 +128,16 @@ static BOOL finish(Arena *a, int failure) {
     return !failure;
 }
 
-BOOL WINAPI GetVCPFeatureAndVCPFeatureReply(HANDLE monitor, BYTE code, LPMC_VCP_CODE_TYPE type, LPDWORD current, LPDWORD max) {
+BOOL WINAPI GetVCPFeatureAndVCPFeatureReply(HANDLE monitor, BYTE code, LPMC_VCP_CODE_TYPE type,
+                                            LPDWORD current, LPDWORD max) {
     Arena a = {0};
     int failure;
     i64 now, top;
     size_t from, to;
     char *text = talk_to(&a, monitor, &failure);
     if (!text || reply_is_damaged(&a, text, monitor, &failure)) return finish(&a, failure);
-    if (refuses(&a, text, code) || !find_vcp(&a, text, code, &now, &top, &from, &to)) return finish(&a, REPLY_REFUSED);
+    if (refuses(&a, text, code) || !find_vcp(&a, text, code, &now, &top, &from, &to))
+        return finish(&a, REPLY_REFUSED);
     if (type) *type = MC_SET_PARAMETER;
     *current = (DWORD)now;
     if (max) *max = (DWORD)top;
@@ -128,7 +154,8 @@ BOOL WINAPI SetVCPFeature(HANDLE monitor, BYTE code, DWORD value) {
     if (!text) return finish(&a, failure);
     log_write(&a, monitor, code, value);
     if (!refuses(&a, text, code) && find_vcp(&a, text, code, &now, &top, &from, &to))
-        write_text(file_path(&a, monitor), str_fmt(&a, "%.*s%lu%s", (int)from, text, value, text + to), NULL);
+        write_text(file_path(&a, monitor),
+                   str_fmt(&a, "%.*s%lu%s", (int)from, text, value, text + to), NULL);
     return finish(&a, 0);
 }
 
@@ -150,10 +177,12 @@ BOOL WINAPI CapabilitiesRequestAndCapabilitiesReply(HANDLE monitor, LPSTR out, D
     return finish(&a, 0);
 }
 
-// ---------------------------------------------------------------- monitors
+// ---- monitors
 
 BOOL WINAPI GetNumberOfPhysicalMonitorsFromHMONITOR(HMONITOR screen, LPDWORD count) {
-    *count = screen == MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY) ? (DWORD)g_files.len : 0;
+    *count = screen == MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY)
+                 ? (DWORD)g_files.len
+                 : 0;
     return TRUE;
 }
 BOOL WINAPI GetPhysicalMonitorsFromHMONITOR(HMONITOR screen, DWORD count, LPPHYSICAL_MONITOR out) {
@@ -164,10 +193,15 @@ BOOL WINAPI GetPhysicalMonitorsFromHMONITOR(HMONITOR screen, DWORD count, LPPHYS
     }
     return count <= g_files.len;
 }
-BOOL WINAPI DestroyPhysicalMonitor(HANDLE monitor) { return monitor != NULL; }
-BOOL WINAPI DestroyPhysicalMonitors(DWORD count, LPPHYSICAL_MONITOR list) { (void)count, (void)list; return TRUE; }
+BOOL WINAPI DestroyPhysicalMonitor(HANDLE monitor) {
+    return monitor != NULL;
+}
+BOOL WINAPI DestroyPhysicalMonitors(DWORD count, LPPHYSICAL_MONITOR list) {
+    (void)count, (void)list;
+    return TRUE;
+}
 
-// ---------------------------------------------------------------- EDID
+// ---- EDID
 
 static void put_descriptor(u8 *at, u8 kind, const char *text) {
     if (!text) return;
@@ -187,21 +221,28 @@ static void make_edid(Arena *a, const char *text, u8 out[128]) {
     put_descriptor(out + 72, 0xFC, value_of(a, text, "name"));
     put_descriptor(out + 90, 0xFF, value_of(a, text, "serial"));
     u8 sum = 0;
-    for (int i = 0; i < 127; i++) sum += out[i];
+    for (int i = 0; i < 127; i++)
+        sum += out[i];
     out[127] = (u8)-sum;
 }
 
-// Programs read the EDID from the registry, where Wine's only screen has this key. Real Windows is left alone.
+// Programs read the EDID from the registry, where Wine's only screen has this key. Real Windows is
+// left alone.
 static void register_edid(Arena *a) {
     const char *path = file_path(a, (HANDLE)1), *text = path ? read_text(a, path) : NULL;
     HKEY key;
     if (!text || !GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\Default_Monitor\\0000&0000\\Device Parameters", 0,
-                      KEY_SET_VALUE, &key)) return;
+    if (RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\Default_Monitor\\0000&0000\\Device Parameters",
+            0, KEY_SET_VALUE, &key))
+        return;
     u8 edid[128] = {0};
     make_edid(a, text, edid);
-    if (fault(a, text, "off") || str_eq(value_of(a, text, "edid"), "none")) RegDeleteValueW(key, L"EDID");
-    else RegSetValueExW(key, L"EDID", 0, REG_BINARY, edid, sizeof edid);
+    if (fault(a, text, "off") || str_eq(value_of(a, text, "edid"), "none"))
+        RegDeleteValueW(key, L"EDID");
+    else
+        RegSetValueExW(key, L"EDID", 0, REG_BINARY, edid, sizeof edid);
     RegCloseKey(key);
 }
 
@@ -213,7 +254,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     g_files.arena = &g_arena;
     if (!g_folder) return TRUE;
     StrList all = list_dir(&g_arena, g_folder);
-    for (size_t i = 0; i < all.len; i++) if (str_ends(all.at[i], ".mon")) list_push(&g_files, all.at[i]);
+    for (size_t i = 0; i < all.len; i++)
+        if (str_ends(all.at[i], ".mon")) list_push(&g_files, all.at[i]);
     register_edid(&g_arena);
     return TRUE;
 }

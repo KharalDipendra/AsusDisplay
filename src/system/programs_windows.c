@@ -3,9 +3,10 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
-// ---------------------------------------------------------------- running programs
+// ---- running programs
 
-// The GDI name of the monitor a window is on, "\\.\DISPLAY1", which is also how monitor ids start on Windows.
+// The GDI name of the monitor a window is on, "\\.\DISPLAY1", which is also how monitor ids start
+// on Windows.
 static const char *monitor_of_window(Arena *a, HWND window) {
     HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     MONITORINFOEXW info = {.cbSize = sizeof info};
@@ -26,21 +27,25 @@ RunningApps running_apps(Arena *a) {
 
     StrList others = {.arena = a};
     PROCESSENTRY32W process = {.dwSize = sizeof process};
-    for (BOOL more = Process32FirstW(snapshot, &process); more; more = Process32NextW(snapshot, &process)) {
+    for (BOOL more = Process32FirstW(snapshot, &process); more;
+         more = Process32NextW(snapshot, &process)) {
         const char *name = str_lower(a, utf8_from16(a, process.szExeFile));
-        if (foreground && process.th32ProcessID == foreground) apps.foreground = name;
-        else list_push(&others, name);
+        if (foreground && process.th32ProcessID == foreground)
+            apps.foreground = name;
+        else
+            list_push(&others, name);
     }
     CloseHandle(snapshot);
 
     NameSet set = {.names = {.arena = a}};
     if (apps.foreground) name_set_add(&set, apps.foreground);
-    for (size_t i = 0; i < others.len; i++) name_set_add(&set, others.at[i]);
+    for (size_t i = 0; i < others.len; i++)
+        name_set_add(&set, others.at[i]);
     apps.processes = set.names;
     return apps;
 }
 
-// ---------------------------------------------------------------- Start menu
+// ---- Start menu
 
 enum { MAX_DEPTH = 8 };
 
@@ -63,6 +68,7 @@ void find_menu_entries(AppList *l) {
     Arena *a = l->seen.names.arena;
     for (size_t i = 0; i < COUNT(ROOTS); i++) {
         const char *root = env_get(a, ROOTS[i]);
-        if (root) find_shortcuts(l, path_join(a, root, "Microsoft\\Windows\\Start Menu\\Programs"), 0);
+        if (root)
+            find_shortcuts(l, path_join(a, root, "Microsoft\\Windows\\Start Menu\\Programs"), 0);
     }
 }

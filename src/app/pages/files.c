@@ -1,15 +1,20 @@
 // File dialogs that the pages open.
 #include "pages.h"
 
-static struct { FileTask task; char subject[1024]; } asked;  // what the open dialog is for
+static struct {
+    FileTask task;
+    char subject[1024];
+} asked; // what the open dialog is for
 
 void files_ask(FileTask task, const char *subject, const char *name) {
     static const DialogOptions dialogs[] = {
         [FILES_FIRMWARE_FOLDER] = {DIALOG_OPEN_FOLDER, .title = "Folder for the firmware"},
         [FILES_EXPORT_PROFILE] = {DIALOG_SAVE_FILE, .title = "Export profile", .filter = "json"},
-        [FILES_EXPORT_DISPLAYWIDGET] = {DIALOG_SAVE_FILE, .title = "Export profile", .filter = "json"},
+        [FILES_EXPORT_DISPLAYWIDGET] = {DIALOG_SAVE_FILE, .title = "Export profile",
+                                        .filter = "json"},
         [FILES_IMPORT_PROFILE] = {DIALOG_OPEN_FILE, .title = "Import a profile", .filter = "json"},
-        [FILES_SAVE_REPORT] = {DIALOG_SAVE_FILE, .title = "Save the calibration report", .filter = "html"},
+        [FILES_SAVE_REPORT] = {DIALOG_SAVE_FILE, .title = "Save the calibration report",
+                               .filter = "html"},
         [FILES_INSTALL_ICC] = {DIALOG_OPEN_FILE, .title = "Install a color profile"},
     };
     DialogOptions o = dialogs[task];

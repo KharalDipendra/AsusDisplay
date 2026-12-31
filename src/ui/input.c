@@ -1,13 +1,14 @@
-// Mouse, keyboard and scrolling. Events are queued and a frame handles at most one that a widget may answer to, so a quick click is
-// never lost and always meets the picture that the person saw. Moves that change nothing do not cost a frame.
+// Mouse, keyboard and scrolling. Events are queued and a frame handles at most one that a widget
+// may answer to, so a quick click is never lost and always meets the picture that the person saw.
+// Moves that change nothing do not cost a frame.
 #include "core.h"
 #include <math.h>
 #include <stdlib.h>
 
 #define MAX_HITS 1024
 #define MAX_SCROLL_AREAS 32
-#define WHEEL_LINE 26.0f                                    // points per line of the wheel
-#define BAR_MARGIN 3                                        // points between the scroll bar and the edges
+#define WHEEL_LINE 26.0f // points per line of the wheel
+#define BAR_MARGIN 3     // points between the scroll bar and the edges
 
 Input input = {.mouse_x = -1, .mouse_y = -1};
 
@@ -17,26 +18,34 @@ static Hit hits[MAX_HITS];
 static size_t hit_count;
 static ScrollArea scroll_areas[MAX_SCROLL_AREAS];
 static u64 scroll_clock;
-static float wheel_rest;                                    // fraction of a wheel step that a touchpad has moved so far
-static float bar_grip;                                      // where the scroll bar's handle was taken, from its top
+static float wheel_rest; // fraction of a wheel step that a touchpad has moved so far
+static float bar_grip;   // where the scroll bar's handle was taken, from its top
 
-// ---------------------------------------------------------------- what is where
+// ---- what is where
 
-void input_clear_hits(void) { hit_count = 0; }
-void input_add_hit(Hit h) { if (hit_count < MAX_HITS) hits[hit_count++] = h; }
+void input_clear_hits(void) {
+    hit_count = 0;
+}
+void input_add_hit(Hit h) {
+    if (hit_count < MAX_HITS) hits[hit_count++] = h;
+}
 
 const Hit *input_find(u32 id) {
-    for (size_t i = hit_count; id && i--;) if (hits[i].id == id) return &hits[i];
+    for (size_t i = hit_count; id && i--;)
+        if (hits[i].id == id) return &hits[i];
     return NULL;
 }
 static const Hit *hit_at(int x, int y) {
-    for (size_t i = hit_count; i--;) if (rect_contains(hits[i].visible, x, y)) return &hits[i];
+    for (size_t i = hit_count; i--;)
+        if (rect_contains(hits[i].visible, x, y)) return &hits[i];
     return NULL;
 }
-// The lowest layer that the keyboard can reach: an open menu or dialog keeps it away from what is below.
+// The lowest layer that the keyboard can reach: an open menu or dialog keeps it away from what is
+// below.
 static int lowest_layer(void) {
     int layer = LAYER_PAGE;
-    for (size_t i = 0; i < hit_count; i++) if (hits[i].layer != LAYER_TOP) layer = MAX(layer, hits[i].layer);
+    for (size_t i = 0; i < hit_count; i++)
+        if (hits[i].layer != LAYER_TOP) layer = MAX(layer, hits[i].layer);
     return layer >= LAYER_MENU ? layer : LAYER_PAGE;
 }
 
@@ -49,22 +58,31 @@ bool input_update_hover(void) {
     return changed;
 }
 
-// ---------------------------------------------------------------- scrolling
+// ---- scrolling
 
 ScrollArea *scroll_area(u32 id) {
     ScrollArea *oldest = &scroll_areas[0];
     for (size_t i = 0; i < MAX_SCROLL_AREAS; i++) {
         ScrollArea *s = &scroll_areas[i];
-        if (s->id == id) { s->last_used = ++scroll_clock; return s; }
+        if (s->id == id) {
+            s->last_used = ++scroll_clock;
+            return s;
+        }
         if (s->last_used < oldest->last_used) oldest = s;
     }
     *oldest = (ScrollArea){.id = id, .last_used = ++scroll_clock};
     return oldest;
 }
-static float furthest(const ScrollArea *s) { return (float)MAX(s->content - s->view, 0); }
-void scroll_to(ScrollArea *s, float offset) { s->offset = CLAMP(offset, 0, furthest(s)); }
+static float furthest(const ScrollArea *s) {
+    return (float)MAX(s->content - s->view, 0);
+}
+void scroll_to(ScrollArea *s, float offset) {
+    s->offset = CLAMP(offset, 0, furthest(s));
+}
 
-u32 scroll_bar_id(u32 scroll) { return scroll ^ 0x5bd1e995; }
+u32 scroll_bar_id(u32 scroll) {
+    return scroll ^ 0x5bd1e995;
+}
 
 Rect scroll_thumb(Rect area, const ScrollArea *s) {
     if (s->content <= s->view || s->view <= 0) return (Rect){0, 0, 0, 0};
@@ -101,24 +119,31 @@ static void scroll_into_view(const Hit *h) {
     ScrollArea *s = scroll_area(h->scroll);
     const Hit *area = input_find(h->scroll);
     if (!area) return;
-    int margin = ui_px(SPACE_6), above = area->at.y + margin - h->at.y, below = h->at.y + h->at.h + margin - area->at.y - area->at.h;
-    if (above > 0) scroll_to(s, s->offset - (float)above);
-    else if (below > 0) scroll_to(s, s->offset + (float)below);
+    int margin = ui_px(SPACE_6), above = area->at.y + margin - h->at.y,
+        below = h->at.y + h->at.h + margin - area->at.y - area->at.h;
+    if (above > 0)
+        scroll_to(s, s->offset - (float)above);
+    else if (below > 0)
+        scroll_to(s, s->offset + (float)below);
 }
 
-// A slider under the mouse takes the wheel, otherwise the innermost area that can scroll. What lies below a menu or dialog is out of
-// reach.
+// A slider under the mouse takes the wheel, otherwise the innermost area that can scroll. What lies
+// below a menu or dialog is out of reach.
 static void turn_wheel(const Event *e) {
     const Hit *top = hit_at(input.mouse_x, input.mouse_y);
     for (size_t i = hit_count; top && i--;) {
         const Hit *h = &hits[i];
-        if (h->layer != top->layer || !rect_contains(h->visible, input.mouse_x, input.mouse_y)) continue;
+        if (h->layer != top->layer || !rect_contains(h->visible, input.mouse_x, input.mouse_y))
+            continue;
         if (h->wheel) {
-            if (wheel_rest * e->dy < 0) wheel_rest = 0;     // turned around
+            if (wheel_rest * e->dy < 0) wheel_rest = 0; // turned around
             wheel_rest += e->dy;
             if (fabsf(wheel_rest) < 1) return;
             input.mods = e->mods;
-            input.wheel_steps = wheel_rest > 0 ? 1 : -1;    // one step per event, however many lines the system makes of it
+            input.wheel_steps =
+                wheel_rest > 0
+                    ? 1
+                    : -1; // one step per event, however many lines the system makes of it
             input.wheeled = h->id;
             wheel_rest = 0;
             return;
@@ -157,7 +182,7 @@ void input_unused_key(void) {
     }
 }
 
-// ---------------------------------------------------------------- keyboard focus
+// ---- keyboard focus
 
 void input_focus(u32 id) {
     input.focus = id;
@@ -177,19 +202,24 @@ static void move_focus(bool backwards) {
         const Hit *h = &hits[i];
         if (!h->focusable || h->layer < layer) continue;
         if (!first) first = h;
-        if (h->id == input.focus) passed = true;
-        else if (!passed) before = h;
-        else if (!after) after = h;
+        if (h->id == input.focus)
+            passed = true;
+        else if (!passed)
+            before = h;
+        else if (!after)
+            after = h;
         last = h;
     }
-    const Hit *next = !passed ? (backwards ? last : first) : backwards ? (before ? before : last) : (after ? after : first);
+    const Hit *next = !passed     ? (backwards ? last : first)
+                      : backwards ? (before ? before : last)
+                                  : (after ? after : first);
     if (!next) return;
     input.focus = next->id;
     input.focus_visible = true;
     scroll_into_view(next);
 }
 
-// ---------------------------------------------------------------- events
+// ---- events
 
 static void press_button(const Event *e) {
     const Hit *h = hit_at(input.mouse_x, input.mouse_y);
@@ -200,8 +230,9 @@ static void press_button(const Event *e) {
     input.pointing = true;
     input.by_keyboard = false;
     input_focus(h && h->focusable ? h->id : 0);
-    bool in_menu = h && (h->id == open_menu || h->layer == LAYER_MENU || h->layer == LAYER_DIALOG_MENU);
-    if (!in_menu) open_menu = 0;                            // and the press still counts for what is there
+    bool in_menu =
+        h && (h->id == open_menu || h->layer == LAYER_MENU || h->layer == LAYER_DIALOG_MENU);
+    if (!in_menu) open_menu = 0; // and the press still counts for what is there
     grab_scroll_bar();
 }
 static void release_button(void) {
@@ -216,10 +247,13 @@ static void press_key(const Event *e) {
     input.mods = e->mods;
     input.by_keyboard = true;
     if (e->key == KEY_TAB && !(e->mods & ~MOD_SHIFT)) {
-        if (open_menu) open_menu = 0; else move_focus(e->mods & MOD_SHIFT);
+        if (open_menu)
+            open_menu = 0;
+        else
+            move_focus(e->mods & MOD_SHIFT);
         input.key = 0;
-    } else if (focused && focused->focusable && !focused->field && !e->mods && !open_menu &&
-               (e->key == KEY_ENTER || e->key == KEY_SPACE)) {
+    } else if (focused && focused->focusable && !focused->field && !e->mods && !open_menu
+               && (e->key == KEY_ENTER || e->key == KEY_SPACE)) {
         input.clicked = input.focus;
         input.key = 0;
     }
@@ -243,7 +277,10 @@ static bool handle(const Event *e) {
         input.mouse_x = e->x;
         input.mouse_y = e->y;
         if (e->button != MOUSE_LEFT) return false;
-        if (e->kind == EV_MOUSE_DOWN) press_button(e); else release_button();
+        if (e->kind == EV_MOUSE_DOWN)
+            press_button(e);
+        else
+            release_button();
         return true;
     case EV_WHEEL: turn_wheel(e); return true;
     case EV_KEY_DOWN: press_key(e); return true;
@@ -253,12 +290,18 @@ static bool handle(const Event *e) {
     }
 }
 
-// Whether handle() has a use for it. Others must not reach the queue, because everything in it costs a frame.
+// Whether handle() has a use for it. Others must not reach the queue, because everything in it
+// costs a frame.
 static bool matters(EventKind kind) {
     switch (kind) {
-    case EV_MOUSE_MOVE: case EV_MOUSE_LEAVE: case EV_MOUSE_DOWN: case EV_MOUSE_UP: case EV_WHEEL:
-    case EV_KEY_DOWN: case EV_TEXT: case EV_BLUR:
-        return true;
+    case EV_MOUSE_MOVE:
+    case EV_MOUSE_LEAVE:
+    case EV_MOUSE_DOWN:
+    case EV_MOUSE_UP:
+    case EV_WHEEL:
+    case EV_KEY_DOWN:
+    case EV_TEXT:
+    case EV_BLUR: return true;
     default: return false;
     }
 }
@@ -274,7 +317,7 @@ void ui_event(const Event *e) {
         return;
     }
     if (e->kind == EV_MOUSE_MOVE && input_pending() && queue[queue_end - 1].kind == EV_MOUSE_MOVE) {
-        queue[queue_end - 1] = *e;                          // only the latest place counts
+        queue[queue_end - 1] = *e; // only the latest place counts
         return;
     }
     if (queue_start == queue_end) queue_start = queue_end = 0;
@@ -286,17 +329,20 @@ void ui_event(const Event *e) {
     }
     queue[queue_end++] = *e;
 }
-bool input_pending(void) { return queue_start < queue_end; }
+bool input_pending(void) {
+    return queue_start < queue_end;
+}
 
 void input_next(bool take) {
     input.pressed = input.clicked = input.wheeled = 0;
     input.wheel_steps = input.key = input.mods = 0;
     input.pointing = false;
-    if (take) input.reveal = false;                         // otherwise the frame after a key press has yet to do it
+    if (take) input.reveal = false; // otherwise the frame after a key press has yet to do it
     input.reveal_id = 0;
     input.typed[0] = 0;
     input.acted = false;
-    while (take && input_pending() && !handle(&queue[queue_start++])) {}
+    while (take && input_pending() && !handle(&queue[queue_start++])) {
+    }
     input_update_hover();
 }
 
@@ -323,7 +369,9 @@ void input_forget(void) {
     wheel_rest = 0;
 }
 
-bool input_acted(void) { return input.acted = true; }
+bool input_acted(void) {
+    return input.acted = true;
+}
 
 bool ui_key(u8 mods, int key) {
     if (!key || input.key != key || input.mods != mods) return false;
@@ -335,7 +383,11 @@ Touch ui_touch(u32 id) {
     if (!id) return (Touch){0};
     bool held = input.active == id;
     return (Touch){
-        .hovered = input.hovered == id && (held || !input.active), .held = held, .pressed = input.pressed == id,
-        .clicked = input.clicked == id, .focused = input.focus == id, .focus_visible = input.focus == id && input.focus_visible,
+        .hovered = input.hovered == id && (held || !input.active),
+        .held = held,
+        .pressed = input.pressed == id,
+        .clicked = input.clicked == id,
+        .focused = input.focus == id,
+        .focus_visible = input.focus == id && input.focus_visible,
     };
 }

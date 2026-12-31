@@ -1,10 +1,10 @@
-// The file handle is overlapped, because a plain ReadFile on a HID device waits for ever. Every transfer finishes or is cancelled
-// before the function returns, so one event per device is enough.
+// The file handle is overlapped, because a plain ReadFile on a HID device waits for ever. Every
+// transfer finishes or is cancelled before the function returns, so one event per device is enough.
 #include "hid.h"
-#include <stdio.h>
 #include <windows.h>
 #include <hidsdi.h>
 #include <setupapi.h>
+#include <stdio.h>
 
 enum { WRITE_TIMEOUT = 1000 };
 
@@ -13,15 +13,18 @@ static bool step_fail(const Hid *h, const char *step, DWORD code, Err *err) {
     return fail_context(err, "%s", h->path);
 }
 
-// ---------------------------------------------------------------- finding devices
+// ---- finding devices
 
 static wchar_t *interface_path(Arena *a, HDEVINFO set, SP_DEVICE_INTERFACE_DATA *item) {
     DWORD size = 0;
     SetupDiGetDeviceInterfaceDetailW(set, item, NULL, 0, &size, NULL);
     if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) return NULL;
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = arena_alloc(a, size + sizeof(wchar_t));  // one more character: always terminated
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = arena_alloc(
+        a, size + sizeof(wchar_t)); // one more character: always terminated
     detail->cbSize = sizeof *detail;
-    return SetupDiGetDeviceInterfaceDetailW(set, item, detail, size, NULL, NULL) ? detail->DevicePath : NULL;
+    return SetupDiGetDeviceInterfaceDetailW(set, item, detail, size, NULL, NULL)
+               ? detail->DevicePath
+               : NULL;
 }
 
 static bool read_caps(HANDLE file, HIDP_CAPS *caps) {
@@ -36,9 +39,12 @@ static bool read_caps(HANDLE file, HIDP_CAPS *caps) {
 static bool identify(Arena *a, Hid *h, const HidFilter *f) {
     HIDD_ATTRIBUTES id = {.Size = sizeof id};
     HIDP_CAPS caps;
-    if (!HidD_GetAttributes(h->file, &id) || id.VendorID != f->vid || id.ProductID != f->pid) return false;
+    if (!HidD_GetAttributes(h->file, &id) || id.VendorID != f->vid || id.ProductID != f->pid)
+        return false;
     if (!read_caps(h->file, &caps)) return false;
-    if (!hid_caps_match(f, caps.UsagePage, caps.Usage, caps.OutputReportByteLength, caps.FeatureReportByteLength)) return false;
+    if (!hid_caps_match(f, caps.UsagePage, caps.Usage, caps.OutputReportByteLength,
+                        caps.FeatureReportByteLength))
+        return false;
     wchar_t serial[128] = {0};
     if (HidD_GetSerialNumberString(h->file, serial, sizeof serial - sizeof *serial))
         copy_text(h->serial, sizeof h->serial, str_trim(a, utf8_from16(a, serial)));
@@ -47,12 +53,15 @@ static bool identify(Arena *a, Hid *h, const HidFilter *f) {
 
 static bool open_device(Arena *a, const wchar_t *path, const HidFilter *f, Hid *out) {
     Hid h = {0};
-    h.file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                         FILE_FLAG_OVERLAPPED, NULL);
+    h.file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (h.file == INVALID_HANDLE_VALUE) return false;
     h.event = CreateEventW(NULL, TRUE, FALSE, NULL);
     copy_text(h.path, sizeof h.path, utf8_from16(a, path));
-    if (!h.event || !identify(a, &h, f)) { hid_close(&h); return false; }
+    if (!h.event || !identify(a, &h, f)) {
+        hid_close(&h);
+        return false;
+    }
     *out = h;
     return true;
 }
@@ -70,7 +79,8 @@ size_t hid_find(const HidFilter *f, Hid *out, size_t max) {
     for (DWORD i = 0; n < max && SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &item); i++) {
         const wchar_t *path = interface_path(&a, set, &item);
         // The path names vendor and product, so nothing else has to be opened.
-        if (path && str_findi(utf8_from16(&a, path), wanted) && open_device(&a, path, f, &out[n])) n++;
+        if (path && str_findi(utf8_from16(&a, path), wanted) && open_device(&a, path, f, &out[n]))
+            n++;
     }
     SetupDiDestroyDeviceInfoList(set);
     arena_release(&a);
@@ -83,7 +93,7 @@ void hid_close(Hid *h) {
     h->file = h->event = NULL;
 }
 
-// ---------------------------------------------------------------- input and output reports
+// ---- input and output reports
 
 // Waits for a transfer that is under way. Returns the bytes moved, 0 on timeout, -1 on error.
 static int finish(Hid *h, OVERLAPPED *io, u32 timeout_ms, Err *err) {
@@ -96,7 +106,10 @@ static int finish(Hid *h, OVERLAPPED *io, u32 timeout_ms, Err *err) {
     // The device may still answer between the timeout and the cancellation; that report counts.
     CancelIoEx(h->file, io);
     bool moved = GetOverlappedResult(h->file, io, &n, TRUE) && n;
-    if (state != WAIT_TIMEOUT) { fail(err, "%s: WaitForSingleObject failed", h->path); return -1; }
+    if (state != WAIT_TIMEOUT) {
+        fail(err, "%s: WaitForSingleObject failed", h->path);
+        return -1;
+    }
     if (moved) return (int)n;
     fail(err, "%s: HID I/O timed out", h->path);
     return 0;
@@ -116,21 +129,29 @@ int hid_read(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
     OVERLAPPED io = {.hEvent = h->event};
     if (!ReadFile(h->file, buf, (DWORD)len, NULL, &io)) {
         DWORD code = GetLastError();
-        if (code != ERROR_IO_PENDING) { step_fail(h, "ReadFile failed", code, err); return -1; }
+        if (code != ERROR_IO_PENDING) {
+            step_fail(h, "ReadFile failed", code, err);
+            return -1;
+        }
     }
     return finish(h, &io, MIN(timeout_ms, INFINITE - 1), err);
 }
 
-void hid_flush(Hid *h) { HidD_FlushQueue(h->file); }
+void hid_flush(Hid *h) {
+    HidD_FlushQueue(h->file);
+}
 
-// ---------------------------------------------------------------- control pipe
+// ---- control pipe
 
 bool hid_set_output(Hid *h, const u8 *report, size_t len, Err *err) {
-    return HidD_SetOutputReport(h->file, (void *)report, (ULONG)len) || fail(err, "%s: HidD_SetOutputReport failed", h->path);
+    return HidD_SetOutputReport(h->file, (void *)report, (ULONG)len)
+           || fail(err, "%s: HidD_SetOutputReport failed", h->path);
 }
 bool hid_set_feature(Hid *h, const u8 *report, size_t len, Err *err) {
-    return HidD_SetFeature(h->file, (void *)report, (ULONG)len) || fail(err, "%s: HidD_SetFeature failed", h->path);
+    return HidD_SetFeature(h->file, (void *)report, (ULONG)len)
+           || fail(err, "%s: HidD_SetFeature failed", h->path);
 }
 bool hid_get_feature(Hid *h, u8 *report, size_t len, Err *err) {
-    return HidD_GetFeature(h->file, report, (ULONG)len) || fail(err, "%s: HidD_GetFeature failed", h->path);
+    return HidD_GetFeature(h->file, report, (ULONG)len)
+           || fail(err, "%s: HidD_GetFeature failed", h->path);
 }

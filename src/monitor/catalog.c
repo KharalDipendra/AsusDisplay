@@ -1,12 +1,16 @@
 #include "catalog.h"
 #include <stdio.h>
 
-// ---------------------------------------------------------------- models
+// ---- models
 
 const char *bare_model(const char *model) {
-    while (is_space((u8)*model)) model++;
-    const char *rest = str_startsi(model, "ASUS ") ? model + 5 : str_startsi(model, "ROG ") ? model + 4 : model;
-    while (is_space((u8)*rest)) rest++;
+    while (is_space((u8)*model))
+        model++;
+    const char *rest = str_startsi(model, "ASUS ")  ? model + 5
+                       : str_startsi(model, "ROG ") ? model + 4
+                                                    : model;
+    while (is_space((u8)*rest))
+        rest++;
     return *rest ? rest : model;
 }
 bool model_is(const char *model, const char *name) {
@@ -15,7 +19,8 @@ bool model_is(const char *model, const char *name) {
 }
 static size_t trimmed_len(const char *s) {
     size_t n = strlen(s);
-    while (n && is_space((u8)s[n - 1])) n--;
+    while (n && is_space((u8)s[n - 1]))
+        n--;
     return n;
 }
 // The two letters that open every model name; 0 when there is no name.
@@ -29,11 +34,21 @@ ProductLine product_line(const char *model) {
     if (trimmed_len(bare_model(model)) < 5) return LINE_UNKNOWN;
     if (is_dock(model)) return LINE_GAMING;
     switch (model_prefix(model)) {
-    case PREFIX('v', 'g'): case PREFIX('p', 'g'): case PREFIX('x', 'g'): return LINE_GAMING;
-    case PREFIX('v', 'x'): case PREFIX('v', 'p'): case PREFIX('v', 'y'): case PREFIX('v', 'z'): case PREFIX('v', 'u'):
-    case PREFIX('v', 'a'): case PREFIX('v', 't'): case PREFIX('b', 'e'): return LINE_MAINSTREAM;
-    case PREFIX('m', 'b'): case PREFIX('m', 'q'): return LINE_PORTABLE;
-    case PREFIX('p', 'a'): case PREFIX('p', 'q'): return LINE_PROART;
+    case PREFIX('v', 'g'):
+    case PREFIX('p', 'g'):
+    case PREFIX('x', 'g'): return LINE_GAMING;
+    case PREFIX('v', 'x'):
+    case PREFIX('v', 'p'):
+    case PREFIX('v', 'y'):
+    case PREFIX('v', 'z'):
+    case PREFIX('v', 'u'):
+    case PREFIX('v', 'a'):
+    case PREFIX('v', 't'):
+    case PREFIX('b', 'e'): return LINE_MAINSTREAM;
+    case PREFIX('m', 'b'):
+    case PREFIX('m', 'q'): return LINE_PORTABLE;
+    case PREFIX('p', 'a'):
+    case PREFIX('p', 'q'): return LINE_PROART;
     default: return LINE_UNKNOWN;
     }
 }
@@ -41,35 +56,50 @@ const char *product_line_name(ProductLine line) {
     static const char *const names[] = {"Gaming", "MainStream", "Portable", "ProArt", "Unknown"};
     return names[line];
 }
-bool is_dock(const char *model) { return str_findi(model, "_d") != NULL; }
+bool is_dock(const char *model) {
+    return str_findi(model, "_d") != NULL;
+}
 bool is_oled(const char *model) {
     model = bare_model(model);
     if (str_findi(model, "mq")) return true;
     int prefix = model_prefix(model), seventh = trimmed_len(model) > 6 ? to_lower((u8)model[6]) : 0;
-    return (prefix == PREFIX('v', 'g') || prefix == PREFIX('p', 'g') || prefix == PREFIX('x', 'g')) && (seventh == 'd' || seventh == 'w');
+    return (prefix == PREFIX('v', 'g') || prefix == PREFIX('p', 'g') || prefix == PREFIX('x', 'g'))
+           && (seventh == 'd' || seventh == 'w');
 }
 bool is_self_calibrating(const char *model) {
     static const char *const names[] = {"pa32dc", "pa24us", "pa32ucxr", "pa32uce", "pa27ucge"};
-    for (size_t i = 0; i < COUNT(names); i++) if (model_is(model, names[i])) return true;
+    for (size_t i = 0; i < COUNT(names); i++)
+        if (model_is(model, names[i])) return true;
     return false;
 }
-bool usage_time_in_minutes(const char *model) { return model_is(model, "pa32qcv"); }
+bool usage_time_in_minutes(const char *model) {
+    return model_is(model, "pa32qcv");
+}
 void format_usage_time(u16 raw, bool minutes, char out[24]) {
     int h = raw / 60, m = raw % 60;
-    if (!minutes) snprintf(out, 24, raw == 1 ? "%d hour" : "%d hours", raw);
-    else if (!h) snprintf(out, 24, "%d min", m);
-    else if (!m) snprintf(out, 24, h == 1 ? "%d hour" : "%d hours", h);
-    else snprintf(out, 24, "%dh %dm", h, m);
+    if (!minutes)
+        snprintf(out, 24, raw == 1 ? "%d hour" : "%d hours", raw);
+    else if (!h)
+        snprintf(out, 24, "%d min", m);
+    else if (!m)
+        snprintf(out, 24, h == 1 ? "%d hour" : "%d hours", h);
+    else
+        snprintf(out, 24, "%dh %dm", h, m);
 }
 bool is_asus_vendor(u16 id) {
-    static const u8 ranges[][2] = {{0x1A, 0x1A}, {0x55, 0x58}, {0x66, 0x69}, {0x77, 0x7A}, {0x88, 0x8B}, {0x99, 0x9C}, {0xA0, 0xA3}, {0xB1, 0xB4}, {0xC2, 0xC5}, {0xD3, 0xD6}, {0xE4, 0xE7}, {0xF5, 0xF8}};
-    for (size_t i = 0; i < COUNT(ranges); i++) if (id >= ranges[i][0] && id <= ranges[i][1]) return true;
+    static const u8 ranges[][2] = {{0x1A, 0x1A}, {0x55, 0x58}, {0x66, 0x69}, {0x77, 0x7A},
+                                   {0x88, 0x8B}, {0x99, 0x9C}, {0xA0, 0xA3}, {0xB1, 0xB4},
+                                   {0xC2, 0xC5}, {0xD3, 0xD6}, {0xE4, 0xE7}, {0xF5, 0xF8}};
+    for (size_t i = 0; i < COUNT(ranges); i++)
+        if (id >= ranges[i][0] && id <= ranges[i][1]) return true;
     return false;
 }
 
-// ---------------------------------------------------------------- choices
+// ---- choices
 
-// Two settings can share one 16-bit code, one byte each. The same list then exists with its values in the low and in the high byte.
+// Two settings can share one 16-bit code, one byte each. The same list then exists with its values
+// in the low and in the high byte.
+// clang-format off
 #define LOW_BYTE(raw, name, label) {raw, name, label},
 #define HIGH_BYTE(raw, name, label) {(raw) << 8, name, label},
 #define PACKED_CHOICES(list) static const Choice list##_LO[] = {list##_LIST(LOW_BYTE)}, list##_HI[] = {list##_LIST(HIGH_BYTE)};
@@ -254,7 +284,7 @@ static const Choice OLD_GAMMA[] = {
     {0x50, "1.8", "1.8"}, {0x64, "2.0", "2.0"}, {0x78, "2.2", "2.2"}, {0x8C, "2.4", "2.4"}, {0x96, "2.5", "2.5"}, {0xA0, "2.6", "2.6"},
 };
 
-// ---------------------------------------------------------------- the table
+// ---- the table
 
 // Which monitors a row applies to. A dock counts as a gaming monitor for its choices but has settings of its own.
 // SHORT_DOCK is a dock whose name (R1_D) is too short to tell its product line: a dock's own settings, but the choices of an unknown monitor.
@@ -431,46 +461,70 @@ static const Row OLD_ROWS[] = {
     SLIDER(ALL, "timer-x", "Timer / FPS Position (Left / Right)", VCP_OLD_TIMER_X, "GamePlus")
     SLIDER(ALL, "timer-y", "Timer / FPS Position (Up / Down)", VCP_OLD_TIMER_Y, "GamePlus")
 };
+// clang-format on
 
-// ---------------------------------------------------------------- building
+// ---- building
 
-static void set_choices(Feature *f, const Choice *c, size_t n) { f->choices = c; f->choice_count = (u16)n; }
+static void set_choices(Feature *f, const Choice *c, size_t n) {
+    f->choices = c;
+    f->choice_count = (u16)n;
+}
 #define SET(f, table) set_choices(f, table, COUNT(table))
 #define SET_BYTE(f, high, list) set_choices(f, (high) ? list##_HI : list##_LO, COUNT(list##_LO))
 
 static bool warm_color_temps(const char *model) {
     int p = model_prefix(model);
-    return (p >> 8 == 'v' && p & 0xFF && strchr("xpyzuatg", p & 0xFF)) || p == PREFIX('b', 'e') || p == PREFIX('m', 'b');
+    return (p >> 8 == 'v' && p & 0xFF && strchr("xpyzuatg", p & 0xFF)) || p == PREFIX('b', 'e')
+           || p == PREFIX('m', 'b');
 }
 static void pick_choices(Feature *f, int pick, const char *model, ProductLine line) {
     bool high = pick == PICK_MODES_HI || pick == PICK_SHORTCUTS_HI;
     switch (pick) {
     case PICK_COLOR_TEMPS:
-        if (line == LINE_PROART) SET(f, CT_PROART);
-        else if (warm_color_temps(model)) SET(f, CT_WARM);
-        else SET(f, CT_GAMING);
+        if (line == LINE_PROART)
+            SET(f, CT_PROART);
+        else if (warm_color_temps(model))
+            SET(f, CT_WARM);
+        else
+            SET(f, CT_GAMING);
         break;
-    case PICK_MODES_LO: case PICK_MODES_HI:
-        if (line == LINE_GAMING) SET_BYTE(f, high, GAMING_MODES);
-        else if (line == LINE_PORTABLE) SET_BYTE(f, high, PORTABLE_MODES);
-        else SET_BYTE(f, high, SPLENDID_MODES);
+    case PICK_MODES_LO:
+    case PICK_MODES_HI:
+        if (line == LINE_GAMING)
+            SET_BYTE(f, high, GAMING_MODES);
+        else if (line == LINE_PORTABLE)
+            SET_BYTE(f, high, PORTABLE_MODES);
+        else
+            SET_BYTE(f, high, SPLENDID_MODES);
         break;
-    case PICK_SHORTCUTS_LO: case PICK_SHORTCUTS_HI:
-        if (line == LINE_PROART) SET_BYTE(f, high, SHORTCUTS_PROART);
-        else if (line == LINE_MAINSTREAM) SET_BYTE(f, high, SHORTCUTS_MAINSTREAM);
-        else if (line == LINE_PORTABLE) SET_BYTE(f, high, SHORTCUTS_PORTABLE);
-        else SET_BYTE(f, high, SHORTCUTS_GAMING);
+    case PICK_SHORTCUTS_LO:
+    case PICK_SHORTCUTS_HI:
+        if (line == LINE_PROART)
+            SET_BYTE(f, high, SHORTCUTS_PROART);
+        else if (line == LINE_MAINSTREAM)
+            SET_BYTE(f, high, SHORTCUTS_MAINSTREAM);
+        else if (line == LINE_PORTABLE)
+            SET_BYTE(f, high, SHORTCUTS_PORTABLE);
+        else
+            SET_BYTE(f, high, SHORTCUTS_GAMING);
         break;
     }
 }
 
-static size_t add_rows(const Row *rows, size_t count, const char *model, Table table, Feature *out) {
-    static const u8 by_line[] = {[LINE_GAMING] = GAMING, [LINE_MAINSTREAM] = MAINSTREAM, [LINE_PORTABLE] = PORTABLE, [LINE_PROART] = PROART, [LINE_UNKNOWN] = OTHER};
+static size_t add_rows(const Row *rows, size_t count, const char *model, Table table,
+                       Feature *out) {
+    static const u8 by_line[] = {[LINE_GAMING] = GAMING,
+                                 [LINE_MAINSTREAM] = MAINSTREAM,
+                                 [LINE_PORTABLE] = PORTABLE,
+                                 [LINE_PROART] = PROART,
+                                 [LINE_UNKNOWN] = OTHER};
     ProductLine line = product_line(model);
     u8 here = !is_dock(model) ? by_line[line] : line == LINE_GAMING ? DOCK : SHORT_DOCK;
     Feature *f = out;
     for (const Row *r = rows; r < rows + count; r++) {
-        if (!(r->on & here) || (table != TABLE_ANY && r->f.table != TABLE_ANY && r->f.table != table)) continue;
+        if (!(r->on & here)
+            || (table != TABLE_ANY && r->f.table != TABLE_ANY && r->f.table != table))
+            continue;
         *f = r->f;
         if (!f->mask) f->mask = 0xFFFF;
         pick_choices(f, r->pick, model, line);
@@ -484,25 +538,35 @@ size_t catalog_build(const char *model, Table table, Feature out[MAX_FEATURES]) 
 }
 size_t catalog_build_old(const char *model, Feature out[MAX_FEATURES]) {
     size_t all = catalog_build(model, TABLE_LEGACY, out), n = 0;
-    for (size_t i = 0; i < all; i++) if (!is_private_code(out[i].code) && out[i].code != VCP_GAMMA) out[n++] = out[i];
+    for (size_t i = 0; i < all; i++)
+        if (!is_private_code(out[i].code) && out[i].code != VCP_GAMMA) out[n++] = out[i];
     return n + add_rows(OLD_ROWS, COUNT(OLD_ROWS), model, TABLE_ANY, out + n);
 }
 
 bool has_old_layout_modes(const u16 *modes, size_t n) {
-    int seen = 0;  // Racing, RTS/RPG and FPS: values the current layout never lists under 0xDC
-    while (n--) { if (*modes >= 0x11 && *modes <= 0x13) seen |= 1 << (*modes - 0x11); modes++; }
+    int seen = 0; // Racing, RTS/RPG and FPS: values the current layout never lists under 0xDC
+    while (n--) {
+        if (*modes >= 0x11 && *modes <= 0x13) seen |= 1 << (*modes - 0x11);
+        modes++;
+    }
     return seen == 7;
 }
-// With a Dial on, the XG27UQ reports a limit of 3722 x 2042, but its own menu reaches 3774 x 2094 (issue #11, read with Red Dial).
-// The limit of the Target Points is right; that of the Crosshairs has not been measured.
-u16 old_crosshair_extra(const char *model, u16 crosshair) { return str_findi(model, "XG27UQ") && (crosshair == 1 || crosshair == 2) ? 52 : 0; }
+// With a Dial on, the XG27UQ reports a limit of 3722 x 2042, but its own menu reaches 3774 x 2094
+// (issue #11, read with Red Dial). The limit of the Target Points is right; that of the Crosshairs
+// has not been measured.
+u16 old_crosshair_extra(const char *model, u16 crosshair) {
+    return str_findi(model, "XG27UQ") && (crosshair == 1 || crosshair == 2) ? 52 : 0;
+}
 
-// ---------------------------------------------------------------- lookups
+// ---- lookups
 
 int group_rank(const char *group) {
-    static const char *const order[] = {"Picture", "Color", "HDR", "Gaming", "GamePlus", "OLED Care", "Spatial", "System", "PIP", "OSD", "Info"};
+    static const char *const order[] = {"Picture",  "Color",     "HDR",     "Gaming",
+                                        "GamePlus", "OLED Care", "Spatial", "System",
+                                        "PIP",      "OSD",       "Info"};
     int i = 0;
-    while (i < (int)COUNT(order) && strcmp(group, order[i])) i++;
+    while (i < (int)COUNT(order) && strcmp(group, order[i]))
+        i++;
     return i;
 }
 const char *kind_name(Kind kind) {
@@ -510,16 +574,22 @@ const char *kind_name(Kind kind) {
     return names[kind];
 }
 const Choice *feature_choice(const Feature *f, u16 value) {
-    for (const Choice *c = f->choices, *end = c + f->choice_count; c < end; c++) if ((c->raw & f->mask) == (value & f->mask)) return c;
+    for (const Choice *c = f->choices, *end = c + f->choice_count; c < end; c++)
+        if ((c->raw & f->mask) == (value & f->mask)) return c;
     if (f->code != VCP_PROART_PRESET || strcmp(f->key, "mode")) return NULL;
-    // A ProArt preset is identified by its high byte; the low one can carry a variant this program does not know.
-    for (const Choice *c = f->choices, *end = c + f->choice_count; c < end; c++) if (c->raw >> 8 == value >> 8) return c;
+    // A ProArt preset is identified by its high byte; the low one can carry a variant this program
+    // does not know.
+    for (const Choice *c = f->choices, *end = c + f->choice_count; c < end; c++)
+        if (c->raw >> 8 == value >> 8) return c;
     return NULL;
 }
 u16 display_scale(const Feature *f, ProductLine line, bool new_table, u16 max) {
     bool proart = line == LINE_PROART, mainstream = line == LINE_MAINSTREAM;
     switch (f->code) {
-    case VCP_SAT_RED: case VCP_SAT_YELLOW: case VCP_SAT_GREEN: case VCP_SAT_BLUE: return mainstream && max <= 10 ? 10 : 1;
+    case VCP_SAT_RED:
+    case VCP_SAT_YELLOW:
+    case VCP_SAT_GREEN:
+    case VCP_SAT_BLUE: return mainstream && max <= 10 ? 10 : 1;
     case VCP_SHARPNESS: return proart && max <= 10 ? 10 : 1;
     case VCP_OVERDRIVE: return (proart || mainstream || !new_table) && max <= 5 ? 20 : 1;
     case VCP_BLACK_SIGNAL: return proart && max > 0 && max < 100 ? 10 : 1;
@@ -529,10 +599,14 @@ u16 display_scale(const Feature *f, ProductLine line, bool new_table, u16 max) {
 // Monitors use both the standard numbers and ASUS's own.
 int orientation_degrees(u16 vcp_value) {
     switch (vcp_value & 0xFF) {
-    case 1: case 0xF1: return 0;
-    case 2: case 0xF3: return 90;
-    case 3: case 0xF2: return 180;
-    case 4: case 0xF0: return 270;
+    case 1:
+    case 0xF1: return 0;
+    case 2:
+    case 0xF3: return 90;
+    case 3:
+    case 0xF2: return 180;
+    case 4:
+    case 0xF0: return 270;
     default: return -1;
     }
 }

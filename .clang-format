@@ -3,6 +3,7 @@ BasedOnStyle: LLVM
 IndentWidth: 4
 ContinuationIndentWidth: 4
 ColumnLimit: 100
+BreakStringLiterals: false
 AllowShortFunctionsOnASingleLine: Empty
 AllowShortIfStatementsOnASingleLine: WithoutElse
 AllowShortLoopsOnASingleLine: false
@@ -18,8 +19,8 @@ MaxEmptyLinesToKeep: 1
 PenaltyBreakAssignment: 40
 PenaltyReturnTypeOnItsOwnLine: 1000
 ReflowComments: true
-SortIncludes: CaseSensitive
+SortIncludes: Never
 IncludeBlocks: Preserve
 SpaceAfterCStyleCast: false
 Cpp11BracedListStyle: true
-ForEachMacros: [JSON_EACH]
+ForEachMacros: [JSON_EACH, EACH_CHILD]

@@ -6,25 +6,29 @@
 #endif
 
 static const char FILE_NAME[] = "zenscreen.json";
-enum { DEFAULT_THRESHOLD = 20, MIN_THRESHOLD = 10, MAX_THRESHOLD = 60 };  // percent of battery
+enum { DEFAULT_THRESHOLD = 20, MIN_THRESHOLD = 10, MAX_THRESHOLD = 60 }; // percent of battery
 
-// ---------------------------------------------------------------- settings file
+// ---- settings file
 
 ZenConfig zen_config_load(void) {
     Arena t = {0};
     Fields f = fields_of(load_json(&t, FILE_NAME));
     ZenConfig c = {
         .battery_mode = field_bool_or(&f, "battery_mode", false),
-        .battery_threshold = (u8)field_int_or(&f, "battery_threshold", 0, UINT8_MAX, DEFAULT_THRESHOLD),
+        .battery_threshold = (u8)field_int_or(&f, "battery_threshold", 0, UINT8_MAX,
+                                              DEFAULT_THRESHOLD),
         .optimized_charging = field_bool_or(&f, "optimized_charging", false),
         .balanced_laptop_battery = field_bool_or(&f, "balanced_laptop_battery", false),
         .stop_pd_out = field_bool_or(&f, "stop_pd_out", false),
-        .stop_pd_out_threshold = (u8)field_int_or(&f, "stop_pd_out_threshold", 0, UINT8_MAX, DEFAULT_THRESHOLD),
+        .stop_pd_out_threshold = (u8)field_int_or(&f, "stop_pd_out_threshold", 0, UINT8_MAX,
+                                                  DEFAULT_THRESHOLD),
         .auto_dim = field_bool_or(&f, "auto_dim", false),
         .reduce_refresh_on_battery = field_bool_or(&f, "reduce_refresh_on_battery", false),
     };
     arena_release(&t);
-    return f.ok ? c : (ZenConfig){.battery_threshold = DEFAULT_THRESHOLD, .stop_pd_out_threshold = DEFAULT_THRESHOLD};
+    return f.ok ? c
+                : (ZenConfig){.battery_threshold = DEFAULT_THRESHOLD,
+                              .stop_pd_out_threshold = DEFAULT_THRESHOLD};
 }
 
 bool zen_config_save(const ZenConfig *c, Err *err) {
@@ -43,14 +47,16 @@ bool zen_config_save(const ZenConfig *c, Err *err) {
     return ok;
 }
 
-// ---------------------------------------------------------------- power of the computer
+// ---- power of the computer
 
 #ifdef _WIN32
 HostPower host_power(void) {
     SYSTEM_POWER_STATUS s;
     if (!GetSystemPowerStatus(&s)) return (HostPower){.on_ac = true};
-    bool known = s.BatteryLifePercent <= 100;  // 255 when there is no battery
-    return (HostPower){.on_ac = s.ACLineStatus == 1, .has_battery = known, .percent = known ? s.BatteryLifePercent : 0};
+    bool known = s.BatteryLifePercent <= 100; // 255 when there is no battery
+    return (HostPower){.on_ac = s.ACLineStatus == 1,
+                       .has_battery = known,
+                       .percent = known ? s.BatteryLifePercent : 0};
 }
 #else
 HostPower host_power(void) {
@@ -71,27 +77,42 @@ HostPower host_power(void) {
             mains_online |= parse_number(online, &value) && value == 1;
         } else if (str_starts(kind, "Battery") && !power.has_battery) {
             const char *charge = read_text(&t, path_join(&t, supply, "capacity"));
-            if (!charge || !parse_number(charge, &value) || value < 0 || value > UINT8_MAX) continue;
+            if (!charge || !parse_number(charge, &value) || value < 0 || value > UINT8_MAX)
+                continue;
             power.has_battery = true;
             power.percent = (u8)MIN(value, 100);
         }
     }
     arena_release(&t);
-    power.on_ac = !has_mains || mains_online;  // some systems do not list the mains; nothing is held back on those
+    power.on_ac =
+        !has_mains
+        || mains_online; // some systems do not list the mains; nothing is held back on those
     return power;
 }
 #endif
 
-// ---------------------------------------------------------------- battery care
+// ---- battery care
 
-typedef struct { ZenAction *at; size_t count; } Actions;
-static void act(Actions *a, ZenWhat what, u16 value) { a->at[a->count++] = (ZenAction){what, value}; }
+typedef struct {
+    ZenAction *at;
+    size_t count;
+} Actions;
+static void act(Actions *a, ZenWhat what, u16 value) {
+    a->at[a->count++] = (ZenAction){what, value};
+}
 
-static bool is_value(OptU16 o, u16 v) { return o.ok && o.v == v; }
-static bool at_most(OptU16 o, int limit) { return o.ok && o.v <= limit; }
+static bool is_value(OptU16 o, u16 v) {
+    return o.ok && o.v == v;
+}
+static bool at_most(OptU16 o, int limit) {
+    return o.ok && o.v <= limit;
+}
 
-// The power levels the monitor offers for USB-C input. The value is in the high byte; 0 turns the input off.
-typedef struct { u16 min, mid, max; } PowerLevels;  // mid is the lowest one from 0x0500
+// The power levels the monitor offers for USB-C input. The value is in the high byte; 0 turns the
+// input off.
+typedef struct {
+    u16 min, mid, max;
+} PowerLevels; // mid is the lowest one from 0x0500
 static PowerLevels power_levels(const u16 *values, size_t count) {
     PowerLevels p = {0};
     for (size_t i = 0; i < count; i++) {
@@ -105,26 +126,30 @@ static PowerLevels power_levels(const u16 *values, size_t count) {
 }
 
 // On a low battery the screen is held at half brightness.
-static void battery_mode_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in, OptU16 brightness, Actions *out) {
+static void battery_mode_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in,
+                              OptU16 brightness, Actions *out) {
     enum { DIM_LEVEL = 50 };
     bool charging = pd_in.ok && pd_in.v != 0;
-    bool low = c->battery_mode && !charging && at_most(battery, CLAMP(c->battery_threshold, MIN_THRESHOLD, MAX_THRESHOLD));
+    bool low = c->battery_mode && !charging
+               && at_most(battery, CLAMP(c->battery_threshold, MIN_THRESHOLD, MAX_THRESHOLD));
     if (low && !s->battery_mode_active) {
         s->battery_mode_active = true;
         if (brightness.ok && brightness.v > DIM_LEVEL) {
             s->saved_brightness = brightness;
             act(out, ZEN_BRIGHTNESS, DIM_LEVEL);
         }
-    } else if (!low && s->battery_mode_active && (!c->battery_mode || battery.ok)) {  // an unreadable battery changes nothing
+    } else if (!low && s->battery_mode_active
+               && (!c->battery_mode || battery.ok)) { // an unreadable battery changes nothing
         s->battery_mode_active = false;
         if (s->saved_brightness.ok) act(out, ZEN_BRIGHTNESS, s->saved_brightness.v);
         s->saved_brightness = (OptU16){0};
     }
 }
 
-// Stops charging at 81% and starts again at 70%, which is easier on the battery. Returns the power level now in effect.
-static OptU16 charging_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in, PowerLevels levels, bool balanced,
-                            Actions *out) {
+// Stops charging at 81% and starts again at 70%, which is easier on the battery. Returns the power
+// level now in effect.
+static OptU16 charging_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in,
+                            PowerLevels levels, bool balanced, Actions *out) {
     enum { PAUSE_FROM = 81, RESUME_AT = 70 };
     if (s->charging_paused && (!c->optimized_charging || at_most(battery, RESUME_AT))) {
         u16 restore = s->saved_pd_in.ok && s->saved_pd_in.v ? s->saved_pd_in.v : levels.max;
@@ -155,7 +180,10 @@ static u16 balanced_level(HostPower host, OptU16 battery, PowerLevels levels) {
 
 // Below the threshold the monitor stops powering other devices. It may start again 5% above it.
 static void pd_out_step(const ZenConfig *c, ZenState *s, OptU16 battery, Actions *out) {
-    if (!c->stop_pd_out) { s->pd_out_stopped = false; return; }
+    if (!c->stop_pd_out) {
+        s->pd_out_stopped = false;
+        return;
+    }
     if (!battery.ok) return;
     int threshold = CLAMP(c->stop_pd_out_threshold, MIN_THRESHOLD, MAX_THRESHOLD);
     if (battery.v <= threshold && !s->pd_out_stopped) {
@@ -166,8 +194,9 @@ static void pd_out_step(const ZenConfig *c, ZenState *s, OptU16 battery, Actions
     }
 }
 
-size_t zen_battery_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in, const u16 *pd_in_values, size_t pd_in_count,
-                        OptU16 brightness, HostPower host, ZenAction out[ZEN_MAX_ACTIONS]) {
+size_t zen_battery_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in,
+                        const u16 *pd_in_values, size_t pd_in_count, OptU16 brightness,
+                        HostPower host, ZenAction out[ZEN_MAX_ACTIONS]) {
     Actions actions = {.at = out};
     PowerLevels levels = power_levels(pd_in_values, pd_in_count);
     bool balanced = c->balanced_laptop_battery && pd_in_count;

@@ -21,10 +21,16 @@ static u8 *grow(u8 *ptr, size_t *cap, size_t needed) {
     }
     return ptr;
 }
-static u32 load32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
-static size_t align_up(size_t n, size_t to) { return (n + to - 1) / to * to; }
+static u32 load32(const u8 *p) {
+    u32 v;
+    memcpy(&v, p, 4);
+    return v;
+}
+static size_t align_up(size_t n, size_t to) {
+    return (n + to - 1) / to * to;
+}
 
-// ---------------------------------------------------------------- writing values
+// ---- writing values
 
 static u8 *extend(BusWriter *w, size_t align, size_t size) {
     size_t at = align_up(w->len, align);
@@ -33,8 +39,12 @@ static u8 *extend(BusWriter *w, size_t align, size_t size) {
     w->len = at + size;
     return w->ptr + at;
 }
-void put_u32(BusWriter *w, u32 v) { memcpy(extend(w, 4, 4), &v, 4); }
-void put_byte(BusWriter *w, u8 v) { *extend(w, 1, 1) = v; }
+void put_u32(BusWriter *w, u32 v) {
+    memcpy(extend(w, 4, 4), &v, 4);
+}
+void put_byte(BusWriter *w, u8 v) {
+    *extend(w, 1, 1) = v;
+}
 void put_text(BusWriter *w, const char *s) {
     size_t n = strlen(s);
     put_u32(w, (u32)n);
@@ -45,9 +55,12 @@ void put_signature(BusWriter *w, const char *s) {
     put_byte(w, (u8)n);
     memcpy(extend(w, 1, n + 1), s, n + 1);
 }
-void put_struct(BusWriter *w) { extend(w, 8, 0); }
+void put_struct(BusWriter *w) {
+    extend(w, 8, 0);
+}
 
-// An array starts with its length in bytes, which does not count the padding before the first element.
+// An array starts with its length in bytes, which does not count the padding before the first
+// element.
 BusArray put_array(BusWriter *w, int element_align) {
     put_u32(w, 0);
     size_t length_at = w->len - 4;
@@ -77,14 +90,20 @@ void put_entry_u32(BusWriter *w, const char *key, const char *signature, u32 v) 
     put_variant_u32(w, signature, v);
 }
 
-// ---------------------------------------------------------------- reading values
+// ---- reading values
 
 static size_t fixed_size(char type) {
     switch (type) {
     case 'y': return 1;
-    case 'n': case 'q': return 2;
-    case 'b': case 'i': case 'u': case 'h': return 4;
-    case 'x': case 't': case 'd': return 8;
+    case 'n':
+    case 'q': return 2;
+    case 'b':
+    case 'i':
+    case 'u':
+    case 'h': return 4;
+    case 'x':
+    case 't':
+    case 'd': return 8;
     default: return 0;
     }
 }
@@ -114,7 +133,8 @@ static size_t type_length(const char *s, int depth) {
 }
 
 static char next_type(BusReader *r) {
-    while (*r->signature == ')' || *r->signature == '}') r->signature++;
+    while (*r->signature == ')' || *r->signature == '}')
+        r->signature++;
     if (r->element && r->signature >= r->element_end) return 0;
     return *r->signature;
 }
@@ -177,12 +197,16 @@ BusReader read_array(BusReader *r) {
     size_t size = n ? load32(n) : 0;
     const u8 *first = n ? take(r, alignment(*r->signature), 0) : NULL;
     if (!first || !take(r, 1, size)) return items;
-    items = (BusReader){r->start, first, first + size, r->signature + element, r->signature, r->signature + element, true};
+    items = (BusReader){
+        r->start, first, first + size, r->signature + element, r->signature, r->signature + element,
+        true};
     r->signature += element;
     return items;
 }
 
-bool read_struct(BusReader *r) { return expect(r, "({") && take(r, 8, 0); }
+bool read_struct(BusReader *r) {
+    return expect(r, "({") && take(r, 8, 0);
+}
 
 BusReader read_variant(BusReader *r);
 
@@ -196,14 +220,15 @@ static void skip_value(BusReader *r) {
     } else if (type == 'v') {
         read_variant(r);
     } else if (type == '(' || type == '{') {
-        read_struct(r);                                               // its members come up next
+        read_struct(r); // its members come up next
     } else {
         read_text_value(r);
     }
 }
 
 bool read_item(BusReader *items) {
-    while (items->ok && next_type(items)) skip_value(items);
+    while (items->ok && next_type(items))
+        skip_value(items);
     if (!items->ok || items->at >= items->end) return false;
     items->signature = items->element;
     return true;
@@ -219,21 +244,35 @@ BusReader read_variant(BusReader *r) {
     }
     value = (BusReader){r->start, r->at, r->end, signature, NULL, NULL, r->ok};
     BusReader after = value;
-    static _Thread_local int depth;                                   // variants inside variants inside variants...
+    static _Thread_local int depth; // variants inside variants inside variants...
     if (++depth > 32) after.ok = false;
-    while (after.ok && next_type(&after)) skip_value(&after);
+    while (after.ok && next_type(&after))
+        skip_value(&after);
     depth--;
     r->at = after.at;
     r->ok = value.ok = after.ok;
     return value;
 }
 
-BusReader dbus_body(const DBusMessage *m) { return (BusReader){m->body, m->body, m->body + m->body_len, m->signature, NULL, NULL, true}; }
-bool reader_is(const BusReader *r, const char *signature) { return r->ok && str_eq(r->signature, signature); }
+BusReader dbus_body(const DBusMessage *m) {
+    return (BusReader){m->body, m->body, m->body + m->body_len, m->signature, NULL, NULL, true};
+}
+bool reader_is(const BusReader *r, const char *signature) {
+    return r->ok && str_eq(r->signature, signature);
+}
 
-// ---------------------------------------------------------------- messages out
+// ---- messages out
 
-enum { FIELD_PATH = 1, FIELD_INTERFACE, FIELD_MEMBER, FIELD_ERROR, FIELD_REPLY_TO, FIELD_DESTINATION, FIELD_SENDER, FIELD_SIGNATURE };
+enum {
+    FIELD_PATH = 1,
+    FIELD_INTERFACE,
+    FIELD_MEMBER,
+    FIELD_ERROR,
+    FIELD_REPLY_TO,
+    FIELD_DESTINATION,
+    FIELD_SENDER,
+    FIELD_SIGNATURE
+};
 enum { FLAG_NO_REPLY = 1, HEADER_FIXED = 12 };
 
 static void put_field(BusWriter *w, u8 code, const char *signature, const char *text) {
@@ -241,16 +280,20 @@ static void put_field(BusWriter *w, u8 code, const char *signature, const char *
     put_struct(w);
     put_byte(w, code);
     put_signature(w, signature);
-    if (*signature == 'g') put_signature(w, text);
-    else put_text(w, text);
+    if (*signature == 'g')
+        put_signature(w, text);
+    else
+        put_text(w, text);
 }
 
 static void begin(DBus *b, BusMessageKind kind, u8 flags) {
-    const u8 fixed[HEADER_FIXED + 4] = {'l', (u8)kind, flags, 1};     // lengths and serial are filled in by dbus_send
+    const u8 fixed[HEADER_FIXED + 4] = {'l', (u8)kind, flags,
+                                        1}; // lengths and serial are filled in by dbus_send
     b->out.len = b->header.len = 0;
     memcpy(extend(&b->header, 1, sizeof fixed), fixed, sizeof fixed);
 }
-void dbus_begin_call(DBus *b, const char *to, const char *path, const char *interface, const char *member, const char *signature) {
+void dbus_begin_call(DBus *b, const char *to, const char *path, const char *interface,
+                     const char *member, const char *signature) {
     begin(b, BUS_CALL, 0);
     put_field(&b->header, FIELD_PATH, "o", path);
     put_field(&b->header, FIELD_INTERFACE, "s", interface);
@@ -258,14 +301,16 @@ void dbus_begin_call(DBus *b, const char *to, const char *path, const char *inte
     put_field(&b->header, FIELD_DESTINATION, "s", to);
     put_field(&b->header, FIELD_SIGNATURE, "g", signature);
 }
-void dbus_begin_signal(DBus *b, const char *path, const char *interface, const char *member, const char *signature) {
+void dbus_begin_signal(DBus *b, const char *path, const char *interface, const char *member,
+                       const char *signature) {
     begin(b, BUS_SIGNAL, FLAG_NO_REPLY);
     put_field(&b->header, FIELD_PATH, "o", path);
     put_field(&b->header, FIELD_INTERFACE, "s", interface);
     put_field(&b->header, FIELD_MEMBER, "s", member);
     put_field(&b->header, FIELD_SIGNATURE, "g", signature);
 }
-static void begin_answer(DBus *b, BusMessageKind kind, const DBusMessage *to, const char *error, const char *signature) {
+static void begin_answer(DBus *b, BusMessageKind kind, const DBusMessage *to, const char *error,
+                         const char *signature) {
     begin(b, kind, FLAG_NO_REPLY);
     put_struct(&b->header);
     put_byte(&b->header, FIELD_REPLY_TO);
@@ -274,7 +319,9 @@ static void begin_answer(DBus *b, BusMessageKind kind, const DBusMessage *to, co
     put_field(&b->header, FIELD_DESTINATION, "s", to->sender);
     put_field(&b->header, FIELD_SIGNATURE, "g", signature);
 }
-void dbus_begin_reply(DBus *b, const DBusMessage *to, const char *signature) { begin_answer(b, BUS_RETURN, to, NULL, signature); }
+void dbus_begin_reply(DBus *b, const DBusMessage *to, const char *signature) {
+    begin_answer(b, BUS_RETURN, to, NULL, signature);
+}
 
 static bool send_bytes(DBus *b, const u8 *p, size_t len) {
     while (len && !b->failed) {
@@ -297,7 +344,9 @@ u32 dbus_send(DBus *b) {
     memcpy(b->header.ptr + 8, &b->serial, 4);
     memcpy(b->header.ptr + HEADER_FIXED, &fields, 4);
     extend(&b->header, 8, 0);
-    if (body) memcpy(extend(&b->header, 1, body), b->out.ptr, body);  // one write, so the bus wakes up once
+    if (body)
+        memcpy(extend(&b->header, 1, body), b->out.ptr,
+               body); // one write, so the bus wakes up once
     return send_bytes(b, b->header.ptr, b->header.len) ? b->serial : 0;
 }
 void dbus_reply_error(DBus *b, const DBusMessage *to, const char *name, const char *text) {
@@ -307,7 +356,7 @@ void dbus_reply_error(DBus *b, const DBusMessage *to, const char *name, const ch
     dbus_send(b);
 }
 
-// ---------------------------------------------------------------- messages in
+// ---- messages in
 
 static bool receive(DBus *b, size_t wanted, int timeout_ms) {
     if (b->failed) return false;
@@ -317,7 +366,8 @@ static bool receive(DBus *b, size_t wanted, int timeout_ms) {
         b->in_start = 0;
     }
     b->in = grow(b->in, &b->in_cap, b->in_end + MAX(wanted, (size_t)4096));
-    if (timeout_ms && poll(&(struct pollfd){.fd = b->fd, .events = POLLIN}, 1, timeout_ms) <= 0) return false;
+    if (timeout_ms && poll(&(struct pollfd){.fd = b->fd, .events = POLLIN}, 1, timeout_ms) <= 0)
+        return false;
     ssize_t n = recv(b->fd, b->in + b->in_end, b->in_cap - b->in_end, MSG_DONTWAIT);
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) b->failed = true;
     if (n <= 0) return false;
@@ -332,7 +382,8 @@ static size_t message_size(const u8 *p, size_t have) {
     return (size_t)(align_up(HEADER_FIXED + 4 + fields, 8) + body);
 }
 
-// Moves the next whole message from the input to b->current. Waits up to `timeout_ms` for more bytes.
+// Moves the next whole message from the input to b->current. Waits up to `timeout_ms` for more
+// bytes.
 static size_t read_raw(DBus *b, int timeout_ms) {
     for (size_t wanted = 0;;) {
         size_t have = b->in_end - b->in_start, size = message_size(b->in + b->in_start, have);
@@ -353,8 +404,17 @@ static size_t read_raw(DBus *b, int timeout_ms) {
 
 static bool parse(const u8 *p, size_t size, DBusMessage *m) {
     size_t fields = load32(p + HEADER_FIXED), body = align_up(HEADER_FIXED + 4 + fields, 8);
-    *m = (DBusMessage){.kind = (BusMessageKind)p[1], .wants_reply = p[1] == BUS_CALL && !(p[2] & FLAG_NO_REPLY), .serial = load32(p + 8),
-                       .path = "", .interface = "", .member = "", .error = "", .sender = "", .signature = "", .body = p + body, .body_len = size - body};
+    *m = (DBusMessage){.kind = (BusMessageKind)p[1],
+                       .wants_reply = p[1] == BUS_CALL && !(p[2] & FLAG_NO_REPLY),
+                       .serial = load32(p + 8),
+                       .path = "",
+                       .interface = "",
+                       .member = "",
+                       .error = "",
+                       .sender = "",
+                       .signature = "",
+                       .body = p + body,
+                       .body_len = size - body};
     BusReader r = {p, p + HEADER_FIXED, p + body, "a(yv)", NULL, NULL, true};
     BusReader list = read_array(&r);
     while (read_item(&list)) {
@@ -374,7 +434,7 @@ static bool parse(const u8 *p, size_t size, DBusMessage *m) {
         if (!value.ok) return false;
     }
     if (!list.ok) return false;
-    for (const char *s = m->signature; *s;) {                         // so that readers may trust it
+    for (const char *s = m->signature; *s;) { // so that readers may trust it
         size_t n = type_length(s, 0);
         if (!n) return false;
         s += n;
@@ -394,7 +454,7 @@ bool dbus_next(DBus *b, DBusMessage *m) {
             size = b->fd >= 0 ? read_raw(b, 0) : 0;
         }
         if (!size) return false;
-        if (parse(b->current, size, m)) return true;                  // a message that makes no sense is dropped
+        if (parse(b->current, size, m)) return true; // a message that makes no sense is dropped
     }
 }
 
@@ -426,7 +486,7 @@ bool dbus_call(DBus *b, int timeout_ms, DBusMessage *answer, Err *err) {
     return fail(err, "The D-Bus connection is closed");
 }
 
-// ---------------------------------------------------------------- connecting
+// ---- connecting
 
 static bool connect_to(DBus *b, const char *name, bool abstract) {
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -442,7 +502,11 @@ static bool connect_to(DBus *b, const char *name, bool abstract) {
     return false;
 }
 
-static int hex_value(int c) { return is_digit(c) ? c - '0' : to_lower(c) >= 'a' && to_lower(c) <= 'f' ? to_lower(c) - 'a' + 10 : -1; }
+static int hex_value(int c) {
+    return is_digit(c)                                ? c - '0'
+           : to_lower(c) >= 'a' && to_lower(c) <= 'f' ? to_lower(c) - 'a' + 10
+                                                      : -1;
+}
 char *percent_decode(Arena *a, const char *s) {
     Buf out = {.arena = a};
     for (; *s; s++) {
@@ -457,7 +521,8 @@ char *percent_decode(Arena *a, const char *s) {
     return buf_str(&out);
 }
 
-// Addresses read "unix:path=/run/user/1000/bus,guid=..." with odd characters as %xx, and several are parted by semicolons.
+// Addresses read "unix:path=/run/user/1000/bus,guid=..." with odd characters as %xx, and several
+// are parted by semicolons.
 static bool connect_address(DBus *b, const char *address) {
     Arena a = {0};
     StrList list = str_split(&a, address, ';');
@@ -475,22 +540,27 @@ static bool connect_address(DBus *b, const char *address) {
     return ok;
 }
 
-// The bus knows who we are from the socket itself; we only have to name our user id, in hex of its decimal digits.
+// The bus knows who we are from the socket itself; we only have to name our user id, in hex of its
+// decimal digits.
 static bool sign_in(DBus *b, Err *err) {
     char uid[16], hello[64] = "";
     snprintf(uid, sizeof uid, "%u", (unsigned)getuid());
     int len = 1 + snprintf(hello + 1, sizeof hello - 1, "AUTH EXTERNAL ");
-    for (const char *d = uid; *d; d++) len += snprintf(hello + len, sizeof hello - (size_t)len, "%02x", *d);
+    for (const char *d = uid; *d; d++)
+        len += snprintf(hello + len, sizeof hello - (size_t)len, "%02x", *d);
     len += snprintf(hello + len, sizeof hello - (size_t)len, "\r\n");
-    if (!send_bytes(b, (const u8 *)hello, (size_t)len)) return fail(err, "The D-Bus connection is closed");
+    if (!send_bytes(b, (const u8 *)hello, (size_t)len))
+        return fail(err, "The D-Bus connection is closed");
     while (!b->in_end || !memchr(b->in, '\n', b->in_end)) {
         if (!receive(b, 1, SIGN_IN_TIMEOUT_MS)) return fail(err, "The D-Bus daemon did not answer");
     }
     if (b->in_end < 2 || memcmp(b->in, "OK", 2)) return fail(err, "The D-Bus daemon refused us");
     b->in_end = 0;
-    if (!send_bytes(b, (const u8 *)"BEGIN\r\n", 7)) return fail(err, "The D-Bus connection is closed");
+    if (!send_bytes(b, (const u8 *)"BEGIN\r\n", 7))
+        return fail(err, "The D-Bus connection is closed");
     DBusMessage answer;
-    dbus_begin_call(b, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "");
+    dbus_begin_call(b, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "Hello", "");
     if (!dbus_call(b, SIGN_IN_TIMEOUT_MS, &answer, err)) return false;
     BusReader r = dbus_body(&answer);
     copy_text(b->name, sizeof b->name, read_text_value(&r));
@@ -499,8 +569,9 @@ static bool sign_in(DBus *b, Err *err) {
 
 static bool open_bus(DBus *b, const char *address, const char *fallback, Err *err) {
     *b = (DBus){.fd = -1};
-    if (!(address && connect_address(b, address)) && !(fallback && connect_to(b, fallback, false))) return fail(err, "No D-Bus daemon");
-    struct timeval limit = {.tv_sec = 2};                             // a stuck bus must not freeze the window for ever
+    if (!(address && connect_address(b, address)) && !(fallback && connect_to(b, fallback, false)))
+        return fail(err, "No D-Bus daemon");
+    struct timeval limit = {.tv_sec = 2}; // a stuck bus must not freeze the window for ever
     setsockopt(b->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     if (sign_in(b, err)) return true;
     dbus_close(b);
@@ -509,13 +580,15 @@ static bool open_bus(DBus *b, const char *address, const char *fallback, Err *er
 bool dbus_open_session(DBus *b, Err *err) {
     Arena a = {0};
     const char *runtime = env_get(&a, "XDG_RUNTIME_DIR");
-    bool ok = open_bus(b, env_get(&a, "DBUS_SESSION_BUS_ADDRESS"), runtime ? path_join(&a, runtime, "bus") : NULL, err);
+    bool ok = open_bus(b, env_get(&a, "DBUS_SESSION_BUS_ADDRESS"),
+                       runtime ? path_join(&a, runtime, "bus") : NULL, err);
     arena_release(&a);
     return ok;
 }
 bool dbus_open_system(DBus *b, Err *err) {
     Arena a = {0};
-    bool ok = open_bus(b, env_get(&a, "DBUS_SYSTEM_BUS_ADDRESS"), "/run/dbus/system_bus_socket", err);
+    bool ok = open_bus(b, env_get(&a, "DBUS_SYSTEM_BUS_ADDRESS"), "/run/dbus/system_bus_socket",
+                       err);
     arena_release(&a);
     return ok;
 }
@@ -531,18 +604,24 @@ void dbus_close(DBus *b) {
 }
 
 void dbus_watch(DBus *b, const char *rule) {
-    dbus_begin_call(b, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s");
+    dbus_begin_call(b, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "AddMatch", "s");
     put_text(&b->out, rule);
     dbus_send(b);
 }
 
 void dbus_watch_owner(DBus *b, const char *name) {
     char rule[256];
-    snprintf(rule, sizeof rule, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='%s'", name);
+    snprintf(
+        rule, sizeof rule,
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='%s'",
+        name);
     dbus_watch(b, rule);
 }
 const char *dbus_new_owner(const DBusMessage *m, const char *name) {
-    if (m->kind != BUS_SIGNAL || !str_eq(m->member, "NameOwnerChanged") || !str_eq(m->sender, "org.freedesktop.DBus")) return NULL;
+    if (m->kind != BUS_SIGNAL || !str_eq(m->member, "NameOwnerChanged")
+        || !str_eq(m->sender, "org.freedesktop.DBus"))
+        return NULL;
     BusReader r = dbus_body(m);
     bool ours = str_eq(read_text_value(&r), name);
     read_text_value(&r);

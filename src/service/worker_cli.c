@@ -3,12 +3,17 @@
 #include "worker.h"
 
 static const char *const CLI_COMMANDS[] = {
-    [CLI_LIST] = "list", [CLI_STATUS] = "status", [CLI_GET] = "get", [CLI_SET] = "set", [CLI_APPLY_PROFILE] = "apply_profile",
+    [CLI_LIST] = "list",
+    [CLI_STATUS] = "status",
+    [CLI_GET] = "get",
+    [CLI_SET] = "set",
+    [CLI_APPLY_PROFILE] = "apply_profile",
 };
 
 bool cli_request_parse(const Json *j, CliRequest *out, Err *err) {
     Fields f = fields_of(j);
-    *out = (CliRequest){.kind = (CliKind)field_choice(&f, "cmd", CLI_COMMANDS, COUNT(CLI_COMMANDS))};
+    *out = (CliRequest){
+        .kind = (CliKind)field_choice(&f, "cmd", CLI_COMMANDS, COUNT(CLI_COMMANDS))};
     if (!f.ok) return fail(err, "unknown command");
     if (out->kind == CLI_LIST) return true;
     out->display = field_optional_str(&f, "display");
@@ -22,7 +27,7 @@ bool cli_request_parse(const Json *j, CliRequest *out, Err *err) {
     return f.ok || fail(err, "missing or wrong field");
 }
 
-// ---------------------------------------------------------------- answers
+// ---- answers
 
 Json *cli_error(Arena *a, const char *text) {
     Json *reply = json_object(a);
@@ -38,8 +43,12 @@ static Json *answer(Arena *a, const char *name, Json *list) {
     return reply;
 }
 
-static void set_text(Arena *a, Json *object, const char *key, const char *value) { json_set(object, key, json_new_str(a, value)); }
-static void set_optional(Arena *a, Json *object, const char *key, const char *value) { if (value) set_text(a, object, key, value); }
+static void set_text(Arena *a, Json *object, const char *key, const char *value) {
+    json_set(object, key, json_new_str(a, value));
+}
+static void set_optional(Arena *a, Json *object, const char *key, const char *value) {
+    if (value) set_text(a, object, key, value);
+}
 
 static Json *new_item(Arena *a, const Monitor *m, const char *text) {
     Json *item = json_object(a);
@@ -49,7 +58,8 @@ static Json *new_item(Arena *a, const Monitor *m, const char *text) {
     return item;
 }
 
-static Json *feature_item(Arena *a, const Monitor *m, const Feature *f, const char *text, bool with_group) {
+static Json *feature_item(Arena *a, const Monitor *m, const Feature *f, const char *text,
+                          bool with_group) {
     Json *item = new_item(a, m, text);
     set_text(a, item, "key", f->key);
     set_text(a, item, "label", f->label);
@@ -68,7 +78,7 @@ static Json *reading_item(Arena *a, const Monitor *m, const Feature *f, const Re
     return item;
 }
 
-// ---------------------------------------------------------------- commands
+// ---- commands
 
 static Json *list_monitors(Worker *w, Arena *a) {
     Json *list = json_array(a);
@@ -142,7 +152,8 @@ static Json *apply_profile(Worker *w, Arena *a, size_t index, const Profile *p, 
     return item;
 }
 
-static Json *run_on(Worker *w, Arena *a, size_t index, const CliRequest *r, const Profile *profile, Err *err) {
+static Json *run_on(Worker *w, Arena *a, size_t index, const CliRequest *r, const Profile *profile,
+                    Err *err) {
     switch (r->kind) {
     case CLI_STATUS: return monitor_status(worker_monitor(w, index), a, r->all);
     case CLI_GET: return get_feature(w, a, index, r, err);
@@ -157,12 +168,14 @@ Json *worker_cli(Worker *w, Arena *a, const CliRequest *r) {
     if (r->kind == CLI_LIST) return list_monitors(w, a);
     Err err;
     Profile profile = {0};
-    if (r->kind == CLI_APPLY_PROFILE && !profile_load(a, r->name, &profile, &err)) return cli_error(a, err.msg);
+    if (r->kind == CLI_APPLY_PROFILE && !profile_load(a, r->name, &profile, &err))
+        return cli_error(a, err.msg);
     size_t *picked, count;
-    if (!monitors_select(a, w->found, w->monitor_count, r->display, &picked, &count, &err)) return cli_error(a, err.msg);
+    if (!monitors_select(a, w->found, w->monitor_count, r->display, &picked, &count, &err))
+        return cli_error(a, err.msg);
     Json *list = json_array(a);
     for (size_t i = 0; i < count; i++) {
-        if (picked[i] >= w->monitor_count) continue;  // a write can lead to a new list of monitors
+        if (picked[i] >= w->monitor_count) continue; // a write can lead to a new list of monitors
         Json *item = run_on(w, a, picked[i], r, &profile, &err);
         if (!item) return cli_error(a, err.msg);
         json_add(list, item);

@@ -6,6 +6,7 @@
 #   make tests           only build the tests, to run them elsewhere
 #   make install         copy the programs, menu entry, icon, udev rule and licence under $(DESTDIR)$(PREFIX)
 #   make version         print the version, which is written in src/version.h
+#   make format         lay the code out as .clang-format says (needs clang-format)
 #   make DEBUG=1         no optimisation, with the address and undefined-behaviour checkers
 
 OS         ?= linux
@@ -97,6 +98,13 @@ check: tests $(PROGRAMS)
 	python3 tests/repo_hygiene.py $(RUN) $(BUILD)/asusdisplay$(EXE)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $(RUN) $$t; done
 
+# The layout of the code is .clang-format's business, so nobody has to discuss it.
+SOURCES := $(shell git ls-files 'src/*.c' 'src/*.h' 'tests/*.c' 2>/dev/null)
+format:
+	@clang-format -i $(SOURCES)
+format-check:
+	@clang-format --dry-run -Werror $(SOURCES)
+
 install: all
 	install -Dm755 $(BUILD)/asusdisplay $(DESTDIR)$(PREFIX)/bin/asusdisplay
 	install -Dm755 $(BUILD)/asusdisplay-gui $(DESTDIR)$(PREFIX)/bin/asusdisplay-gui
@@ -113,5 +121,5 @@ clean:
 	rm -rf build
 
 -include $(LIB_OBJ:.o=.d) $(CLI_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(BUILD)/src/app/main.d $(patsubst tests/%.c,$(BUILD)/tests/%.d,$(TESTS))
-.PHONY: all tests check install version clean
+.PHONY: all tests check format format-check install version clean
 .SECONDARY:

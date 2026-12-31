@@ -16,7 +16,7 @@
 
 enum { CONNECT_LIMIT_MS = 150, WRITE_LIMIT_MS = 2000, ACCEPT_QUEUE = 128 };
 
-// ---------------------------------------------------------------- daemon.addr
+// ---- daemon.addr
 
 static bool parse_port(const char *text, u16 *out) {
     u32 port = 0;
@@ -54,11 +54,13 @@ static bool parse_address(const char *text, size_t len, Endpoint *out) {
 
 static size_t word_length(const char *s) {
     size_t n = 0;
-    while (s[n] && !is_space((u8)s[n])) n++;
+    while (s[n] && !is_space((u8)s[n]))
+        n++;
     return n;
 }
 static const char *skip_spaces(const char *s) {
-    while (is_space((u8)*s)) s++;
+    while (is_space((u8)*s))
+        s++;
     return s;
 }
 
@@ -68,7 +70,8 @@ bool endpoint_parse(const char *text, Endpoint *out) {
     size_t address_len = word_length(address);
     const char *token = skip_spaces(address + address_len);
     size_t token_len = word_length(token);
-    if (!address_len || token_len >= sizeof out->token || !parse_address(address, address_len, out)) return false;
+    if (!address_len || token_len >= sizeof out->token || !parse_address(address, address_len, out))
+        return false;
     memcpy(out->token, token, token_len);
     return true;
 }
@@ -82,7 +85,8 @@ bool endpoint_read(Endpoint *out) {
 bool endpoint_write(u16 port, const char *token, Err *err) {
     if (str_empty(token)) return fail(err, "no token to protect the local connection");
     Arena t = {0};
-    char *path = config_path(&t, "daemon.addr"), *text = str_fmt(&t, "127.0.0.1:%u %s\n", port, token);
+    char *path = config_path(&t, "daemon.addr"),
+         *text = str_fmt(&t, "127.0.0.1:%u %s\n", port, token);
     bool ok = write_atomic(path, text, strlen(text), true, err) || fail_context(err, "%s", path);
     arena_release(&t);
     return ok;
@@ -93,21 +97,24 @@ void endpoint_remove(void) {
     arena_release(&t);
 }
 
-// ---------------------------------------------------------------- token
+// ---- token
 
 bool token_make(char out[33]) {
     u8 random[16];
     out[0] = 0;
     if (!random_bytes(random, sizeof random)) return false;
-    for (size_t i = 0; i < sizeof random; i++) snprintf(out + 2 * i, 3, "%02x", random[i]);
+    for (size_t i = 0; i < sizeof random; i++)
+        snprintf(out + 2 * i, 3, "%02x", random[i]);
     return true;
 }
 
-// Takes the same time wherever the first wrong character is, so the token cannot be guessed piece by piece.
+// Takes the same time wherever the first wrong character is, so the token cannot be guessed piece
+// by piece.
 static bool same_token(const char *given, size_t given_len, const char *expected) {
     if (given_len != strlen(expected)) return false;
     u8 difference = 0;
-    for (size_t i = 0; i < given_len; i++) difference |= (u8)(given[i] ^ expected[i]);
+    for (size_t i = 0; i < given_len; i++)
+        difference |= (u8)(given[i] ^ expected[i]);
     return difference == 0;
 }
 const char *auth_strip(const char *line, const char *token) {
@@ -115,11 +122,12 @@ const char *auth_strip(const char *line, const char *token) {
     if (!token) return line;
     if (!str_starts(line, "AUTH ")) return NULL;
     const char *given = line + 5, *space = strchr(given, ' ');
-    if (!space || is_blank(space) || !same_token(given, (size_t)(space - given), token)) return NULL;
+    if (!space || is_blank(space) || !same_token(given, (size_t)(space - given), token))
+        return NULL;
     return skip_spaces(space);
 }
 
-// ---------------------------------------------------------------- sockets
+// ---- sockets
 
 #ifdef _WIN32
 bool net_start(void) {
@@ -132,29 +140,50 @@ bool net_start(void) {
     mutex_unlock(&lock);
     return ok;
 }
-void socket_close(Socket s) { closesocket(s); }
-static Socket new_socket(int family) {
-    return WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+void socket_close(Socket s) {
+    closesocket(s);
 }
-static bool set_nonblocking(Socket s) { return ioctlsocket(s, (long)FIONBIO, &(u_long){1}) == 0; }
-static bool must_wait(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
+static Socket new_socket(int family) {
+    return WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0,
+                      WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+}
+static bool set_nonblocking(Socket s) {
+    return ioctlsocket(s, (long)FIONBIO, &(u_long){1}) == 0;
+}
+static bool must_wait(void) {
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+}
 static bool listener_closed(void) {
     int code = WSAGetLastError();
-    return code == WSAENOTSOCK || code == WSAEINVAL || code == WSAEINTR || code == WSANOTINITIALISED;
+    return code == WSAENOTSOCK || code == WSAEINVAL || code == WSAEINTR
+           || code == WSANOTINITIALISED;
 }
 #define poll WSAPoll
 enum { SEND_FLAGS = 0 };
 #else
-bool net_start(void) { return true; }
-void socket_close(Socket s) { close(s); }
-static Socket new_socket(int family) { return socket(family, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP); }
-static bool set_nonblocking(Socket s) { return fcntl(s, F_SETFL, O_NONBLOCK) == 0 && fcntl(s, F_SETFD, FD_CLOEXEC) == 0; }
-static bool must_wait(void) { return errno == EAGAIN || errno == EINPROGRESS || errno == EINTR; }
-static bool listener_closed(void) { return errno == EBADF || errno == EINVAL || errno == ENOTSOCK; }
+bool net_start(void) {
+    return true;
+}
+void socket_close(Socket s) {
+    close(s);
+}
+static Socket new_socket(int family) {
+    return socket(family, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+}
+static bool set_nonblocking(Socket s) {
+    return fcntl(s, F_SETFL, O_NONBLOCK) == 0 && fcntl(s, F_SETFD, FD_CLOEXEC) == 0;
+}
+static bool must_wait(void) {
+    return errno == EAGAIN || errno == EINPROGRESS || errno == EINTR;
+}
+static bool listener_closed(void) {
+    return errno == EBADF || errno == EINVAL || errno == ENOTSOCK;
+}
 enum { SEND_FLAGS = MSG_NOSIGNAL };
 #endif
 
-// Every wait counts towards one deadline, so a peer that sends a byte now and then cannot hold us longer.
+// Every wait counts towards one deadline, so a peer that sends a byte now and then cannot hold us
+// longer.
 static bool wait_ready(Socket s, short events, u64 deadline) {
     for (;;) {
         u64 now = now_ms();
@@ -180,7 +209,8 @@ char *socket_read_line(Arena *a, Socket s, u32 timeout_ms) {
         if (line.len > IPC_MAX_LINE || (!complete && now_ms() >= deadline)) return NULL;
     }
     if (!line.len || !utf8_valid(&(Bytes){(u8 *)buf_str(&line), line.len})) return NULL;
-    while (line.len && is_space((u8)line.ptr[line.len - 1])) line.len--;
+    while (line.len && is_space((u8)line.ptr[line.len - 1]))
+        line.len--;
     return buf_str(&line);
 }
 
@@ -197,16 +227,20 @@ bool socket_write(Socket s, const void *data, size_t len) {
 }
 
 Socket ipc_connect(const Endpoint *e, u32 timeout_ms) {
-    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(e->port), .sin_addr.s_addr = htonl(e->ipv4)};
-    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(e->port), .sin6_addr = IN6ADDR_LOOPBACK_INIT};
-    const struct sockaddr *address = e->v6 ? (const struct sockaddr *)&v6 : (const struct sockaddr *)&v4;
+    struct sockaddr_in v4 = {
+        .sin_family = AF_INET, .sin_port = htons(e->port), .sin_addr.s_addr = htonl(e->ipv4)};
+    struct sockaddr_in6 v6 = {
+        .sin6_family = AF_INET6, .sin6_port = htons(e->port), .sin6_addr = IN6ADDR_LOOPBACK_INIT};
+    const struct sockaddr *address = e->v6 ? (const struct sockaddr *)&v6
+                                           : (const struct sockaddr *)&v4;
     Socket s = net_start() ? new_socket(address->sa_family) : NO_SOCKET;
     if (s == NO_SOCKET) return NO_SOCKET;
     bool connected = set_nonblocking(s) && connect(s, address, e->v6 ? sizeof v6 : sizeof v4) == 0;
     if (!connected && must_wait() && wait_ready(s, POLLOUT, now_ms() + timeout_ms)) {
         int problem = 0;
         socklen_t size = sizeof problem;
-        connected = getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&problem, &size) == 0 && problem == 0;
+        connected = getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&problem, &size) == 0
+                    && problem == 0;
     }
     if (connected) return s;
     socket_close(s);
@@ -233,12 +267,14 @@ Socket ipc_accept(Socket listener) {
         if (s != NO_SOCKET) {
             if (set_nonblocking(s)) return s;
             socket_close(s);
-        } else if (listener_closed()) return NO_SOCKET;
-        else if (!must_wait()) sleep_ms(50);  // out of file handles, or the caller hung up already: try again
+        } else if (listener_closed())
+            return NO_SOCKET;
+        else if (!must_wait())
+            sleep_ms(50); // out of file handles, or the caller hung up already: try again
     }
 }
 
-// ---------------------------------------------------------------- talking to the running app
+// ---- talking to the running app
 
 char *ipc_send_line(Arena *a, const char *line, u32 timeout_ms) {
     Endpoint e;
@@ -246,7 +282,8 @@ char *ipc_send_line(Arena *a, const char *line, u32 timeout_ms) {
     Socket s = ipc_connect(&e, CONNECT_LIMIT_MS);
     if (s == NO_SOCKET) return NULL;
     char *message = *e.token ? str_fmt(a, "AUTH %s %s\n", e.token, line) : str_fmt(a, "%s\n", line);
-    char *reply = socket_write(s, message, strlen(message)) ? socket_read_line(a, s, timeout_ms) : NULL;
+    char *reply = socket_write(s, message, strlen(message)) ? socket_read_line(a, s, timeout_ms)
+                                                            : NULL;
     socket_close(s);
     return reply;
 }
