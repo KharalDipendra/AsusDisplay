@@ -64,3 +64,9 @@ void arena_reset(Arena *a) {
 void arena_release(Arena *a) {
     arena_rewind(a, (ArenaMark){0});
 }
+
+void arena_move(Arena *to, Arena *from) {
+    arena_release(to);
+    *to = *from;
+    *from = (Arena){0};
+}

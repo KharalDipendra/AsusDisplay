@@ -32,20 +32,12 @@ void thread_detach(Thread t) {
     pthread_detach(t);
 }
 
-void mutex_init(Mutex *m) {
-    pthread_mutex_init(m, NULL);
-}
-
 void mutex_lock(Mutex *m) {
     pthread_mutex_lock(m);
 }
 
 void mutex_unlock(Mutex *m) {
     pthread_mutex_unlock(m);
-}
-
-void cond_init(Cond *c) {
-    pthread_cond_init(c, NULL);
 }
 
 void cond_signal(Cond *c) {

@@ -33,18 +33,17 @@ Json *dial_info_json(Arena *a, const Hid *h, const DialInfo *info);
 
 // ---- input
 
-// What the person wants. The numbers are those the monitor's on-screen menu understands
-// (VCP_OSD_OPERATE), so an action can be sent on as it is. Turning the ring is right or left.
+// What the person wants. Turning the ring is right or left.
 typedef enum {
-    DIAL_CLOSE = 0,
-    DIAL_UP = 2,
-    DIAL_DOWN = 3,
-    DIAL_RIGHT = 4,
-    DIAL_LEFT = 5,
-    DIAL_ENTER = 6,
-    DIAL_INPUT = 8,
-    DIAL_SHORTCUT_1 = 10,
-    DIAL_SHORTCUT_2 = 11,
+    DIAL_UP,
+    DIAL_DOWN,
+    DIAL_RIGHT,
+    DIAL_LEFT,
+    DIAL_ENTER,
+    DIAL_CLOSE,
+    DIAL_INPUT,
+    DIAL_SHORTCUT_1,
+    DIAL_SHORTCUT_2,
 } DialAction;
 
 // One input report can hold several actions. Returns how many; 0 for a report that is not input.

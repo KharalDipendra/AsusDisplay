@@ -19,13 +19,5 @@ LocalTime local_time(void) {
     time_t now = time(NULL);
     struct tm t;
     localtime_r(&now, &t);
-    return (LocalTime){
-        .year = t.tm_year + 1900,
-        .month = t.tm_mon + 1,
-        .day = t.tm_mday,
-        .hour = t.tm_hour,
-        .minute = t.tm_min,
-        .second = t.tm_sec,
-        .weekday = t.tm_wday,
-    };
+    return (LocalTime){t.tm_hour, t.tm_min};
 }

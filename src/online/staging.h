@@ -6,6 +6,7 @@
 
 // Returns the path of the new folder, or NULL.
 char *stage_make(Arena *a, Err *err);
+// With everything in it.
 void stage_remove(const char *folder);
 
 // ---- what each system does for it (staging_linux.c, staging_windows.c)

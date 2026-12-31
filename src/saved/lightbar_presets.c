@@ -6,62 +6,33 @@
 
 static const char FILE_NAME[] = "lightbar_presets.json";
 
+// clang-format off
+static const LightbarPreset DEFAULTS[] = {
+    {"Reading", {.front_on = true, .brightness = 80, .kelvin = 4500,
+                 .rgb_on = false, .glow = GLOW_STATIC}},
+    {"Gaming",  {.front_on = true, .brightness = 60, .kelvin = 5500,
+                 .rgb_on = true, .glow = GLOW_CYCLE, .r = 235, .g = 111, .b = 146}},
+    {"Night",   {.front_on = true, .brightness = 30, .kelvin = 3000,
+                 .rgb_on = true, .glow = GLOW_STATIC, .r = 196, .g = 167, .b = 231}},
+    {"Movie",   {.front_on = true, .brightness = 40, .kelvin = 3500,
+                 .rgb_on = true, .glow = GLOW_BREATH, .r = 49, .g = 116, .b = 143}},
+    {"Music",   {.front_on = false, .brightness = 50, .kelvin = 4500,
+                 .rgb_on = true, .glow = GLOW_RAINBOW, .r = 156, .g = 207, .b = 216}},
+    {"User 1",  {.front_on = true, .brightness = 70, .kelvin = 4600,
+                 .rgb_on = false, .glow = GLOW_STATIC, .r = 255, .g = 255, .b = 255}},
+    {"User 2",  {.front_on = true, .brightness = 70, .kelvin = 5000,
+                 .rgb_on = true, .glow = GLOW_STATIC, .r = 246, .g = 193, .b = 119}},
+};
+// clang-format on
+
+LightbarPresets lightbar_presets_copy(Arena *a, const LightbarPresets *presets) {
+    LightbarPresets copy = {NEW_ARRAY(a, LightbarPreset, presets->count), presets->count};
+    for (size_t i = 0; i < presets->count; i++)
+        copy.at[i] = (LightbarPreset){str_dup(a, presets->at[i].name), presets->at[i].zones};
+    return copy;
+}
+
 LightbarPresets lightbar_default_presets(Arena *a) {
-    static const LightbarPreset DEFAULTS[] = {
-        {"Reading", {.front_on = true, .brightness = 80, .kelvin = 4500, .effect = EFFECT_STATIC}},
-        {"Gaming",
-         {.front_on = true,
-          .brightness = 60,
-          .kelvin = 5500,
-          .rgb_on = true,
-          .effect = EFFECT_CYCLE,
-          .r = 235,
-          .g = 111,
-          .b = 146}},
-        {"Night",
-         {.front_on = true,
-          .brightness = 30,
-          .kelvin = 3000,
-          .rgb_on = true,
-          .effect = EFFECT_STATIC,
-          .r = 196,
-          .g = 167,
-          .b = 231}},
-        {"Movie",
-         {.front_on = true,
-          .brightness = 40,
-          .kelvin = 3500,
-          .rgb_on = true,
-          .effect = EFFECT_BREATH,
-          .r = 49,
-          .g = 116,
-          .b = 143}},
-        {"Music",
-         {.brightness = 50,
-          .kelvin = 4500,
-          .rgb_on = true,
-          .effect = EFFECT_RAINBOW,
-          .r = 156,
-          .g = 207,
-          .b = 216}},
-        {"User 1",
-         {.front_on = true,
-          .brightness = 70,
-          .kelvin = 4600,
-          .effect = EFFECT_STATIC,
-          .r = 255,
-          .g = 255,
-          .b = 255}},
-        {"User 2",
-         {.front_on = true,
-          .brightness = 70,
-          .kelvin = 5000,
-          .rgb_on = true,
-          .effect = EFFECT_STATIC,
-          .r = 246,
-          .g = 193,
-          .b = 119}},
-    };
     LightbarPresets p = {NEW_ARRAY(a, LightbarPreset, COUNT(DEFAULTS)), COUNT(DEFAULTS)};
     memcpy(p.at, DEFAULTS, sizeof DEFAULTS);
     return p;
@@ -97,33 +68,21 @@ static Json *presets_json(Arena *a, const LightbarPresets *p) {
     return list;
 }
 
-// The whole file, serial number to presets. Empty when any preset in it is damaged.
-static Json *read_presets_file(Arena *a) {
-    const Json *file = load_json(a, FILE_NAME);
-    Json *clean = json_object(a);
-    if (!json_is(file, JSON_OBJECT)) return clean;
-    JSON_EACH (item, file) {
-        LightbarPresets p;
-        if (!read_presets(a, item, &p)) return json_object(a);
-        json_set(clean, item->key, presets_json(a, &p));
-    }
-    return clean;
-}
-
 static const char *presets_key(const char *serial) {
     return is_blank(serial) ? "default" : serial;
 }
 
 LightbarPresets lightbar_presets_load(Arena *a, const char *serial) {
     LightbarPresets p;
-    const Json *saved = json_get(read_presets_file(a), presets_key(serial));
+    const Json *saved = json_get(load_json(a, FILE_NAME), presets_key(serial));
     if (read_presets(a, saved, &p) && p.count) return p;
     return lightbar_default_presets(a);
 }
 
 bool lightbar_presets_save(const char *serial, const LightbarPresets *presets, Err *err) {
     Arena t = {0};
-    Json *file = read_presets_file(&t);
+    Json *file = load_json(&t, FILE_NAME);
+    if (!json_is(file, JSON_OBJECT)) file = json_object(&t);
     json_set(file, presets_key(serial), presets_json(&t, presets));
     json_sort(file);
     bool ok = save_json(FILE_NAME, file, err);

@@ -30,6 +30,7 @@ struct Ddc {
     HANDLE timer;
     u64 spacing_us;
     u64 ready_at; // no call before this time, in now_us() terms
+    bool is_silent;
 };
 
 // ---- calls
@@ -53,6 +54,7 @@ static DWORD finish_call(Ddc *d, BOOL ok) {
 
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
     DWORD failure = 0;
+    d->is_silent = false;
     for (int attempt = 0; attempt < GET_ATTEMPTS; attempt++) {
         DWORD current = 0, max = 0;
         wait_ready(d);
@@ -65,7 +67,12 @@ bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
         if (failure == (DWORD)ERROR_GRAPHICS_DDCCI_VCP_NOT_SUPPORTED)
             return fail(err, "not supported by the monitor");
     }
+    d->is_silent = true;
     return fail_system(err, NULL, (int)failure);
+}
+
+bool ddc_is_silent(const Ddc *d) {
+    return d->is_silent;
 }
 
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
@@ -98,6 +105,10 @@ void ddc_close(Ddc *d) {
     if (d->monitor) DestroyPhysicalMonitor(d->monitor);
     if (d->timer) CloseHandle(d->timer);
     d->monitor = d->timer = NULL;
+}
+
+void ddc_set_sleep_multiplier(Ddc *d, double multiplier) {
+    d->spacing_us = (u64)(CALL_SPACING_US * sane_sleep_multiplier(multiplier));
 }
 
 // ---- names
@@ -184,7 +195,7 @@ static void find_area(Arena *a, HMONITOR handle, Area *out) {
 static Ddc *new_ddc(Arena *a, HANDLE monitor, double sleep_multiplier) {
     Ddc *d = NEW(a, Ddc);
     d->monitor = monitor;
-    d->spacing_us = (u64)(CALL_SPACING_US * sleep_multiplier);
+    ddc_set_sleep_multiplier(d, sleep_multiplier);
     d->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                       TIMER_ALL_ACCESS);
     return d;

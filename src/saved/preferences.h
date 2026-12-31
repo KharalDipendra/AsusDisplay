@@ -2,28 +2,38 @@
 // version 1.2.x.
 #pragma once
 #include "base/error.h"
-#include "app/words.h"
 #include "appearance.h"
+#include "language.h"
 
 typedef struct {
-    bool sync_brightness; // move the brightness of all monitors together
-    bool mode_sync;       // copy picture changes to other monitors of the same model
+    // Move the brightness of all monitors together.
+    bool sync_brightness;
+    // Copy changes of the picture to other monitors of the same model.
+    bool mode_sync;
     bool auto_rotate;
-    double sleep_multiplier; // stretches the pauses between DDC/CI messages
-    bool hotkeys_enabled;
-    u16 idle_dim_minutes; // 0 = off
+    // Stretches the pauses between DDC/CI messages.
+    double sleep_multiplier;
+    bool shortcuts_enabled;
+    // 0 is off.
+    u16 idle_dim_minutes;
     u16 idle_dim_level;
-    bool target_mode; // darken everything but the active window on OLED monitors
+    // Darken everything but the window in use on OLED monitors.
+    bool target_mode;
     Theme theme;
     TextRendering text_rendering;
     Language language;
+    // Give the monitors' own menus the language of the app.
     bool sync_osd_language;
-    u64 appsync_poll_ms;
+    // How often to look which programs run.
+    u32 program_poll_ms;
     bool auto_check_updates;
-} Settings;
+} Preferences;
 
-enum { APPSYNC_POLL_MIN_MS = 500, APPSYNC_POLL_MAX_MS = 60000 };
+enum { PROGRAM_POLL_MIN_MS = 500, PROGRAM_POLL_MAX_MS = 60000 };
 
-Settings settings_defaults(void);
-Settings settings_load(void); // the defaults when the file is missing or damaged
-bool settings_save(const Settings *s, Err *err);
+Preferences preferences_defaults(void);
+// The defaults when the file is missing or damaged.
+Preferences preferences_load(void);
+bool preferences_save(const Preferences *p, Err *err);
+// They would be saved as the same file.
+bool preferences_are_same(const Preferences *a, const Preferences *b);

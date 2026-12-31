@@ -1,11 +1,10 @@
 #include "color_report.h"
-#include "base/buf.h"
 #include "base/config.h"
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/number.h"
 #include "base/text.h"
-#include "bus/http.h"
+#include "http.h"
 #include <math.h>
 #include <string.h>
 
@@ -200,7 +199,7 @@ static void judge_grays(Arena *a, ColorReport *r, const char *list) {
     double *cct = read_list(a, list, &r->gray_cct_count);
     r->gray_cct = NEW_ARRAY(a, u32, r->gray_cct_count);
     for (size_t i = 0; i < r->gray_cct_count; i++)
-        r->gray_cct[i] = (u32)MIN(round(cct[i]), (double)UINT32_MAX);
+        r->gray_cct[i] = nearest_u32(cct[i]);
     // The last step is white.
     if (r->gray_cct_count) r->srgb_cct = r->gray_cct[r->gray_cct_count - 1];
     r->cct_pass = r->srgb_cct >= 6000 && r->srgb_cct <= 7000;
@@ -246,8 +245,14 @@ bool color_report_fetch(Arena *a, const char *serial, ColorReport *out, Err *err
     Json *question = json_object(a);
     json_set(question, "ssn", serials);
     HttpHeader header = {"x-functions-key", key};
-    const char *answer = http_post_json(a, REPORT_URL, json_text(a, question, false), &header, 1,
-                                        FETCH_TIMEOUT_S, err);
+    const HttpRequest request = {
+        .text = REPORT_URL,
+        .headers = &header,
+        .header_count = 1,
+        .body = json_text(a, question, false),
+        .timeout_s = FETCH_TIMEOUT_S,
+    };
+    const char *answer = http_post_json(a, &request, err);
     return answer && color_report_parse(a, answer, out, err);
 }
 

@@ -20,6 +20,9 @@ OsDisplay *os_displays(Arena *a, size_t *count);
 Json *os_display_json(Arena *a, const OsDisplay *display);
 // The id of the display the mouse is on, or NULL.
 char *os_monitor_under_cursor(Arena *a);
+// Whether two ids are the same display. The case does not count, and neither does the "#1" that
+// tells apart the monitors of a cloned desktop.
+bool same_display(const char *a, const char *b);
 
 // `id` is that of a monitor (Display), which may carry "#1" for a cloned desktop on Windows.
 bool os_set_hdr(const char *id, bool on, Err *err);

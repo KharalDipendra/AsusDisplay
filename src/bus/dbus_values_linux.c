@@ -1,4 +1,3 @@
-// See values.h.
 #include "dbus_values.h"
 #include "base/text.h"
 #include "base/wire.h"

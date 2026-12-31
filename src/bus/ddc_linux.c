@@ -34,6 +34,7 @@ struct Ddc {
     int address; // where on the bus the kernel sends to; -1 for not chosen yet
     double sleep_multiplier;
     u64 ready_at; // no message before this time, in now_us() terms
+    bool is_silent;
 };
 
 // ---- timing
@@ -130,14 +131,20 @@ static bool bad_reply(const Ddc *d, const u8 *reply, size_t len, Err *err) {
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
     Packet request = packet_get_vcp(code);
     u8 reply[VCP_REPLY_LEN];
+    d->is_silent = true;
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
         if (!ask(d, &request, attempt, reply, sizeof reply, err)) continue;
+        d->is_silent = false;
         Reply r = reply_vcp(reply, sizeof reply, code, out);
         if (r == REPLY_OK) return true;
         if (r == REPLY_UNSUPPORTED) return fail(err, "not supported by the monitor");
         bad_reply(d, reply, sizeof reply, err);
     }
     return false;
+}
+
+bool ddc_is_silent(const Ddc *d) {
+    return d->is_silent;
 }
 
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
@@ -187,6 +194,10 @@ static bool read_edid(Ddc *d, Edid *out) {
 void ddc_close(Ddc *d) {
     if (d->fd >= 0) close(d->fd);
     d->fd = -1;
+}
+
+void ddc_set_sleep_multiplier(Ddc *d, double multiplier) {
+    d->sleep_multiplier = sane_sleep_multiplier(multiplier);
 }
 
 // ---- finding monitors

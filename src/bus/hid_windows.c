@@ -152,13 +152,13 @@ void hid_flush(Hid *h) {
 
 bool hid_set_output(Hid *h, const u8 *report, size_t len, Err *err) {
     return HidD_SetOutputReport(h->file, (void *)report, (ULONG)len)
-           || fail(err, "%s: HidD_SetOutputReport failed", h->path);
+           || step_fail(h, "HidD_SetOutputReport failed", GetLastError(), err);
 }
 bool hid_set_feature(Hid *h, const u8 *report, size_t len, Err *err) {
     return HidD_SetFeature(h->file, (void *)report, (ULONG)len)
-           || fail(err, "%s: HidD_SetFeature failed", h->path);
+           || step_fail(h, "HidD_SetFeature failed", GetLastError(), err);
 }
 bool hid_get_feature(Hid *h, u8 *report, size_t len, Err *err) {
     return HidD_GetFeature(h->file, report, (ULONG)len)
-           || fail(err, "%s: HidD_GetFeature failed", h->path);
+           || step_fail(h, "HidD_GetFeature failed", GetLastError(), err);
 }

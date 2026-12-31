@@ -17,10 +17,10 @@ static bool fail_errno(Err *err) {
 
 // ---- reading
 
-// Reads up to the end of the file. False with the reason in errno.
-static bool read_to_end(Arena *a, int fd, size_t expected, Bytes *out) {
-    // One byte more than expected, so that the read that finds the end needs no more memory.
-    size_t cap = expected + 1, len = 0;
+// Reads up to the end of the file. `size`: 0 when it is not known. False with the reason in errno.
+static bool read_to_end(Arena *a, int fd, size_t size, Bytes *out) {
+    // One byte more than there should be: when it does not come, this was the end.
+    size_t cap = size ? size + 1 : 4096, len = 0;
     u8 *data = arena_alloc(a, cap + 1);
     for (;;) {
         if (len == cap) {
@@ -34,6 +34,7 @@ static bool read_to_end(Arena *a, int fd, size_t expected, Bytes *out) {
         if (n < 0) return false;
         if (n == 0) break;
         len += (size_t)n;
+        if (len == size) break;
     }
     data[len] = 0;
     *out = (Bytes){data, len};
@@ -46,7 +47,7 @@ bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err) {
     // Files in /proc and /sys have any length, but say 0 or 4096.
     struct stat st;
     bool has_size = fstat(fd, &st) == 0 && st.st_size > 0;
-    bool ok = read_to_end(a, fd, has_size ? (size_t)st.st_size : 4095, out);
+    bool ok = read_to_end(a, fd, has_size ? (size_t)st.st_size : 0, out);
     if (!ok) fail_errno(err);
     close(fd);
     return ok;
@@ -126,10 +127,6 @@ bool save_text(const char *path, const char *text, Err *err) {
 
 bool remove_file(const char *path) {
     return unlink(path) == 0;
-}
-
-bool rename_file(const char *from, const char *to) {
-    return rename(from, to) == 0;
 }
 
 // The folders above `path`, from the root down.

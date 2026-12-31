@@ -6,90 +6,108 @@
 
 static const char FILE_NAME[] = "settings.json";
 
-Settings settings_defaults(void) {
-    return (Settings){
+Preferences preferences_defaults(void) {
+    return (Preferences){
         .sleep_multiplier = 1.0,
         .idle_dim_level = 5,
         .theme = THEME_ROSE_PINE,
         .text_rendering = TEXT_GRAYSCALE,
         .language = LANGUAGE_EN,
-        .appsync_poll_ms = 2000,
+        .program_poll_ms = 2000,
         .auto_check_updates = true,
     };
 }
 
-static Theme read_theme(Fields *f, Theme theme) {
-    if (json_get(f->object, "theme") && !theme_from_id(field_str(f, "theme"), &theme))
-        f->ok = false;
-    return theme;
+// ---- reading. Each of these leaves a value alone that the file does not have
+
+static void read_bool(Fields *f, const char *key, bool *value) {
+    *value = field_bool_or(f, key, *value);
 }
-static TextRendering read_text_rendering(Fields *f, TextRendering r) {
-    if (json_get(f->object, "text_rendering")
-        && !text_rendering_from_id(field_str(f, "text_rendering"), &r))
-        f->ok = false;
-    return r;
+static void read_u16(Fields *f, const char *key, u16 *value) {
+    *value = (u16)field_int_or(f, key, 0, UINT16_MAX, *value);
 }
-static Language read_language(Fields *f, Language l) {
-    if (!json_get(f->object, "ui_language")) return l;
+static void read_multiplier(Fields *f, double *value) {
+    const Json *saved = json_get(f->object, "sleep_multiplier");
+    if (!saved) return;
+    if (!json_is(saved, JSON_INT) && !json_is(saved, JSON_DOUBLE)) f->ok = false;
+    *value = sane_sleep_multiplier(json_double(saved, *value));
+}
+static void read_poll_ms(Fields *f, u32 *value) {
+    i64 ms = field_int_or(f, "appsync_poll_ms", 0, INT64_MAX, *value);
+    *value = (u32)CLAMP(ms, PROGRAM_POLL_MIN_MS, PROGRAM_POLL_MAX_MS);
+}
+static void read_theme(Fields *f, Theme *value) {
+    if (!json_get(f->object, "theme")) return;
+    if (!theme_from_id(field_str(f, "theme"), value)) f->ok = false;
+}
+static void read_text_rendering(Fields *f, TextRendering *value) {
+    if (!json_get(f->object, "text_rendering")) return;
+    if (!text_rendering_from_id(field_str(f, "text_rendering"), value)) f->ok = false;
+}
+static void read_language(Fields *f, Language *value) {
+    if (!json_get(f->object, "ui_language")) return;
     const char *id = field_str(f, "ui_language");
-    if (!language_from_id(str_eq(id, "pt") ? "pt-pt" : id, &l))
-        f->ok = false; // "pt": from older versions
-    return l;
-}
-static double read_multiplier(Fields *f, double fallback) {
-    const Json *value = json_get(f->object, "sleep_multiplier");
-    if (!value) return fallback;
-    if (value->kind != JSON_INT && value->kind != JSON_DOUBLE) f->ok = false;
-    return json_double(value, fallback);
+    // Older versions wrote "pt".
+    if (str_eq(id, "pt")) id = "pt-pt";
+    if (!language_from_id(id, value)) f->ok = false;
 }
 
-Settings settings_load(void) {
+Preferences preferences_load(void) {
     Arena t = {0};
-    const Settings d = settings_defaults();
     Fields f = fields_of(load_json(&t, FILE_NAME));
-    Settings s = {
-        .sync_brightness = field_bool_or(&f, "sync_brightness", d.sync_brightness),
-        .mode_sync = field_bool_or(&f, "mode_sync", d.mode_sync),
-        .auto_rotate = field_bool_or(&f, "auto_rotate", d.auto_rotate),
-        .sleep_multiplier = sane_sleep_multiplier(read_multiplier(&f, d.sleep_multiplier)),
-        .hotkeys_enabled = field_bool_or(&f, "hotkeys_enabled", d.hotkeys_enabled),
-        .idle_dim_minutes = (u16)field_int_or(&f, "idle_dim_minutes", 0, UINT16_MAX,
-                                              d.idle_dim_minutes),
-        .idle_dim_level = (u16)MIN(
-            field_int_or(&f, "idle_dim_level", 0, UINT16_MAX, d.idle_dim_level), 100),
-        .target_mode = field_bool_or(&f, "target_mode", d.target_mode),
-        .theme = read_theme(&f, d.theme),
-        .text_rendering = read_text_rendering(&f, d.text_rendering),
-        .language = read_language(&f, d.language),
-        .sync_osd_language = field_bool_or(&f, "sync_osd_language", d.sync_osd_language),
-        .appsync_poll_ms = (u64)field_int_or(&f, "appsync_poll_ms", 0, INT64_MAX,
-                                             (i64)d.appsync_poll_ms),
-        .auto_check_updates = field_bool_or(&f, "auto_check_updates", d.auto_check_updates),
-    };
-    s.appsync_poll_ms = CLAMP(s.appsync_poll_ms, APPSYNC_POLL_MIN_MS, APPSYNC_POLL_MAX_MS);
-    bool ok = f.ok;
+    Preferences p = preferences_defaults();
+    read_bool(&f, "sync_brightness", &p.sync_brightness);
+    read_bool(&f, "mode_sync", &p.mode_sync);
+    read_bool(&f, "auto_rotate", &p.auto_rotate);
+    read_multiplier(&f, &p.sleep_multiplier);
+    read_bool(&f, "hotkeys_enabled", &p.shortcuts_enabled);
+    read_u16(&f, "idle_dim_minutes", &p.idle_dim_minutes);
+    read_u16(&f, "idle_dim_level", &p.idle_dim_level);
+    read_bool(&f, "target_mode", &p.target_mode);
+    read_theme(&f, &p.theme);
+    read_text_rendering(&f, &p.text_rendering);
+    read_language(&f, &p.language);
+    read_bool(&f, "sync_osd_language", &p.sync_osd_language);
+    read_poll_ms(&f, &p.program_poll_ms);
+    read_bool(&f, "auto_check_updates", &p.auto_check_updates);
+    p.idle_dim_level = MIN(p.idle_dim_level, 100);
     arena_release(&t);
-    return ok ? s : d;
+    return f.ok ? p : preferences_defaults();
 }
 
-bool settings_save(const Settings *s, Err *err) {
+// ---- writing
+
+static Json *to_json(Arena *a, const Preferences *p) {
+    Json *j = json_object(a);
+    json_set(j, "sync_brightness", json_new_bool(a, p->sync_brightness));
+    json_set(j, "mode_sync", json_new_bool(a, p->mode_sync));
+    json_set(j, "auto_rotate", json_new_bool(a, p->auto_rotate));
+    json_set(j, "sleep_multiplier", json_new_double(a, p->sleep_multiplier));
+    json_set(j, "hotkeys_enabled", json_new_bool(a, p->shortcuts_enabled));
+    json_set(j, "idle_dim_minutes", json_new_int(a, p->idle_dim_minutes));
+    json_set(j, "idle_dim_level", json_new_int(a, p->idle_dim_level));
+    json_set(j, "target_mode", json_new_bool(a, p->target_mode));
+    json_set(j, "theme", json_new_str(a, theme_id(p->theme)));
+    json_set(j, "text_rendering", json_new_str(a, text_rendering_id(p->text_rendering)));
+    json_set(j, "ui_language", json_new_str(a, language_id(p->language)));
+    json_set(j, "sync_osd_language", json_new_bool(a, p->sync_osd_language));
+    json_set(j, "appsync_poll_ms", json_new_int(a, p->program_poll_ms));
+    json_set(j, "auto_check_updates", json_new_bool(a, p->auto_check_updates));
+    return j;
+}
+
+bool preferences_save(const Preferences *p, Err *err) {
     Arena t = {0};
-    Json *j = json_object(&t);
-    json_set(j, "sync_brightness", json_new_bool(&t, s->sync_brightness));
-    json_set(j, "mode_sync", json_new_bool(&t, s->mode_sync));
-    json_set(j, "auto_rotate", json_new_bool(&t, s->auto_rotate));
-    json_set(j, "sleep_multiplier", json_new_double(&t, s->sleep_multiplier));
-    json_set(j, "hotkeys_enabled", json_new_bool(&t, s->hotkeys_enabled));
-    json_set(j, "idle_dim_minutes", json_new_int(&t, s->idle_dim_minutes));
-    json_set(j, "idle_dim_level", json_new_int(&t, s->idle_dim_level));
-    json_set(j, "target_mode", json_new_bool(&t, s->target_mode));
-    json_set(j, "theme", json_new_str(&t, theme_id(s->theme)));
-    json_set(j, "text_rendering", json_new_str(&t, text_rendering_id(s->text_rendering)));
-    json_set(j, "ui_language", json_new_str(&t, language_id(s->language)));
-    json_set(j, "sync_osd_language", json_new_bool(&t, s->sync_osd_language));
-    json_set(j, "appsync_poll_ms", json_new_int(&t, (i64)s->appsync_poll_ms));
-    json_set(j, "auto_check_updates", json_new_bool(&t, s->auto_check_updates));
-    bool ok = save_json(FILE_NAME, j, err);
+    bool ok = save_json(FILE_NAME, to_json(&t, p), err);
     arena_release(&t);
     return ok;
+}
+
+// Compares the files, so that a preference can't be forgotten here and then never be saved.
+bool preferences_are_same(const Preferences *a, const Preferences *b) {
+    Arena t = {0};
+    bool are_same = str_eq(json_text(&t, to_json(&t, a), false),
+                           json_text(&t, to_json(&t, b), false));
+    arena_release(&t);
+    return are_same;
 }

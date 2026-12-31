@@ -1,46 +1,51 @@
 #include "lightbar_rules.h"
 #include "base/config.h"
 #include "base/fields.h"
+#include "base/text.h"
 
 static const char FILE_NAME[] = "lightbar_auto.json";
 
-// A slot that ends before it starts runs over midnight. One that ends when it starts never runs.
-bool slot_contains(const LightbarSlot *s, int minute_of_day) {
+// ---- what is in effect now
+
+bool slot_contains(const LightbarSlot *slot, int minute_of_day) {
     if (minute_of_day < 0 || minute_of_day >= 24 * 60) return false;
-    int start = MIN(s->start_hour, 23) * 60 + MIN(s->start_minute, 59);
-    int end = MIN(s->end_hour, 23) * 60 + MIN(s->end_minute, 59);
-    bool after_start = minute_of_day >= start, before_end = minute_of_day < end;
-    return start <= end ? after_start && before_end : after_start || before_end;
+    int start = MIN(slot->start_hour, 23) * 60 + MIN(slot->start_minute, 59);
+    int end = MIN(slot->end_hour, 23) * 60 + MIN(slot->end_minute, 59);
+    bool has_started = minute_of_day >= start, has_not_ended = minute_of_day < end;
+    bool is_over_midnight = end < start;
+    return is_over_midnight ? has_started || has_not_ended : has_started && has_not_ended;
 }
 
-const LightbarSlot *lightbar_active_slot(const LightbarConfig *config, int hour, int minute) {
-    if (config->mode != BAR_AUTO_SCHEDULE || hour < 0 || hour >= 24 || minute < 0 || minute >= 60)
-        return NULL;
-    for (size_t i = 0; i < config->slot_count; i++) {
-        if (config->slots[i].enabled && slot_contains(&config->slots[i], hour * 60 + minute))
-            return &config->slots[i];
+const LightbarSlot *lightbar_active_slot(const LightbarRules *rules, int hour, int minute) {
+    if (rules->trigger != BAR_BY_TIME) return NULL;
+    if (hour < 0 || hour >= 24 || minute < 0 || minute >= 60) return NULL;
+    for (size_t i = 0; i < rules->slot_count; i++) {
+        const LightbarSlot *slot = &rules->slots[i];
+        if (slot->enabled && slot_contains(slot, hour * 60 + minute)) return slot;
     }
     return NULL;
 }
 
 // ---- the file
 
-// As written in the file.
-static const char *const MODES[] = {
-    [BAR_AUTO_NONE] = "none",
-    [BAR_AUTO_APPS] = "app-sync",
-    [BAR_AUTO_SCHEDULE] = "schedule",
+static const char *const TRIGGERS[] = {
+    [BAR_BY_HAND] = "none",
+    [BAR_BY_PROGRAM] = "app-sync",
+    [BAR_BY_TIME] = "schedule",
 };
-static const char *const AUTO_OFF[] = {
-    [BAR_OFF_NONE] = "none",
+static const char *const OFF[] = {
+    [BAR_STAYS_ON] = "none",
     [BAR_OFF_WITH_SCREEN] = "follow-screen-off",
     [BAR_OFF_WITH_SUSPEND] = "follow-suspend",
 };
 
-static bool read_rule(const Json *j, LightbarAppRule *out) {
+static bool read_program(const Json *j, LightbarProgram *out) {
     Fields f = fields_of(j);
-    *out = (LightbarAppRule){field_str(&f, "process_match"), field_str(&f, "preset_name"),
-                             field_bool(&f, "enabled")};
+    *out = (LightbarProgram){
+        .process = field_str(&f, "process_match"),
+        .preset = field_str(&f, "preset_name"),
+        .enabled = field_bool(&f, "enabled"),
+    };
     return f.ok;
 }
 static bool read_slot(const Json *j, LightbarSlot *out) {
@@ -56,29 +61,36 @@ static bool read_slot(const Json *j, LightbarSlot *out) {
     return f.ok;
 }
 
-LightbarConfig lightbar_config_load(Arena *a) {
-    Fields f = fields_of(load_json(a, FILE_NAME));
-    LightbarConfig c = {
-        .mode = (LightbarAuto)field_choice(&f, "mode", MODES, COUNT(MODES)),
-        .auto_off = (LightbarAutoOff)field_choice(&f, "auto_off", AUTO_OFF, COUNT(AUTO_OFF)),
-    };
-    const Json *rules = field_list_or_none(&f, "app_rules"),
-               *slots = field_list_or_none(&f, "schedule_slots");
-    if (!f.ok) return (LightbarConfig){0};
-    c.rules = NEW_ARRAY(a, LightbarAppRule, rules ? rules->count : 0);
-    c.slots = NEW_ARRAY(a, LightbarSlot, slots ? slots->count : 0);
-    JSON_EACH (rule, rules)
-        if (!read_rule(rule, &c.rules[c.rule_count++])) return (LightbarConfig){0};
-    JSON_EACH (slot, slots)
-        if (!read_slot(slot, &c.slots[c.slot_count++])) return (LightbarConfig){0};
-    return c;
+static bool read_programs(Arena *a, const Json *list, LightbarRules *out) {
+    out->programs = NEW_ARRAY(a, LightbarProgram, list ? list->count : 0);
+    JSON_EACH (item, list)
+        if (!read_program(item, &out->programs[out->program_count++])) return false;
+    return true;
+}
+static bool read_slots(Arena *a, const Json *list, LightbarRules *out) {
+    out->slots = NEW_ARRAY(a, LightbarSlot, list ? list->count : 0);
+    JSON_EACH (item, list)
+        if (!read_slot(item, &out->slots[out->slot_count++])) return false;
+    return true;
 }
 
-static Json *rule_json(Arena *a, const LightbarAppRule *r) {
+LightbarRules lightbar_rules_load(Arena *a) {
+    Fields f = fields_of(load_json(a, FILE_NAME));
+    LightbarRules rules = {
+        .trigger = (LightbarTrigger)field_choice(&f, "mode", TRIGGERS, COUNT(TRIGGERS)),
+        .off = (LightbarOff)field_choice(&f, "auto_off", OFF, COUNT(OFF)),
+    };
+    const Json *programs = field_list_or_none(&f, "app_rules");
+    const Json *slots = field_list_or_none(&f, "schedule_slots");
+    if (f.ok && read_programs(a, programs, &rules) && read_slots(a, slots, &rules)) return rules;
+    return (LightbarRules){0};
+}
+
+static Json *program_json(Arena *a, const LightbarProgram *p) {
     Json *j = json_object(a);
-    json_set(j, "process_match", json_new_str(a, r->process));
-    json_set(j, "preset_name", json_new_str(a, r->preset));
-    json_set(j, "enabled", json_new_bool(a, r->enabled));
+    json_set(j, "process_match", json_new_str(a, p->process));
+    json_set(j, "preset_name", json_new_str(a, p->preset));
+    json_set(j, "enabled", json_new_bool(a, p->enabled));
     return j;
 }
 static Json *slot_json(Arena *a, const LightbarSlot *s) {
@@ -92,18 +104,35 @@ static Json *slot_json(Arena *a, const LightbarSlot *s) {
     return j;
 }
 
-bool lightbar_config_save(const LightbarConfig *c, Err *err) {
+bool lightbar_rules_save(const LightbarRules *rules, Err *err) {
     Arena t = {0};
-    Json *rules = json_array(&t), *slots = json_array(&t), *j = json_object(&t);
-    for (size_t i = 0; i < c->rule_count; i++)
-        json_add(rules, rule_json(&t, &c->rules[i]));
-    for (size_t i = 0; i < c->slot_count; i++)
-        json_add(slots, slot_json(&t, &c->slots[i]));
-    json_set(j, "mode", json_new_str(&t, MODES[c->mode]));
-    json_set(j, "auto_off", json_new_str(&t, AUTO_OFF[c->auto_off]));
-    json_set(j, "app_rules", rules);
+    Json *programs = json_array(&t), *slots = json_array(&t), *j = json_object(&t);
+    for (size_t i = 0; i < rules->program_count; i++)
+        json_add(programs, program_json(&t, &rules->programs[i]));
+    for (size_t i = 0; i < rules->slot_count; i++)
+        json_add(slots, slot_json(&t, &rules->slots[i]));
+    json_set(j, "mode", json_new_str(&t, TRIGGERS[rules->trigger]));
+    json_set(j, "auto_off", json_new_str(&t, OFF[rules->off]));
+    json_set(j, "app_rules", programs);
     json_set(j, "schedule_slots", slots);
     bool ok = save_json(FILE_NAME, j, err);
     arena_release(&t);
     return ok;
+}
+
+LightbarRules lightbar_rules_copy(Arena *a, const LightbarRules *rules) {
+    LightbarRules copy = *rules;
+    copy.programs = NEW_ARRAY(a, LightbarProgram, rules->program_count);
+    copy.slots = NEW_ARRAY(a, LightbarSlot, rules->slot_count);
+    for (size_t i = 0; i < rules->program_count; i++) {
+        const LightbarProgram *p = &rules->programs[i];
+        copy.programs[i] = (LightbarProgram){.process = str_dup(a, p->process),
+                                             .preset = str_dup(a, p->preset),
+                                             .enabled = p->enabled};
+    }
+    for (size_t i = 0; i < rules->slot_count; i++) {
+        copy.slots[i] = rules->slots[i];
+        copy.slots[i].preset = str_dup(a, rules->slots[i].preset);
+    }
+    return copy;
 }

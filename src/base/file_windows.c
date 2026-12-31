@@ -99,7 +99,7 @@ bool write_atomic(const char *path, const void *data, size_t len, bool private_f
     Arena t = {0};
     const char *temp = str_fmt(&t, "%s.%lu.tmp", path, GetCurrentProcessId());
     bool ok = write_bytes(temp, data, len, err);
-    if (ok && !rename_file(temp, path)) {
+    if (ok && !MoveFileExW(wide_path(&t, temp), wide_path(&t, path), MOVEFILE_REPLACE_EXISTING)) {
         ok = fail_code(err, GetLastError());
         remove_file(temp);
     }
@@ -123,13 +123,6 @@ bool save_text(const char *path, const char *text, Err *err) {
 bool remove_file(const char *path) {
     Arena t = {0};
     bool ok = DeleteFileW(wide_path(&t, path));
-    release_quietly(&t);
-    return ok;
-}
-
-bool rename_file(const char *from, const char *to) {
-    Arena t = {0};
-    bool ok = MoveFileExW(wide_path(&t, from), wide_path(&t, to), MOVEFILE_REPLACE_EXISTING);
     release_quietly(&t);
     return ok;
 }

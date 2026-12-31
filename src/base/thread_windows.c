@@ -37,20 +37,12 @@ void thread_detach(Thread t) {
     CloseHandle(t);
 }
 
-void mutex_init(Mutex *m) {
-    InitializeSRWLock((SRWLOCK *)m);
-}
-
 void mutex_lock(Mutex *m) {
     AcquireSRWLockExclusive((SRWLOCK *)m);
 }
 
 void mutex_unlock(Mutex *m) {
     ReleaseSRWLockExclusive((SRWLOCK *)m);
-}
-
-void cond_init(Cond *c) {
-    InitializeConditionVariable((CONDITION_VARIABLE *)c);
 }
 
 void cond_signal(Cond *c) {

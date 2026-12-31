@@ -22,8 +22,6 @@ bool save_text(const char *path, const char *text, Err *err);
 // Puts a new file in place of the old one in a single step. A private one is only for this user.
 bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err);
 bool remove_file(const char *path);
-// Replaces `to` if it exists.
-bool rename_file(const char *from, const char *to);
 // Creates the folder and those above it that are missing. The error starts with the path.
 bool make_dirs(const char *path, Err *err);
 

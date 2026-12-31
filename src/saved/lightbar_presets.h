@@ -16,4 +16,5 @@ LightbarPresets lightbar_default_presets(Arena *a);
 // The defaults when nothing is saved for this light bar. `serial` may be NULL.
 LightbarPresets lightbar_presets_load(Arena *a, const char *serial);
 bool lightbar_presets_save(const char *serial, const LightbarPresets *presets, Err *err);
+LightbarPresets lightbar_presets_copy(Arena *a, const LightbarPresets *presets);
 Json *lightbar_preset_json(Arena *a, const LightbarPreset *preset);

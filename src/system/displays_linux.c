@@ -5,14 +5,9 @@
 #include "base/process.h"
 #include "base/str_list.h"
 #include "base/text.h"
-#include <math.h>
 #include <string.h>
 
 // ---- Hyprland
-
-static u32 rounded_u32(double v) {
-    return v >= UINT32_MAX ? UINT32_MAX : v > 0 ? (u32)round(v) : 0;
-}
 
 static bool hyprland_display(const Json *monitor, OsDisplay *out) {
     const char *name = json_str(json_get(monitor, "name"), NULL);
@@ -33,7 +28,7 @@ static bool hyprland_display(const Json *monitor, OsDisplay *out) {
         .work_area = area,
         .width = (u32)width,
         .height = (u32)height,
-        .refresh_hz = rounded_u32(json_double(json_get(monitor, "refreshRate"), 60.0)),
+        .refresh_hz = nearest_u32(json_double(json_get(monitor, "refreshRate"), 60.0)),
         .orientation = transform >= 1 && transform <= 3 ? (u16)(transform * 90) : 0,
         .primary = json_bool(json_get(monitor, "focused"), false),
     };

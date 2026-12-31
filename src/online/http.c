@@ -119,13 +119,41 @@ static char *checked_text(Bytes body, Err *err) {
     return (char *)body.ptr;
 }
 
-bool http_exists(const char *url, u32 timeout_s) {
-    Arena a = {0};
-    HttpRequest r = {.method = HTTP_HEAD, .text = url, .timeout_s = timeout_s};
-    HttpAnswer answer;
-    bool found = prepare(&a, &r, NULL) && http_send(&a, &r, &answer, NULL) && answer.status == 200;
-    arena_release(&a);
-    return found;
+// A server that is out of order, or that wants to be asked less, says nothing about the file.
+static bool is_no_answer(int status) {
+    return status >= 500 || status == 429;
+}
+
+static HttpSearch judge(const HttpRequest *requests, const int *statuses, size_t answered,
+                        size_t *found, Err *err) {
+    for (size_t i = 0; i < answered; i++) {
+        if (statuses[i] == 200) {
+            *found = i;
+            return HTTP_FOUND;
+        }
+        if (is_no_answer(statuses[i])) {
+            fail(err, "HTTP %d for %s", statuses[i], requests[i].text);
+            return HTTP_NO_ANSWER;
+        }
+    }
+    return HTTP_NOT_THERE;
+}
+
+HttpSearch http_find(const char *const *urls, size_t count, u32 timeout_s, size_t *found,
+                     Err *err) {
+    Arena t = {0};
+    HttpRequest *requests = NEW_ARRAY(&t, HttpRequest, count);
+    int *statuses = NEW_ARRAY(&t, int, count);
+    bool ready = true;
+    for (size_t i = 0; i < count && ready; i++) {
+        requests[i] = (HttpRequest){.method = HTTP_HEAD, .text = urls[i], .timeout_s = timeout_s};
+        ready = prepare(&t, &requests[i], err);
+    }
+    size_t answered = ready ? http_ask_all(requests, count, statuses, err) : 0;
+    HttpSearch result = judge(requests, statuses, answered, found, err);
+    if (result == HTTP_NOT_THERE && answered < count) result = HTTP_NO_ANSWER;
+    arena_release(&t);
+    return result;
 }
 
 char *http_get(Arena *a, const char *url, const HttpHeader *headers, size_t count, u32 timeout_s,
@@ -146,20 +174,15 @@ char *http_get(Arena *a, const char *url, const HttpHeader *headers, size_t coun
     return checked_text(answer.body, err);
 }
 
-char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers,
-                     size_t count, u32 timeout_s, Err *err) {
-    HttpHeader *all = NEW_ARRAY(a, HttpHeader, count + 1);
+char *http_post_json(Arena *a, const HttpRequest *request, Err *err) {
+    HttpRequest r = *request;
+    HttpHeader *all = NEW_ARRAY(a, HttpHeader, r.header_count + 1);
     all[0] = (HttpHeader){"Content-Type", "application/json"};
-    for (size_t i = 0; i < count; i++)
-        all[i + 1] = headers[i];
-    HttpRequest r = {
-        .method = HTTP_POST,
-        .text = url,
-        .headers = all,
-        .header_count = count + 1,
-        .body = body,
-        .timeout_s = timeout_s,
-    };
+    for (size_t i = 0; i < r.header_count; i++)
+        all[i + 1] = r.headers[i];
+    r.headers = all;
+    r.header_count++;
+    r.method = HTTP_POST;
     HttpAnswer answer;
     if (!prepare(a, &r, err) || !http_send(a, &r, &answer, err)) return NULL;
     if (!is_success(answer.status)) { // the body says why

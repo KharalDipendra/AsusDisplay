@@ -30,6 +30,7 @@ typedef struct {
 // `json` is GitHub's description of the release.
 bool update_parse(Arena *a, const char *json, const char *current, InstallKind kind,
                   UpdateInfo *out, Err *err);
+UpdateInfo update_copy(Arena *a, const UpdateInfo *u);
 Json *update_json(Arena *a, const UpdateInfo *u);
 
 // Whether an address uses HTTPS and is on a host that GitHub keeps release files on.

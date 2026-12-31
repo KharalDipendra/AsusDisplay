@@ -1,7 +1,7 @@
 #include "lightbar.h"
+#include "base/number.h"
 #include "base/text.h"
 #include "base/utf8.h"
-#include <math.h>
 
 enum { DEFAULT_KELVIN = 4600 };
 
@@ -9,7 +9,7 @@ LightbarZones lightbar_default_zones(void) {
     return (LightbarZones){
         .brightness = 70,
         .kelvin = DEFAULT_KELVIN,
-        .effect = EFFECT_STATIC,
+        .glow = GLOW_STATIC,
         .r = 196,
         .g = 167,
         .b = 231,
@@ -23,9 +23,9 @@ enum { WARM_KELVIN = 2700, COOL_KELVIN = 6500, KELVIN_RANGE = COOL_KELVIN - WARM
 static const double MAX_POWER = 0.7;
 
 void white_duty(u8 brightness, u16 kelvin, u8 *cool, u8 *warm) {
-    int total = (int)round(MIN(brightness, 100) * MAX_POWER / 100.0 * 255.0);
+    int total = (int)nearest_u32(MIN(brightness, 100) * MAX_POWER / 100.0 * 255.0);
     int above_warm = CLAMP(kelvin, WARM_KELVIN, COOL_KELVIN) - WARM_KELVIN;
-    *cool = (u8)round((double)total * above_warm / KELVIN_RANGE);
+    *cool = (u8)nearest_u32((double)total * above_warm / KELVIN_RANGE);
     *warm = (u8)(total - *cool);
 }
 
@@ -36,9 +36,9 @@ bool duty_to_white(u8 cool, u8 warm, u8 *brightness, u16 *kelvin) {
         *kelvin = DEFAULT_KELVIN;
         return false;
     }
-    double percent = round(total * 100.0 / (MAX_POWER * 255.0));
-    *brightness = (u8)CLAMP(percent, 1.0, 100.0);
-    *kelvin = (u16)round(WARM_KELVIN + (double)cool / total * KELVIN_RANGE);
+    u32 percent = nearest_u32(total * 100.0 / (MAX_POWER * 255.0));
+    *brightness = (u8)CLAMP(percent, 1, 100);
+    *kelvin = (u16)nearest_u32(WARM_KELVIN + (double)cool / total * KELVIN_RANGE);
     return true;
 }
 
@@ -49,9 +49,9 @@ typedef enum { LIGHT_RGB = 0x00, LIGHT_FRONT = 0x01 } Light;
 
 // The levels are red, green and blue, or cool and warm for the front light. What the other bytes
 // mean is not known.
-static bool send_light(Hid *h, Light light, Effect effect, const u8 levels[3], Err *err) {
+static bool send_light(Hid *h, Light light, Glow glow, const u8 levels[3], Err *err) {
     enum { SET_LIGHT = 0x35 };
-    u8 report[LIGHTBAR_REPORT_LEN] = {REPORT_ID,  SET_LIGHT,       (u8)light, [5] = (u8)effect,
+    u8 report[LIGHTBAR_REPORT_LEN] = {REPORT_ID,  SET_LIGHT,       (u8)light, [5] = (u8)glow,
                                       [8] = 0x01, [9] = levels[0], levels[1], levels[2]};
     return hid_write(h, report, sizeof report, err);
 }
@@ -59,16 +59,16 @@ static bool send_light(Hid *h, Light light, Effect effect, const u8 levels[3], E
 bool lightbar_set_white(Hid *h, u8 brightness, u16 kelvin, Err *err) {
     u8 cool, warm;
     white_duty(brightness, kelvin, &cool, &warm);
-    return send_light(h, LIGHT_FRONT, EFFECT_STATIC, (u8[]){cool, warm, 0}, err);
+    return send_light(h, LIGHT_FRONT, GLOW_STATIC, (u8[]){cool, warm, 0}, err);
 }
-bool lightbar_set_rgb(Hid *h, Effect effect, u8 r, u8 g, u8 b, Err *err) {
-    return send_light(h, LIGHT_RGB, effect, (u8[]){r, g, b}, err);
+bool lightbar_set_rgb(Hid *h, Glow glow, u8 r, u8 g, u8 b, Err *err) {
+    return send_light(h, LIGHT_RGB, glow, (u8[]){r, g, b}, err);
 }
 bool lightbar_front_off(Hid *h, Err *err) {
-    return send_light(h, LIGHT_FRONT, EFFECT_STATIC, (u8[]){0, 0, 0}, err);
+    return send_light(h, LIGHT_FRONT, GLOW_STATIC, (u8[]){0, 0, 0}, err);
 }
 bool lightbar_rgb_off(Hid *h, Err *err) {
-    return send_light(h, LIGHT_RGB, EFFECT_STATIC, (u8[]){0, 0, 0}, err);
+    return send_light(h, LIGHT_RGB, GLOW_STATIC, (u8[]){0, 0, 0}, err);
 }
 bool lightbar_off(Hid *h, Err *err) {
     return lightbar_front_off(h, err) && lightbar_rgb_off(h, err);
@@ -80,7 +80,7 @@ static bool apply_front(Hid *h, const LightbarZones *z, Err *err) {
 }
 static bool apply_rgb(Hid *h, const LightbarZones *z, Err *err) {
     if (!z->rgb_on) return lightbar_rgb_off(h, err);
-    return lightbar_set_rgb(h, z->effect, z->r, z->g, z->b, err);
+    return lightbar_set_rgb(h, z->glow, z->r, z->g, z->b, err);
 }
 bool lightbar_apply(Hid *h, const LightbarZones *zones, Err *err) {
     return apply_front(h, zones, err) && apply_rgb(h, zones, err);
@@ -141,7 +141,7 @@ static void read_effect(Hid *h, LightbarZones *z) {
     if (!ask(h, ASK_EFFECT, 0, answer)) return;
     u8 id = answer[EFFECT_AT];
     z->rgb_on = id != 0;
-    if (id >= EFFECT_STATIC && id <= EFFECT_RAINBOW) z->effect = (Effect)id;
+    if (id >= GLOW_STATIC && id <= GLOW_RAINBOW) z->glow = (Glow)id;
 }
 static void read_color(Hid *h, LightbarZones *z) {
     u8 answer[LIGHTBAR_REPORT_LEN];
@@ -169,25 +169,25 @@ void lightbar_state(Hid *h, Arena *a, LightbarState *out) {
 
 // ---- words and JSON
 
-// In the order of Effect, which starts at EFFECT_STATIC.
+// In the order of Glow, which starts at GLOW_STATIC.
 static const char *const EFFECT_NAMES[] = {"Static", "Breath", "Strobe", "Cycle", "Rainbow"};
 
-const char *effect_name(Effect effect) {
-    return EFFECT_NAMES[effect - EFFECT_STATIC];
+const char *glow_name(Glow glow) {
+    return EFFECT_NAMES[glow - GLOW_STATIC];
 }
 
-bool effect_parse(const char *word, Effect *out) {
+bool glow_parse(const char *word, Glow *out) {
     static const struct {
         const char *word;
-        Effect effect;
+        Glow glow;
     } WORDS[] = {
-        {"static", EFFECT_STATIC},     {"breath", EFFECT_BREATH},   {"breathing", EFFECT_BREATH},
-        {"strobe", EFFECT_STROBE},     {"strobing", EFFECT_STROBE}, {"cycle", EFFECT_CYCLE},
-        {"color-cycle", EFFECT_CYCLE}, {"rainbow", EFFECT_RAINBOW},
+        {"static", GLOW_STATIC},     {"breath", GLOW_BREATH},   {"breathing", GLOW_BREATH},
+        {"strobe", GLOW_STROBE},     {"strobing", GLOW_STROBE}, {"cycle", GLOW_CYCLE},
+        {"color-cycle", GLOW_CYCLE}, {"rainbow", GLOW_RAINBOW},
     };
     for (size_t i = 0; i < COUNT(WORDS); i++) {
         if (!str_is(word, WORDS[i].word)) continue;
-        *out = WORDS[i].effect;
+        *out = WORDS[i].glow;
         return true;
     }
     return false;
@@ -198,7 +198,7 @@ void zones_to_json(Arena *a, Json *object, const LightbarZones *z) {
     json_set(object, "brightness", json_new_int(a, z->brightness));
     json_set(object, "kelvin", json_new_int(a, z->kelvin));
     json_set(object, "rgb_on", json_new_bool(a, z->rgb_on));
-    json_set(object, "effect", json_new_str(a, effect_name(z->effect)));
+    json_set(object, "effect", json_new_str(a, glow_name(z->glow)));
     json_set(object, "r", json_new_int(a, z->r));
     json_set(object, "g", json_new_int(a, z->g));
     json_set(object, "b", json_new_int(a, z->b));
@@ -211,7 +211,7 @@ LightbarZones zones_from_fields(Fields *f) {
         .brightness = (u8)field_int(f, "brightness", 0, UINT8_MAX),
         .kelvin = (u16)field_int(f, "kelvin", 0, UINT16_MAX),
         .rgb_on = field_bool(f, "rgb_on"),
-        .effect = (Effect)(EFFECT_STATIC + effect),
+        .glow = (Glow)(GLOW_STATIC + effect),
         .r = (u8)field_int(f, "r", 0, UINT8_MAX),
         .g = (u8)field_int(f, "g", 0, UINT8_MAX),
         .b = (u8)field_int(f, "b", 0, UINT8_MAX),

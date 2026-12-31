@@ -113,13 +113,6 @@ static int compare_versions(const Version *a, const Version *b) {
     return compare_prereleases(a->prerelease, b->prerelease);
 }
 
-int version_compare(const char *a, const char *b) {
-    Version va, vb;
-    bool a_ok = version_parse(a, &va), b_ok = version_parse(b, &vb);
-    if (!a_ok || !b_ok) return a_ok - b_ok;
-    return compare_versions(&va, &vb);
-}
-
 bool version_is_newer(const char *current, const char *latest) {
     Version have, offered;
     if (!version_parse(current, &have) || !version_parse(latest, &offered)) return false;

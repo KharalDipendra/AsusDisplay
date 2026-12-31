@@ -1,7 +1,7 @@
 #include "release.h"
 #include "base/str_list.h"
 #include "base/text.h"
-#include "bus/http.h"
+#include "http.h"
 #include "version_compare.h"
 #include <string.h>
 
@@ -137,6 +137,15 @@ bool update_parse(Arena *a, const char *json, const char *current, InstallKind k
     out->available = version_is_newer(current, out->latest);
     choose_files(a, &assets, out);
     return true;
+}
+
+UpdateInfo update_copy(Arena *a, const UpdateInfo *u) {
+    UpdateInfo copy = *u;
+    const char **texts[] = {&copy.current, &copy.latest,     &copy.tag,       &copy.release_url,
+                            &copy.notes,   &copy.asset_name, &copy.asset_url, &copy.sums_url};
+    for (size_t i = 0; i < COUNT(texts); i++)
+        *texts[i] = str_dup(a, *texts[i]);
+    return copy;
 }
 
 Json *update_json(Arena *a, const UpdateInfo *u) {

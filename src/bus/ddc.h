@@ -34,12 +34,17 @@ typedef struct {
 // thread at a time; different ones may be used side by side.
 Display *ddc_find(Arena *a, const DdcOptions *options, size_t *count);
 void ddc_close(Ddc *d);
+// As in DdcOptions, from the next message on.
+void ddc_set_sleep_multiplier(Ddc *d, double multiplier);
 // What to try when no monitor was found. NULL if there is nothing useful to say.
 char *ddc_hint(Arena *a);
 
 // ---- talking to one
 
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err);
+// The last ddc_get() got no answer at all, not even a damaged one or that the monitor doesn't have
+// this code.
+bool ddc_is_silent(const Ddc *d);
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err);
 // The capabilities string, or NULL on error.
 char *ddc_caps(Ddc *d, Arena *a, Err *err);

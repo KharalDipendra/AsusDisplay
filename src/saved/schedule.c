@@ -6,7 +6,32 @@
 
 static const char FILE_NAME[] = "schedule.json";
 
-// ---- settings file
+// ---- what is in effect now
+
+static int minute_of_day(const ScheduleEntry *e) {
+    return MIN(e->hour, 23) * 60 + MIN(e->minute, 59);
+}
+
+// The last enabled entry that starts no later than `latest`. Of two at the same time the later one
+// in the list counts.
+static const ScheduleEntry *last_entry_until(const Schedule *s, int latest) {
+    const ScheduleEntry *best = NULL;
+    for (const ScheduleEntry *e = s->at; e < s->at + s->count; e++) {
+        if (!e->enabled || minute_of_day(e) > latest) continue;
+        if (!best || minute_of_day(e) >= minute_of_day(best)) best = e;
+    }
+    return best;
+}
+
+const ScheduleEntry *schedule_active(const Schedule *s, int hour, int minute) {
+    enum { MIDNIGHT = 24 * 60 };
+    if (!s->enabled) return NULL;
+    int now = CLAMP(hour, 0, 23) * 60 + CLAMP(minute, 0, 59);
+    const ScheduleEntry *today = last_entry_until(s, now);
+    return today ? today : last_entry_until(s, MIDNIGHT);
+}
+
+// ---- the file
 
 static bool read_entry(const Json *j, ScheduleEntry *out) {
     Fields f = fields_of(j);
@@ -28,9 +53,9 @@ Schedule schedule_load(Arena *a) {
                   .monitor = field_optional_str(&f, "target_monitor")};
     const Json *entries = field_list(&f, "entries");
     if (!f.ok) return (Schedule){0};
-    s.entries = NEW_ARRAY(a, ScheduleEntry, entries->count);
+    s.at = NEW_ARRAY(a, ScheduleEntry, entries->count);
     JSON_EACH (entry, entries)
-        if (!read_entry(entry, &s.entries[s.count++])) return (Schedule){0};
+        if (!read_entry(entry, &s.at[s.count++])) return (Schedule){0};
     return s;
 }
 
@@ -50,7 +75,7 @@ bool schedule_save(const Schedule *s, Err *err) {
     Arena t = {0};
     Json *entries = json_array(&t), *j = json_object(&t);
     for (size_t i = 0; i < s->count; i++)
-        json_add(entries, entry_json(&t, &s->entries[i]));
+        json_add(entries, entry_json(&t, &s->at[i]));
     json_set(j, "enabled", json_new_bool(&t, s->enabled));
     json_set(j, "target_monitor", json_new_str(&t, s->monitor));
     json_set(j, "entries", entries);
@@ -59,47 +84,16 @@ bool schedule_save(const Schedule *s, Err *err) {
     return ok;
 }
 
-// ---- time of day
-
-// Digits with white space around them, below `limit`. `end` is where the text must stop.
-static bool parse_part(const char *s, const char *end, int limit, u8 *out) {
-    while (s < end && is_space((u8)*s))
-        s++;
-    while (end > s && is_space((u8)end[-1]))
-        end--;
-    if (s == end) return false;
-    int value = 0;
-    for (; s < end; s++) {
-        if (!is_digit((u8)*s)) return false;
-        value = value * 10 + (*s - '0');
-        if (value >= limit) return false;
+Schedule schedule_copy(Arena *a, const Schedule *s) {
+    Schedule copy = *s;
+    copy.monitor = str_dup(a, s->monitor);
+    copy.at = NEW_ARRAY(a, ScheduleEntry, s->count);
+    for (size_t i = 0; i < s->count; i++) {
+        ScheduleEntry *e = &copy.at[i];
+        *e = s->at[i];
+        e->id = str_dup(a, e->id);
+        e->name = str_dup(a, e->name);
+        e->profile = str_dup(a, e->profile);
     }
-    *out = (u8)value;
-    return true;
-}
-
-bool parse_time(const char *text, u8 *hour, u8 *minute) {
-    const char *colon = strchr(text, ':');
-    return colon && parse_part(text, colon, 24, hour)
-           && parse_part(colon + 1, colon + strlen(colon), 60, minute);
-}
-
-const ScheduleEntry *schedule_active(const Schedule *s, int hour, int minute) {
-    if (!s->enabled) return NULL;
-    int now = CLAMP(hour, 0, 23) * 60 + CLAMP(minute, 0, 59), best_past = -1, best_any = -1;
-    const ScheduleEntry *past = NULL,
-                        *any = NULL; // the latest one before now, else yesterday's last
-    for (const ScheduleEntry *e = s->entries; e < s->entries + s->count; e++) {
-        if (!e->enabled) continue;
-        int at = MIN(e->hour, 23) * 60 + MIN(e->minute, 59);
-        if (at >= best_any) {
-            best_any = at;
-            any = e;
-        }
-        if (at <= now && at >= best_past) {
-            best_past = at;
-            past = e;
-        }
-    }
-    return past ? past : any;
+    return copy;
 }

@@ -68,4 +68,3 @@ void json_add(Json *array, Json *item);
 void json_set(Json *object, const char *key, Json *value);
 // By the bytes of the keys.
 void json_sort(Json *object);
-Json *json_copy(Arena *a, const Json *j);

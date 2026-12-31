@@ -31,10 +31,6 @@ static double signed_area(const Point *p, size_t n) {
     }
     return sum * 0.5;
 }
-double polygon_area(const Point *p, size_t n) {
-    if (n < 3 || !all_finite(p, n)) return 0.0;
-    return finite_or_zero(fabs(signed_area(p, n)));
-}
 
 static void copy_counter_clockwise(Point out[3], const Point p[3]) {
     bool reverse = signed_area(p, 3) < 0;

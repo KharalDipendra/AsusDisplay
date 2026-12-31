@@ -13,3 +13,12 @@ bool parse_bool(const char *s, bool *out);
 
 // strtod(), but faster for numbers like 0.4124, which files of measurements are full of.
 double read_double(const char *s, char **end);
+
+// The nearest whole number, halves up. What is outside of the range becomes the end of it. round()
+// would do too, but it is in a library of its own, which would have to be loaded at every start.
+static inline u32 nearest_u32(double v) {
+    if (!(v > 0)) return 0;
+    if (v >= UINT32_MAX) return UINT32_MAX;
+    u32 whole = (u32)v;
+    return whole + (v - whole >= 0.5);
+}

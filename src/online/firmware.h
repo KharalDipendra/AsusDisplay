@@ -2,12 +2,8 @@
 // names follow a pattern, so the only way to find out is to ask for the next ones.
 #pragma once
 #include "base/json.h"
+#include "monitor/monitor.h"
 
-typedef struct {
-    u16 version;
-    // ProArt monitors with a calibration controller have a second number for that; 0 for none.
-    u16 mcu;
-} Firmware;
 typedef struct {
     const char *model;
     Firmware installed;
@@ -17,10 +13,10 @@ typedef struct {
     const char *url;
 } FirmwareCheck;
 
-// Asks the server, which takes seconds. `model` is kept, not copied.
-FirmwareCheck firmware_check(Arena *a, const char *model, Firmware installed);
-// `installed_label` is the installed version as ASUS writes it.
-Json *firmware_json(Arena *a, const FirmwareCheck *check, const char *installed_label);
+// Asks the server, which takes seconds. False when that is not possible. `model` is kept, not
+// copied.
+bool firmware_check(Arena *a, const char *model, Firmware installed, FirmwareCheck *out, Err *err);
+Json *firmware_json(Arena *a, const FirmwareCheck *check);
 // Returns the path of the file, or NULL on error.
 char *firmware_download(Arena *a, const char *url, const char *dir, Err *err);
 

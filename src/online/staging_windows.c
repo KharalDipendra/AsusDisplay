@@ -23,12 +23,23 @@ char *stage_parent(Arena *a, Err *err) {
     return NULL;
 }
 
-// Called before anything is unpacked, so there are only files in it.
+static bool is_link(Arena *a, const char *path) {
+    DWORD attributes = GetFileAttributesW(wide_path(a, path));
+    return attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_REPARSE_POINT;
+}
+static void remove_tree(Arena *a, const char *folder) {
+    // Never follows a link out of the folder. RemoveDirectoryW removes the link itself.
+    if (!is_link(a, folder)) {
+        StrList names = list_dir(a, folder);
+        for (size_t i = 0; i < names.len; i++) {
+            const char *entry = path_join(a, folder, names.at[i]);
+            if (!remove_file(entry)) remove_tree(a, entry);
+        }
+    }
+    RemoveDirectoryW(wide_path(a, folder));
+}
 void stage_remove(const char *folder) {
     Arena t = {0};
-    StrList names = list_dir(&t, folder);
-    for (size_t i = 0; i < names.len; i++)
-        remove_file(path_join(&t, folder, names.at[i]));
-    RemoveDirectoryW(wide_path(&t, folder));
+    remove_tree(&t, folder);
     arena_release(&t);
 }

@@ -27,6 +27,8 @@ void *arena_alloc(Arena *a, size_t size);
 void arena_release(Arena *a);
 // The same, but keeps one block, for an arena that is about to be filled again.
 void arena_reset(Arena *a);
+// Gives back everything in `to` and moves there what is in `from`, for things that change hands.
+void arena_move(Arena *to, Arena *from);
 
 // Gives back only what was handed out since the mark was taken.
 typedef struct {

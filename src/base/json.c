@@ -117,15 +117,3 @@ void json_sort(Json *object) {
     while (object->last && object->last->next)
         object->last = object->last->next;
 }
-
-Json *json_copy(Arena *a, const Json *j) {
-    Json *copy = NEW(a, Json);
-    *copy = *j;
-    copy->key = str_dup(a, j->key);
-    copy->child = copy->last = copy->next = NULL;
-    copy->count = 0;
-    if (j->kind == JSON_STRING) copy->s = str_dup(a, j->s);
-    JSON_EACH (item, j)
-        json_add(copy, json_copy(a, item));
-    return copy;
-}

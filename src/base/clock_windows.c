@@ -18,13 +18,5 @@ void sleep_ms(u32 ms) {
 LocalTime local_time(void) {
     SYSTEMTIME t;
     GetLocalTime(&t);
-    return (LocalTime){
-        .year = t.wYear,
-        .month = t.wMonth,
-        .day = t.wDay,
-        .hour = t.wHour,
-        .minute = t.wMinute,
-        .second = t.wSecond,
-        .weekday = t.wDayOfWeek,
-    };
+    return (LocalTime){t.wHour, t.wMinute};
 }

@@ -3,7 +3,7 @@
 #include "base/file.h"
 #include "base/sha256.h"
 #include "base/text.h"
-#include "bus/http.h"
+#include "http.h"
 #include "install.h"
 #include "staging.h"
 #include "version.h"
@@ -96,11 +96,9 @@ bool update_apply(Arena *a, const UpdateInfo *u, bool relaunch_gui, bool interac
     if (!expected) return false;
     char *stage = stage_make(a, err);
     if (!stage) return false;
-    char *file = path_join(a, stage, u->asset_name);
-    if (!download_verified(u, file, expected, err)) {
-        stage_remove(stage);
-        return false;
-    }
-    Download d = {u, stage, file, relaunch_gui, interactive};
-    return install_download(a, &d, out, err);
+    Download d = {u, stage, path_join(a, stage, u->asset_name), relaunch_gui, interactive};
+    // An install that succeeds, or is left to the user, sees to the folder itself.
+    bool ok = download_verified(u, d.file, expected, err) && install_download(a, &d, out, err);
+    if (!ok) stage_remove(stage);
+    return ok;
 }

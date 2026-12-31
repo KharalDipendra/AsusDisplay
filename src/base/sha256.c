@@ -105,8 +105,8 @@ static void add_blocks_with_instructions(u32 state[8], const u8 *data, size_t co
 
 static bool has_instructions(void) {
     u32 a, b, c, d;
-    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && b & bit_SHA
-           && __builtin_cpu_supports("sse4.1");
+    if (!__get_cpuid(1, &a, &b, &c, &d) || ~c & (bit_SSSE3 | bit_SSE4_1)) return false;
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && b & bit_SHA;
 }
 #else
 static void add_blocks_with_instructions(u32 state[8], const u8 *data, size_t count) {

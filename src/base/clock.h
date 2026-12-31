@@ -10,10 +10,8 @@ static inline u64 now_ms(void) {
 
 void sleep_ms(u32 ms);
 
-// What the clock on the wall says. Weekday 0 is Sunday.
+// What the clock on the wall says.
 typedef struct {
-    int year, month, day;
-    int hour, minute, second;
-    int weekday;
+    int hour, minute;
 } LocalTime;
 LocalTime local_time(void);

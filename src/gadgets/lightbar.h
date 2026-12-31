@@ -8,19 +8,19 @@ enum { LIGHTBAR_VID = 0x0B05, LIGHTBAR_PID = 0x1AC8, LIGHTBAR_REPORT_LEN = 65, L
 
 // How the coloured light moves. The numbers are the device's own.
 typedef enum {
-    EFFECT_STATIC = 1,
-    EFFECT_BREATH,
-    EFFECT_STROBE,
-    EFFECT_CYCLE,
-    EFFECT_RAINBOW,
-} Effect;
+    GLOW_STATIC = 1,
+    GLOW_BREATH,
+    GLOW_STROBE,
+    GLOW_CYCLE,
+    GLOW_RAINBOW,
+} Glow;
 
 // Everything a person can set: the white light in front, and the coloured one.
 typedef struct {
     bool front_on, rgb_on;
     u8 brightness, r, g, b; // brightness in percent
     u16 kelvin;
-    Effect effect;
+    Glow glow;
 } LightbarZones;
 
 // Texts are NULL when unknown.
@@ -40,7 +40,7 @@ void lightbar_state(Hid *h, Arena *a, LightbarState *out);
 bool lightbar_apply(Hid *h, const LightbarZones *zones, Err *err);
 bool lightbar_off(Hid *h, Err *err);
 bool lightbar_set_white(Hid *h, u8 brightness, u16 kelvin, Err *err);
-bool lightbar_set_rgb(Hid *h, Effect effect, u8 r, u8 g, u8 b, Err *err);
+bool lightbar_set_rgb(Hid *h, Glow glow, u8 r, u8 g, u8 b, Err *err);
 bool lightbar_front_off(Hid *h, Err *err);
 bool lightbar_rgb_off(Hid *h, Err *err);
 
@@ -48,8 +48,8 @@ bool lightbar_rgb_off(Hid *h, Err *err);
 
 LightbarZones lightbar_default_zones(void);
 // A word a person may type, such as "breathing" or "color-cycle".
-bool effect_parse(const char *word, Effect *out);
-const char *effect_name(Effect effect); // "Static"
+bool glow_parse(const char *word, Glow *out);
+const char *glow_name(Glow glow); // "Static"
 
 Json *lightbar_state_json(Arena *a, const LightbarState *state);
 // The zones as members of an object, and back.

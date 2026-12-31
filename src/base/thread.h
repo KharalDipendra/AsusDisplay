@@ -29,11 +29,10 @@ bool thread_start(Thread *t, void (*run)(void *), void *arg);
 void thread_join(Thread t);
 void thread_detach(Thread t);
 
-void mutex_init(Mutex *m);
+// A mutex and a condition start as MUTEX_INIT and COND_INIT.
 void mutex_lock(Mutex *m);
 void mutex_unlock(Mutex *m);
 
-void cond_init(Cond *c);
 void cond_signal(Cond *c);
 // Gives up the locked mutex while it waits. 0 waits for ever. May return early for no reason, so
 // the caller looks again whether what it waits for has happened.

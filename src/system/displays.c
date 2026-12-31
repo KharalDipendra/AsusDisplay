@@ -1,4 +1,14 @@
 #include "displays.h"
+#include "base/text.h"
+#include <string.h>
+
+bool same_display(const char *a, const char *b) {
+    size_t length = strcspn(a, "#");
+    if (strcspn(b, "#") != length) return false;
+    for (size_t i = 0; i < length; i++)
+        if (to_lower((u8)a[i]) != to_lower((u8)b[i])) return false;
+    return true;
+}
 
 static Json *rect_json(Arena *a, ScreenRect r) {
     Json *j = json_object(a);

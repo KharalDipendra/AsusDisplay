@@ -20,6 +20,9 @@ struct IdleWatch {
     Source source;
     // To the session bus, or to the system bus for the login manager.
     DBus bus;
+    // When none answered: they are asked again then, in now_ms() terms. After logging in, this
+    // program may be running before they are.
+    u64 search_at;
 };
 
 // Nobody waits longer than this for one answer: the worker thread has monitors to look after.
@@ -122,16 +125,19 @@ static bool ask(IdleWatch *w, u64 *ms) {
 }
 
 static bool find_source(IdleWatch *w, u64 *ms) {
+    enum { PAUSE_MS = 60000 };
     for (w->source = SOURCE_XPRINTIDLE; w->source < SOURCE_NONE; w->source++) {
         if (w->source == SOURCE_LOGIN) dbus_close(&w->bus); // that one is on the other bus
         if (ask(w, ms)) return true;
     }
     dbus_close(&w->bus);
+    w->search_at = now_ms() + PAUSE_MS;
     return false;
 }
 
 bool idle_time_ms(IdleWatch *w, u64 *out) {
-    return w->source == SOURCE_UNKNOWN ? find_source(w, out) : ask(w, out);
+    bool is_time = w->source == SOURCE_NONE && now_ms() >= w->search_at;
+    return is_time || w->source == SOURCE_UNKNOWN ? find_source(w, out) : ask(w, out);
 }
 
 IdleWatch *idle_watch_start(Arena *a) {
