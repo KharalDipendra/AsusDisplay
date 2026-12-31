@@ -38,17 +38,17 @@ Every folder in `src` is a part with one job. A part may include headers only fr
 | Part | Its one job | May use |
 |---|---|---|
 | `base` | Memory, text, files, processes, threads, JSON, and on Windows the list of attached displays, which `bus` and `system` both need. Knows nothing about monitors | nothing |
-| `bus` | Bytes on wires: DDC/CI over I2C or dxva2, USB HID, HTTP. Knows no product | `base` |
+| `bus` | Bytes on wires: DDC/CI over I2C or dxva2, USB HID, D-Bus. Knows no product | `base` |
 | `monitor` | What a monitor is, what its settings mean and how the hardware behaves. **The core** | `base` `bus` |
 | `gadgets` | The other ASUS hardware on the desk: light bar and ProArt dial | `base` `bus` |
-| `system` | The computer: displays, HDR, theme, colour profiles, programs in use, idle time, starting at sign-in | `base` |
-| `online` | What comes from the internet: firmware versions, factory colour reports, new releases of this program | `base` `bus` |
+| `system` | The computer: displays, HDR, theme, colour profiles, programs in use, idle time, starting at sign-in | `base` `bus` |
+| `online` | What comes from the internet: firmware versions, factory colour reports, new releases of this program | `base` `bus` `monitor` |
 | `saved` | What the user has saved: preferences, profiles, schedule, program rules, shortcuts, light bar rules. Files, and what they say should be in effect now | `base` `monitor` `gadgets` `system` |
 | `remote` | What the command-line tool can ask of a set of monitors, the answers, and the connection that carries both to a running app | `base` `monitor` `saved` `system` |
-| `cli` | The program `asusdisplay` | all of the above but `gadgets` |
-| `service` | The thread that owns all hardware while the app runs | all of the above but `cli` |
+| `cli` | The program `asusdisplay` | all of the above |
+| `service` | The thread that owns all monitors while the app runs | all of the above but `cli` |
 | `draw` | Pixels in memory: font files, lines of text, shapes, colours | `base` |
-| `desktop` | The window, keyboard, mouse, clipboard, tray, dialogs: X11, Wayland, D-Bus and Win32, spoken directly | `base` `draw` |
+| `desktop` | The window, keyboard, mouse, clipboard, tray, dialogs, gamepad: X11, Wayland, D-Bus and Win32, spoken directly | `base` `bus` `draw` |
 | `ui` | Widgets | `base` `draw` `desktop` |
 | `app` | The program `asusdisplay-gui`: what is on screen and what a person can do | all of the above but `cli` |
 
@@ -72,7 +72,8 @@ Every folder in `src` is a part with one job. A part may include headers only fr
 thin shell around it.
 
 A file `name_linux.c` or `name_windows.c` holds what differs between the two systems and `name.c` what does not. Their header says what
-both have to do. The Makefile picks one of them, so there is nothing to choose while the program runs.
+both have to do. The Makefile picks one of them. The one thing that is chosen while the program runs is whether a Linux session speaks
+Wayland or X11, in `desktop/display_linux.c`.
 
 ## Four ideas that shape everything
 
@@ -99,73 +100,104 @@ protects any monitor, because no two threads ever see the same one.
 | Thread | Owns | Talks through |
 |---|---|---|
 | main | the window, `App` and everything on screen | takes `Event`s, sends `Request`s |
-| service | every open monitor and USB device, the baselines, the timers of everything automatic | takes `Request`s, sends `Event`s |
+| service | every open monitor and USB device, what "Revert" goes back to, the timers of everything automatic | takes `Request`s, sends `Event`s |
 | server | the local socket on which `asusdisplay` and a second start of the app call | sends a `Request` and waits for its answer |
-| gamepad | the open gamepad devices | sends `Event`s |
-| download | one firmware file, update or report at a time; ends when it is done | sends `Event`s |
+| gamepad | the open gamepad devices. Belongs to `app`, runs only while the remote control is on | sends `Request`s |
+| download | one firmware file, update or report after the other; ends when none is left | sends `Event`s |
 
-On Windows the window has a thread of its own as well, because moving a window blocks the thread it belongs to.
+On Windows the window has a thread of its own as well, because moving a window blocks the thread it belongs to. A file dialog that is a program
+or a call that blocks gets one until it closes, and a search for firmware asks for several names at once, on threads that end with it.
 
 A `Request` and an `Event` are tagged unions: `kind` says which member counts, and each kind has a member with its own named fields. Whatever a
 message points to lives in the message's own arena, which moves with it. There are two queues, both in
-[`service/channel.h`](../src/service/channel.h), and they are the only memory that threads share.
+[`service/channel.h`](../src/service/channel.h), and they are the only memory that app and service share. `service` knows nothing of windows: the
+app gives `service_start()` the function that wakes its loop when there is an event.
 
 ### Inside `monitor`
 
 | File | Owns |
 |---|---|
 | `model` | what the name of a model tells: product line, OLED, dock |
+| `codes` | the numbers of the VCP codes, by name |
 | `setting`, `catalog` | the table of all settings. It is constant: `const Setting *` can be kept and passed between threads |
 | `edit` | text to `Edit`, value to text |
+| `reading` | what a monitor answered for a setting, and how to show it |
 | `registers` | the codes of one monitor: reading, writing, and remembering what is still true |
-| `rules` | how the hardware behaves (see below) |
+| `capabilities` | the text in which a monitor lists its codes |
+| `rules` | how the hardware behaves (see below). Answers questions, needs no monitor |
 | `monitor` | one open monitor: who it is, which settings it has, reading and changing one setting |
 | `snapshot` | the values of many codes at once: taking them, putting them back in an order the monitor can follow |
 | `finder` | finding monitors, and picking one by what the user typed |
+| `battery_care`, `dial_owner` | two small matters of single product lines: how bright a portable monitor should be on its battery, and whether a ProArt dial works the menu or the computer |
 
 ### Inside `service`
 
-The service thread runs a loop: do the next request; if there is none, do what a timer says is due; if nothing is due, read a monitor that has
-not been read yet; otherwise sleep until the next of these. Its state is split between parts that do not know each other:
+The service thread runs a loop: do the next request; if there is none, do what a timer says is due; then read a monitor that has not been read
+yet, or what a change left unread; otherwise sleep until the next of these. Its state is split between parts with one subject each. All but
+the last three of this table work on the same `Desk`, which they are handed:
 
 | File | Owns |
 |---|---|
 | `service` | the loop and the timers. Decides *when*, never *how* |
-| `desk` | the monitors: the list, looking for them again, and what is remembered about one that went away |
-| `change` | carrying out an `Edit`: write, wait as the rules say, read back what changed, copy it to monitors of the same model |
-| `baseline` | what "Revert" goes back to: taking it, comparing with it, restoring it |
-| `autopilot` | the schedule, program rules, dimming when idle, rotation: what should be in effect, and what already is |
-| `gadget_care` | light bar and dial |
-| `computer` | the settings of the operating system that the app shows |
-| `downloads` | the threads that fetch things |
+| `channel` | the two queues, and which waiting request a newer one replaces |
+| `desk` | the monitors: the list, looking for them again, what is remembered about one that went away, and telling the app their values |
+| `undo` | what one monitor had before the changes that were not kept. Knows no desk |
+| `baseline` | keep, revert and compare, with `desk` and `undo` |
+| `change` | carrying out an `Edit` or a profile: write, wait as the rules say, read back what changed, copy it to monitors of the same model |
+| `autopilot` | the schedule, program rules, dimming when idle, rotation, battery care: what should be in effect, and what already is. `autopilot_monitors` does it to the monitors |
+| `shortcut_actions` | what each shortcut does, and on which monitor the program has opened the menu |
+| `gadget_care`, `lightbar_care` | the dial, whose keys go to `shortcut_actions`, and the light bar with its rules |
 | `calls` | answering the command-line tool, with the monitors that are open already |
+| `computer`, `polling` | the settings of the operating system that the app shows, and looking for changes where the system tells of none |
+| `profiles` | the files of the saved profiles |
+| `downloads` | the threads that fetch things |
+| `server` | the socket and its thread |
 
 ### Inside `app`
 
-`App` is a list of small structs, one per subject, each with its own header and file: `MonitorsView`, `AutomationView`, `GadgetsView`,
-`ComputerView`, `UpdateView`, `Dialogs`. Each has the same three kinds of function: take in an event, do what a person asked, answer what a page
-wants to know. Pages, in `app/pages`, read these structs and call these functions. A page never sends a `Request` itself and holds nothing.
+`App` is a list of small structs, the views, one per subject and each with its own header and file. A view has three kinds of function: take in
+an event, do what a person asked, answer what a page wants to know. Three rules keep them apart:
+
+- a function that only reads takes the view as `const`;
+- a function that changes something takes one view and no other;
+- only `app.c` knows several views, and does what more than one of them has a part in.
+
+| File | Owns |
+|---|---|
+| `monitors_view` | the monitors as they are on screen. `monitors_edit` is what a person changes on them, `monitor_rows` what can be read off them |
+| `profiles_view`, `schedule_view`, `program_rules_view` | the list of profiles, the plan for the day, the rules for programs, each with what Undo restores |
+| `lightbar_view`, `dial_view`, `battery_view` | the light bar with its presets and rules, the ProArt dial, the care for batteries |
+| `computer_view`, `update_view` | what the operating system has set, new versions of this program |
+| `shortcut_keys` | the keys that are wanted for shortcuts, and which of them the system gave us |
+| `notice`, `question` | the short message in the corner, and the question before a setting that interrupts the picture |
+| `navigation`, `look`, `words` | which pages there are, how they look, what they are called |
+| `tray_menu`, `gamepad_remote` | two more ways to work a monitor, without the window |
+| `app` | connects the views: each event to those it concerns |
+| `main` | the loop, the window, one frame |
+
+Pages are in `app/pages`, one file for each page or card. They read the views and call their functions. A page never sends a `Request` itself.
+What a person has begun and not finished, such as a name that is typed but not saved, is in `pages/drafts.h` and belongs to `main`.
 
 ## The journey of one change
 
 Someone moves the brightness slider.
 
 ```
-main     ui_slider()               returns the new value, 62
-main     monitors_edit()           sets the copy on screen to 62, marked "on its way", and sends
-                                   Request {REQUEST_EDIT, monitor 3, Edit {SETTING_BRIGHTNESS, 62}}
-queue                              a slider move that still waits is replaced by this newer one
-service  change_carry_out()        asks the rules, then
-monitor    monitor_edit()          turns 62 into the value of the code: limits, scale, shared bits
-monitor      register_write()      writes code 0x10 and remembers it
-bus            ddc_set()           7 bytes on the wire, then the 50 ms the monitor needs
-service  change_read_back()        reads again what rules_effect() says a change of brightness changes: nothing else
-service  desk_publish()            Event {EVENT_SETTINGS, monitor 3, the values as they are now}
-main     monitors_take()           replaces the copy, unless the user has moved the slider again since
+main     ui_slider()                 returns the new value, 62
+main     monitors_edit()             sets the copy on screen to 62, marked "on its way", and sends
+                                     Request {REQUEST_EDIT, monitor 3, Edit {SETTING_BRIGHTNESS, 62}}
+queue                                a slider move that still waits is replaced by this newer one
+service  change_carry_out_request()  asks the rules, then
+monitor    monitor_edit()            turns 62 into the value of the code: limits, scale, shared bits
+monitor      register_write()        writes code 0x10 and remembers it
+bus            ddc_set()             7 bytes on the wire, then the 50 ms the monitor needs
+service    read_back()               reads again what rules_effect() says a change of brightness changes: nothing else
+service    desk_publish()            Event {EVENT_SETTINGS, monitor 3, the values as they are now}
+main     monitors_take()             replaces the copy, unless the user has moved the slider again since
 ```
 
 `asusdisplay set brightness 62` takes the same road from `monitor_edit()` down. When the app is running, the tool hands the request to it
-instead, because two programs talking to one monitor at once get each other's answers. The app then takes the road from `change_carry_out()`,
+instead, because two programs talking to one monitor at once get each other's answers. The app then takes the road from `monitor_edit()` too,
 so its window shows the change as well.
 
 ## Where the hardware rules live
@@ -200,7 +232,7 @@ program ends. `src/PARTS` lists them all, and `make check` looks in the object f
 
 ## Hard cases
 
-The design was tried on these before the code was written. Each has a test with the same name in `tests/service.c`.
+Each has a test with the same name in `tests/service.c`.
 
 **Dragging a slider.** The app sends a request for each step. A waiting request for the same setting is replaced, so the monitor gets the
 newest value as fast as it can take one, and never falls behind. Answers carry the number of the last request the service had seen. While a newer
@@ -208,7 +240,7 @@ one is on its way the app ignores them, so the slider doesn't jump back.
 
 **Changing the picture mode.** The rule for the mode says: reaches the whole picture, forget everything, ask for the mode until it reports the new
 one, at most 700 ms. The visible part, Picture, is read first and published, then Colour, HDR and Gaming. Before each read the service looks whether
-a request waits that makes the rest pointless, such as another mode, and stops there.
+a newer request waits, and gives way to it. What was left unread is read afterwards, unless the newer change made that pointless.
 
 **A monitor stops answering.** The write fails, the read after it fails. `desk` closes the list and finds monitors anew. A monitor keeps its handle
 and its notes for as long as the program runs, so a request that was queued before still means the same monitor, or none if it is gone. When one
@@ -216,14 +248,21 @@ that answered before is still silent after a second search, the app is told and 
 
 **The tool is used while the app runs.** The tool finds the app's socket and token in the runtime folder and sends its question. The server thread
 passes it on as a request, so it waits its turn behind a slider drag instead of getting in between. If the app does not answer in time the tool
-says so. It doesn't try the bus itself, since the app may be in the middle of a message.
+says so, and the app drops the question. The tool doesn't try the bus itself then, since the app may be in the middle of a message. It does so
+only when nothing listens on the socket. Either way it prints the same text.
 
 **A program rule applies a profile.** `saved/program_rules` decides which rule matches, from a list of running programs and nothing else.
-`autopilot` compares that with what it applied last and does nothing if it is the same. Otherwise `snapshot` writes the profile, and the values it
-leaves become the baseline: an automatic change isn't something the user would want to be asked about when leaving.
+`autopilot` compares that with what it applied last and does nothing if it is the same. When only a monitor has come back, only that one gets it.
+Otherwise `snapshot` writes the profile, and the values it leaves become the baseline: an automatic change isn't something the user would want to be
+asked about when leaving.
+
+**Something changes while the screens are dimmed.** Dimming remembers the brightness it will put back, and whoever writes to a monitor would
+make that old. So every change makes the screens bright first, and the timer dims them again if nobody is there. A monitor that is gone at that
+moment, as many are while they sleep, keeps its note and gets its brightness when it returns.
 
 **Quitting with Revert.** The baseline is in the service, so the app sends one request and waits for one event. The service puts back every monitor
-that differs, and answers when it is done. The window stays and says so. Quitting while the monitor is silent ends after a time limit.
+that differs, and answers when it is done. It asks each monitor what it has first, since its own buttons may have changed something. The window
+stays meanwhile and says so. A silent monitor can hold this up for 30 seconds at most.
 
 ## Decisions
 
@@ -254,8 +293,25 @@ own code for each command.
 widgets to keep in step with the state. `Ui *` is passed along instead of being global. That is a word more per call, and it is what makes it possible to
 test a page without a window.
 
-**Our own renderer and window protocols.** The program would be shorter with a toolkit, and 30 times as large and 10 times slower to
-start. The owner asked for a program close to the machine, and what it needs of each protocol is a small part of it.
+**Our own renderer and window protocols.** The program would be shorter with a toolkit. The version in Rust used one: its app was a file of
+31 MB, took about 240 ms to open its window and 120 MB of memory, on a computer without a graphics card. This one is 0.5 MB, takes about 25 ms
+and 4 MB. What it needs of each protocol is a small part of it.
+
+**X11 and Wayland side by side**, chosen at the start. XWayland would do for both, but its picture is blurred
+on scaled screens, and some sessions come without it.
+
+**Assembly only where it was measured to win.** `draw/blend.h` lays colours over a row of pixels, which is where the time for a picture goes.
+`blend_x86.c` does it with SSE2 instructions in inline assembly, four pixels at a time, and `blend_c.c` in plain C for all other processors. `#if` picks
+one, and `tests/blend.c` proves that both give the same pixels. `-DNO_ASSEMBLY` builds the C one everywhere. Rows are done 1.5 to 3 times as fast
+that way. AVX2 brought nothing more on the short rows that a window consists of. The rest of the program waits for monitors, where assembly can't help.
+
+**Not painting beats painting fast.** `canvas` compares a frame with the one before, tile by tile, and paints only what is different. In an area it
+first finds the large solid boxes and leaves out what they hide. Each font face remembers its characters, kerning pairs and fallback fonts.
+
+**Small programs.** All is built for size, except `draw` and `ui`, which make every picture and are built for speed. Large state starts as all
+zeros, so it takes no room in the file: give a new field a meaning for 0. Tables hold short texts in place rather than pointers to them, because
+on Linux each pointer costs 32 bytes and work at the start. The Windows programs use the C runtime that is part of Windows 10. The Linux programs
+have no tables for unwinding the stack; build with `DEBUG=1` for stack traces.
 
 **X-macros and designated initialisers for tables, no other macro magic.** A table should read like a table. Everything else is a function.
 
@@ -263,12 +319,14 @@ start. The owner asked for a program close to the machine, and what it needs of 
 
 `make check` runs, besides the tests:
 
-- `tools/check_parts.py`: `#include` lines against the table in `src/PARTS`, and that no part has changeable state at file scope that isn't
-  listed there;
-- `make format-check`: the layout of the code, as `.clang-format` has it;
+- `tools/check_parts.py`: `#include` lines against the table in `src/PARTS`; no function longer than 300 lines; no changeable state at file scope
+  that isn't listed in `src/PARTS`; and no function that only its own file uses without `static`, so that a header shows what a module offers and
+  nothing else;
 - `tests/repo_hygiene.py`: no build output, private data or leftovers in the repository.
 
-Tests are programs in `tests`, one per part. `make check DEBUG=1` runs them with the address and undefined-behaviour checkers.
+CI also runs `make format-check`: the layout of the code, as `.clang-format` has it.
+
+Tests are programs in `tests`, one for each subject. The checks they share are in `tests/check.h`. `make check DEBUG=1` runs them with the address and undefined-behaviour checkers.
 [`tests/fake`](../tests/fake/README.md) has monitors made of text files, for both systems, that behave like real ones down to the side effects.
 
 ## How to

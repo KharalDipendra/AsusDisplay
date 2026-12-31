@@ -45,7 +45,7 @@ It's free and open source, lightweight, with no account and no telemetry.
 | | AsusDisplay | ASUS DisplayWidget Center | Twinkle Tray / ddcutil |
 |---|---|---|---|
 | **OS** | Linux & Windows | Windows only | Windows or Linux |
-| **Footprint** | ~0.5 MB zip, tarball or `.deb` (~1 MB GUI, ~0.3 MB CLI, plain C), no toolkit or runtime | ~600 MB (.NET + PyTorch) | Electron / CLI |
+| **Footprint** | ~0.4 MB zip, tarball or `.deb` (~0.5 MB GUI, ~0.2 MB CLI, plain C), no toolkit or runtime | ~600 MB (.NET + PyTorch) | Electron / CLI |
 | **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
 | **HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
 | **AppSync, Schedules, OLED Idle Dim & Target Mode** | Yes | No idle dim / schedule | Schedules / brightness only |
