@@ -1,0 +1,87 @@
+# AsusDisplay: one plain Makefile, no build system behind it and no libraries to fetch.
+#
+#   make                 the command-line tool and the app for Linux, in build/linux
+#   make OS=windows      the same for Windows, cross-compiled with mingw-w64, in build/windows
+#   make check           build and run the tests
+#   make install         copy the programs, udev rule and menu entry under $(DESTDIR)$(PREFIX)
+#   make DEBUG=1         no optimisation, with the address and undefined-behaviour checkers
+
+OS      ?= linux
+PREFIX  ?= /usr
+BUILD   := build/$(OS)$(if $(DEBUG),-debug)
+
+WARN     := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wstrict-prototypes -Wmissing-prototypes -Wvla
+CFLAGS   ?= $(if $(DEBUG),-O0 -g -fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer,-O2)
+COMMA    := ,
+ALL_CFLAGS = -std=gnu11 $(CFLAGS) $(WARN) -Isrc -ffunction-sections -fdata-sections -MMD -MP
+
+MODULES := base protocol transport device automation platform update
+CORE    := $(foreach m,$(MODULES),$(wildcard src/$m/*.c))
+CLI     := $(wildcard src/cli/*.c)
+GUI     := $(wildcard src/gui/*.c)
+TESTS   := $(wildcard tests/*.c)
+
+ifeq ($(OS),windows)
+  CC       := x86_64-w64-mingw32-gcc
+  WINDRES  := x86_64-w64-mingw32-windres
+  EXE      := .exe
+  OTHER    := linux
+  PLATFORM := -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -Wno-float-conversion
+  LIBS     := -static -lbcrypt -ldxva2 -lsetupapi -lhid -lwinhttp -lws2_32 -lgdi32 -lshell32 -lole32 -ladvapi32 -luser32 -lmscms -lshcore
+  LDFLAGS  := -Wl,--gc-sections $(if $(DEBUG),,-s)
+  GUI_LINK := -mwindows -ldwmapi -limm32 -lcomdlg32 -lpowrprof -ld3d11 -ldxgi
+  RESOURCE := $(BUILD)/packaging/windows/app.res
+else
+  CC       ?= cc
+  EXE      :=
+  OTHER    := windows
+  PLATFORM := -D_GNU_SOURCE -fPIE
+  LIBS     := -lpthread -lm
+  LDFLAGS  := -pie -Wl,--gc-sections,--as-needed,-z,relro,-z,now $(if $(DEBUG),-fsanitize=address$(COMMA)undefined,-s)
+  GUI_LINK :=
+  RESOURCE :=
+endif
+
+# A file ending in _linux.c or _windows.c is only for that system.
+only    = $(filter-out %_$(OTHER).c,$1)
+objects = $(patsubst %.c,$(BUILD)/%.o,$(call only,$1))
+
+LIB_OBJ := $(call objects,$(CORE))
+CLI_OBJ := $(call objects,$(CLI))
+GUI_OBJ := $(call objects,$(GUI))
+PROGRAMS := $(if $(CLI),$(BUILD)/asusdisplay$(EXE)) $(if $(GUI),$(BUILD)/asusdisplay-gui$(EXE))
+
+all: $(LIB_OBJ) $(PROGRAMS)
+
+$(BUILD)/%.o: %.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(ALL_CFLAGS) $(PLATFORM) -c $< -o $@
+
+$(BUILD)/packaging/windows/app.res: packaging/windows/app.rc
+	@mkdir -p $(@D)
+	$(WINDRES) -O coff $< $@
+
+$(BUILD)/asusdisplay$(EXE): $(LIB_OBJ) $(CLI_OBJ) $(RESOURCE)
+	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
+
+$(BUILD)/asusdisplay-gui$(EXE): $(LIB_OBJ) $(GUI_OBJ) $(RESOURCE)
+	$(CC) $(LDFLAGS) $^ $(LIBS) $(GUI_LINK) -o $@
+
+# Every tests/NAME.c is a program of its own that exits 0 when it passes.
+TEST_BIN := $(patsubst tests/%.c,$(BUILD)/tests/%$(EXE),$(call only,$(TESTS)))
+$(BUILD)/tests/%$(EXE): $(BUILD)/tests/%.o $(LIB_OBJ)
+	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
+
+check: $(TEST_BIN) $(PROGRAMS)
+	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $(RUN) $$t; done
+
+install: all
+	install -Dm755 $(BUILD)/asusdisplay $(DESTDIR)$(PREFIX)/bin/asusdisplay
+	install -Dm755 $(BUILD)/asusdisplay-gui $(DESTDIR)$(PREFIX)/bin/asusdisplay-gui
+
+clean:
+	rm -rf build
+
+-include $(LIB_OBJ:.o=.d) $(CLI_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(patsubst tests/%.c,$(BUILD)/tests/%.d,$(TESTS))
+.PHONY: all check install clean
+.SECONDARY:
