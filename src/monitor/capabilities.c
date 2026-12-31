@@ -1,11 +1,10 @@
 #include "capabilities.h"
+#include "codes.h"
+#include "model.h"
 #include "base/config.h"
 #include "base/file.h"
 #include "base/json.h"
 #include "base/text.h"
-#include "catalog.h"
-#include <stdio.h>
-#include <string.h>
 
 // ---- parser
 
@@ -81,59 +80,37 @@ Caps caps_parse(Arena *a, const char *raw) {
             used = start;
             continue;
         } // the values of something that is not a code
-        codes_add(&c.present, (u8)code);
+        codes_add(&c.codes, (u8)code);
         c.range[code].start = start;
         c.range[code].len = (u16)(used - start);
     }
     return c;
 }
 
-const u16 *caps_values(const Caps *c, u8 code, size_t *len) {
+const u16 *caps_values(const Caps *c, u8 code, size_t *count) {
     bool has = caps_has(c, code);
-    *len = has ? c->range[code].len : 0;
+    *count = has ? c->range[code].len : 0;
     return has ? c->pool + c->range[code].start : NULL;
 }
 bool caps_value(const Caps *c, u8 code, u16 value) {
-    size_t n;
-    const u16 *v = caps_values(c, code, &n);
-    while (n--)
-        if (*v++ == value) return true;
+    size_t count;
+    const u16 *values = caps_values(c, code, &count);
+    for (size_t i = 0; i < count; i++)
+        if (values[i] == value) return true;
     return false;
 }
-size_t caps_count(const Caps *c) {
-    return codes_count(&c->present);
-}
-
-bool caps_nits(const Caps *c, u16 *min_nits, u16 *div_nits) {
-    size_t n;
-    const u16 *v = caps_values(c, VCP_BRIGHTNESS, &n);
-    if (n != 2) return false;
-    *min_nits = v[0];
-    *div_nits = v[1];
+bool caps_nits(const Caps *c, u16 *lowest, u16 *coarse) {
+    size_t count;
+    const u16 *values = caps_values(c, VCP_BRIGHTNESS, &count);
+    if (count != 2) return false;
+    *lowest = values[0];
+    *coarse = values[1];
     return true;
-}
-void step_to_nits(u16 step, u16 max_step, u16 min_nits, u16 div_nits, char out[24]) {
-    u32 div = MAX(min_nits, div_nits), div_step = div - min_nits + 1u;
-    if (max_step && step >= max_step) {
-        strcpy(out, "Max");
-        return;
-    }
-    u32 nits = step <= 1          ? min_nits
-               : step <= div_step ? min_nits + step - 1u
-                                  : div + (step - div_step) * 10;
-    snprintf(out, 24, "%u nits", nits);
 }
 
 // ---- cache
 
-static char *cache_path(Arena *a) {
-    return path_join(a, config_dir(a), "caps_cache.json");
-}
-static Json *cache_read(Arena *a) {
-    char *text = read_text(a, cache_path(a));
-    Json *map = text ? json_parse(a, text, NULL) : NULL;
-    return json_is(map, JSON_OBJECT) ? map : NULL;
-}
+static const char CACHE[] = "caps_cache.json";
 
 char *caps_cache_key(Arena *a, const char *model, const char *serial) {
     char *m = str_trim(a, model);
@@ -142,8 +119,8 @@ char *caps_cache_key(Arena *a, const char *model, const char *serial) {
                : str_fmt(a, "%s::%s", m, serial ? str_trim(a, serial) : "");
 }
 char *caps_cache_load(Arena *a, const char *key, const u16 *firmware) {
-    const Json *entry = json_get(
-        cache_read(a), key); // {"raw", "firmware"}, or just the string in files from old versions
+    // {"raw", "firmware"}, or just the string in files from old versions.
+    const Json *entry = json_get(load_json(a, CACHE), key);
     const char *raw = json_str(json_is(entry, JSON_STRING) ? entry : json_get(entry, "raw"), "");
     i64 cached = json_int(json_get(entry, "firmware"), -1);
     return is_blank(raw) || (cached >= 0 && firmware && cached != *firmware) ? NULL
@@ -152,8 +129,8 @@ char *caps_cache_load(Arena *a, const char *key, const u16 *firmware) {
 void caps_cache_save(const char *key, const char *raw, const u16 *firmware) {
     if (is_blank(raw)) return;
     Arena t = {0};
-    Json *map = cache_read(&t);
-    if (!map) map = json_object(&t);
+    Json *map = load_json(&t, CACHE);
+    if (!json_is(map, JSON_OBJECT)) map = json_object(&t);
     i64 fw = firmware ? *firmware : -1;
     const Json *old = json_get(map, key);
     if (!str_eq(json_str(json_get(old, "raw"), NULL), raw)
@@ -163,13 +140,13 @@ void caps_cache_save(const char *key, const char *raw, const u16 *firmware) {
         json_set(entry, "firmware", firmware ? json_new_int(&t, fw) : json_null(&t));
         json_set(map, key, entry);
         json_sort(map);
-        write_json(cache_path(&t), map, NULL);
+        save_json(CACHE, map, NULL);
     }
     arena_release(&t);
 }
 void caps_cache_clear(void) {
     Arena t = {0};
-    remove_file(cache_path(&t));
+    remove_file(config_path(&t, CACHE));
     arena_release(&t);
 }
 
@@ -205,14 +182,14 @@ static const struct {
      "FF) EE(00 01) EF(02 0A) F3(02 03 04) F4(00 01 02 03 04) F5 F6 F7 F8(00 02 04 08) F9 FA FB FC(019F) FD(7879) "
      "FF)mswhql(1)asset_eep(40)mccs_ver(2.5))"},
 };
-static const char PROART[] =
+static const char PROART_CAPS[] =
     "(prot(monitor) type(LCD)model(ProArtDisplay) cmds(01 02 03 07 0C F3) vcp(02 04 05 08 0B 0C 0F 10 12 14(04 05 08 0E 0F 11) "
     "16 18 1A 52 60(0F 11 15) 61(01 02 03) 62 6B(00 01) 6C 6E 70 72 82(00 01) 87 8A 90 AA(01 02 03 04) C0 C6 CC(01 02 03 04 05 "
     "06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 24 25 26 27) D6(01 02 04 05) DD(00 01) E0 E1(00 01) E3(01 05 08 09 0A 0B 0E 14 16 "
     "17 1F 20) E4(00 01 02 03) E5(0503) E6 E7(00 02 06 60 61 62 63 70 71 72) E9 EA(00 01 02) EB(00 01 02 03 04 05 06 07 08 09 0A "
     "0B) EC(01 FF) EF F2 F4(00 01 02 03 04 05 09 0A FE) F5 F6 F7 F8 FB(01 02 03 04 08 09 0A 0B 0C 0E) FC(183D) FD(1A04) "
     "FF)mccs_ver(2.2)asset_eep(32)mpu(01)mswhql(1))";
-static const char PROART_WITHOUT_V[] =
+static const char PROART_WITHOUT_V_CAPS[] =
     "(prot(monitor) type(LCD)model(ProArtDisplay) cmds(01 02 03 07 0C F3) vcp(02 04 05 08 0B 0C 10 12 14(04 05 08 0E 0F) 16 18 "
     "1A 52 60(11 12 0F) 62 6C 6E 70 72 86(01 02 0B) 87(00 0A 14 1E 28 32 3C 46 50 5A 64) 8A 8D(01 02) 90 AC AE B6 C6 C8 CC(01 02 "
     "03 04 05 06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 24 25 26 27) D6(01 05) DF DC(26 0D 27 28 25 24 21 20 0E 0F) E1(00 01) "
@@ -221,9 +198,9 @@ static const char PROART_WITHOUT_V[] =
     "08 09 0A 0B 0C 0E 0F) FC(081F) FD(1A05) FF)mccs_ver(2.2)asset_eep(32)mpu(01)mswhql(1))";
 
 const char *caps_fallback(const char *model) {
-    model = bare_model(model);
+    model = model_without_brand(model);
     for (size_t i = 0; i < COUNT(FALLBACKS); i++)
         if (model_is(model, FALLBACKS[i].model)) return FALLBACKS[i].caps;
-    return product_line(model) == LINE_PROART ? str_findi(model, "v") ? PROART : PROART_WITHOUT_V
-                                              : NULL;
+    if (model_from_name(model).line != LINE_PROART) return NULL;
+    return str_findi(model, "v") ? PROART_CAPS : PROART_WITHOUT_V_CAPS;
 }

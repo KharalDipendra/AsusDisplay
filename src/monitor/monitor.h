@@ -1,107 +1,108 @@
-// One monitor: reads and writes settings by name, remembers what it last saw, and knows the quirks
-// of ASUS hardware.
+// One monitor: what it is, which settings it has, and reading and changing them. This is the only
+// way to a monitor for the rest of the program. A Monitor belongs to one thread.
 #pragma once
-#include "base/arena.h"
-#include "base/error.h"
-#include "bus/ddc.h"
 #include "capabilities.h"
 #include "catalog.h"
-
-enum { PIXEL_CLEANING_BIT = 0x0010 };
-
-typedef struct {
-    u16 current, max;
-    bool unavailable; // the monitor has the setting but locks it in the current mode
-    bool is_toggle, on;
-    const char *selected; // name of the active choice; NULL if none
-    char text[96];        // what to show
-} Reading;
-
-// Values for several codes at once: profiles, undo and compare.
-typedef struct {
-    CodeSet has;
-    u16 value[256];
-} VcpSet;
-static inline bool set_has(const VcpSet *s, u8 code) {
-    return codes_have(&s->has, code);
-}
-static inline void set_put(VcpSet *s, u8 code, u16 value) {
-    codes_add(&s->has, code);
-    s->value[code] = value;
-}
-static inline void set_drop(VcpSet *s, u8 code) {
-    codes_drop(&s->has, code);
-}
-static inline size_t set_count(const VcpSet *s) {
-    return codes_count(&s->has);
-}
-
-// Replies collected during one refresh, so a code shared by several settings is read once.
-typedef struct {
-    u8 state[256];
-    Vcp vcp[256];
-    const char *error[256];
-    Arena *arena;
-} ReadCache;
+#include "edit.h"
+#include "reading.h"
+#include "registers.h"
+#include "rules.h"
 
 typedef struct {
-    // Fixed once opened. The strings live in `arena`.
-    const char *id, *connector, *model; // connector may be NULL
+    // Set by monitor_open() and never changed. The texts live in `arena`.
+    const char *id;
+    // NULL when unknown.
+    const char *connector;
+    Model model;
     Edid edid;
-    bool has_edid;
-    ProductLine line;
-    bool is_asus, is_oled, is_dock, is_self_calibrating, usage_in_minutes;
-    // Settings.
-    bool use_cache;   // keep the capabilities string on disk
-    bool skip_sleeps; // tests
-    // Private to monitor.c.
+    bool has_edid, is_asus;
+
+    // May be set after opening. Keep the capabilities on disk, because reading them takes seconds;
+    // and leave out the pauses, for tests.
+    bool keep_caps, no_pauses;
+
+    // For the functions below alone.
     Arena arena;
-    Ddc *ddc;
+    Registers registers;
+    // Learned when first needed: they cost messages.
+    Layout layout;
+    bool speaks_asus;
+    const Setting *settings[SETTING_COUNT];
+    bool caps_asked, has_caps;
     Caps caps;
-    Err caps_err;
-    u8 caps_state, version_state, catalog_state, supported_state, old_layout_state;
-    Vcp version, shadow[256];
-    CodeSet known; // the codes whose `shadow` is still true
-    Feature features[MAX_FEATURES];
-    bool supported[MAX_FEATURES];
-    size_t feature_count;
+    Err caps_error;
 } Monitor;
 
-// Every monitor that answers DDC/CI, ASUS first, then by id.
-Monitor *monitors_find(Arena *a, const DdcOptions *options, size_t *count);
-void monitors_close(Monitor *m, size_t count);
-void monitor_init(Monitor *m, const Display *d);
-// "all", an index, or part of a model name, or a whole id, connector or serial number. NULL picks
-// the first.
-bool monitors_select(Arena *a, const Monitor *m, size_t count, const char *selector,
-                     size_t **picked, size_t *picked_count, Err *err);
+void monitor_open(Monitor *m, const Display *d);
+void monitor_close(Monitor *m);
+// For the pauses that the bus needs, see DdcOptions. `monitor_pause` does not go by it.
+void monitor_set_sleep_multiplier(Monitor *m, double multiplier);
+void monitor_pause(const Monitor *m, u32 ms);
 
-bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err); // raw access
-bool monitor_set(Monitor *m, u8 code, u16 value, Err *err);
-bool monitor_get_cached(Monitor *m, u8 code, ReadCache *cache, Vcp *out, Err *err);
-const Caps *monitor_caps(Monitor *m, Err *err); // NULL when the monitor gives none
-bool monitor_firmware(Monitor *m, u16 *version);
-bool monitor_mcu_firmware(Monitor *m, u16 *version);
-bool monitor_new_table(Monitor *m);
-bool monitor_old_layout(Monitor *m);
-bool monitor_is_blocked(Monitor *m, u8 code); // undo, compare and profiles must not write it
-bool monitor_speaks_asus(Monitor *m);
+// ---- what it is
 
-const Feature *monitor_feature(Monitor *m, const char *key); // case-insensitive; NULL if unknown
-size_t monitor_features(Monitor *m, bool all, const Feature *out[MAX_FEATURES]);
-const char *monitor_unsupported(Monitor *m, const Feature *f,
-                                Arena *a); // the reason, or NULL when supported
+// NULL when the monitor gives none and none are known for its model.
+const Caps *monitor_caps(Monitor *m, Err *err);
+Layout monitor_layout(Monitor *m);
 
-bool monitor_read(Monitor *m, const Feature *f, ReadCache *cache, Reading *out,
-                  Err *err); // cache may be NULL
-bool monitor_write(Monitor *m, const Feature *f, const char *input, bool force, Err *err);
-bool monitor_write_toggles(Monitor *m, const u16 *bits, const bool *on, size_t count, Err *err);
-bool choice_is_declared(const Feature *f, u16 value, const u16 *declared, size_t count);
-void describe(const Feature *f, Vcp vcp, Reading *out);
-bool is_locked(const Feature *f, Vcp vcp);
+typedef struct {
+    u16 version;
+    // Of the controller that calibrates the panel. 0 when there is none, or it does not tell.
+    u16 calibration;
+} Firmware;
+bool monitor_firmware(Monitor *m, Firmware *out, Err *err);
 
-int monitor_apply(Monitor *m, const VcpSet *values, bool skip_unchanged,
-                  Err *err); // codes written, -1 on error
-bool monitor_is_undoable(Monitor *m, const Feature *f);
-void monitor_undo_snapshot(Monitor *m, ReadCache *cache, VcpSet *out); // cache may be NULL
-void monitor_compare_snapshot(Monitor *m, ReadCache *cache, VcpSet *out);
+// ---- which settings it has
+
+// NULL when there is no such setting for this kind of monitor.
+const Setting *monitor_setting(Monitor *m, SettingId id);
+// Why this very monitor does not have it.
+typedef enum {
+    LACK_NOTHING,
+    LACK_NOT_ASUS,
+    LACK_NOT_ON_OLED,
+    LACK_CODE,
+    LACK_SWITCH,
+    LACK_VALUE,
+    LACK_MARKED,
+} Lack;
+Lack monitor_lack(Monitor *m, const Setting *s);
+enum { LACK_TEXT = 64 };
+void lack_text(Lack lack, const Setting *s, char out[LACK_TEXT]);
+// NULL unless this very monitor has it.
+const Setting *monitor_supported(Monitor *m, SettingId id);
+// One bit for each choice to offer: those this monitor lists, or all when it lists none of them.
+void monitor_offered(Monitor *m, const Setting *s, u64 out[2]);
+
+// ---- reading
+
+// Settings that share a code, or depend on the same other one, are read with one message until a
+// new round begins.
+bool monitor_read(Monitor *m, const Setting *s, Reading *out, Err *err);
+void monitor_new_round(Monitor *m);
+// Nothing that was asked for in this round got an answer.
+bool monitor_is_silent(const Monitor *m);
+// Without asking: the value as it was last read or written, if nothing since may have changed it.
+bool monitor_known(const Monitor *m, const Setting *s, u16 *value);
+// The monitor's menu counts this setting in steps that stand for something else, so only an answer
+// of the monitor tells how to show a new value.
+bool monitor_has_own_steps(Monitor *m, const Setting *s);
+// One code as it is. The first always asks, the second at most once a round.
+bool monitor_read_code(Monitor *m, u8 code, Vcp *out, Err *err);
+bool monitor_look_at_code(Monitor *m, u8 code, Vcp *out, Err *err);
+// The same as the first, with UNREADABLE for no answer.
+i32 monitor_value_of_code(Monitor *m, u8 code);
+// The charge of its battery in percent, UNREADABLE without one.
+i32 monitor_battery(Monitor *m);
+// It says that its screen is off. A monitor that says nothing may only be busy.
+bool monitor_is_off(Monitor *m);
+
+// ---- changing. `effect` tells what else the monitor will have changed; NULL if nobody asks
+
+bool monitor_edit(Monitor *m, Edit edit, Effect *effect, Err *err);
+// Bits of VCP_SWITCHES, in a single write.
+bool monitor_write_switches(Monitor *m, u16 on, u16 off, Effect *effect, Err *err);
+// One code as it is.
+bool monitor_write_code(Monitor *m, u8 code, u16 value, Effect *effect, Err *err);
+// The code of the picture mode, with the step in between that some modes need.
+bool monitor_write_mode(Monitor *m, u16 value, Effect *effect, Err *err);

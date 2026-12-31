@@ -1,37 +1,40 @@
-// The capabilities string a monitor advertises: which VCP codes it has and which values each
-// accepts.
+// The capabilities string of a monitor: which codes it has, and which values it takes for each.
 #pragma once
 #include "base/arena.h"
 #include "bus/protocol.h"
 
 typedef struct {
     const char *raw;
-    CodeSet present;
+    CodeSet codes;
+    // Each code's values are a piece of `pool`.
+    const u16 *pool;
     struct {
         u16 start, len;
-    } range[256]; // slice of `pool` for each code
-    const u16 *pool;
+    } range[256];
 } Caps;
 
-Caps caps_parse(Arena *a, const char *raw); // `raw` is kept, not copied
+// `raw` is kept, not copied.
+Caps caps_parse(Arena *a, const char *raw);
 static inline bool caps_has(const Caps *c, u8 code) {
-    return codes_have(&c->present, code);
+    return codes_have(&c->codes, code);
 }
-const u16 *caps_values(const Caps *c, u8 code, size_t *len); // NULL and 0 when the code is missing
-bool caps_value(const Caps *c, u8 code, u16 value);          // the code lists this value
-size_t caps_count(const Caps *c);
-// ProArt monitors advertise brightness as "minimum nits, nits at which steps grow to 10".
-bool caps_nits(const Caps *c, u16 *min_nits, u16 *div_nits);
-void step_to_nits(u16 step, u16 max_step, u16 min_nits, u16 div_nits, char out[24]);
+// NULL and 0 when the code is not there.
+const u16 *caps_values(const Caps *c, u8 code, size_t *count);
+bool caps_value(const Caps *c, u8 code, u16 value);
+// ProArt monitors list two values for the brightness: how many nits the lowest step has, and from
+// how many nits on the steps are 10 apart.
+bool caps_nits(const Caps *c, u16 *lowest, u16 *coarse);
 
-const char *caps_fallback(
-    const char *model); // known string for monitors that do not answer; NULL if none
+// What is known of monitors that do not send the string. NULL for all others.
+const char *caps_fallback(const char *model);
 
-// caps_cache.json: reading the string takes seconds, so it is kept per model, serial number and
-// firmware.
-char *caps_cache_key(Arena *a, const char *model,
-                     const char *serial); // NULL when the model is unknown
-char *caps_cache_load(Arena *a, const char *key,
-                      const u16 *firmware); // NULL when missing or written by other firmware
+// ---- caps_cache.json
+
+// Reading the string takes seconds, so it is kept by model, serial number and firmware. `serial`
+// and `firmware` may be NULL.
+// NULL when the model is unknown.
+char *caps_cache_key(Arena *a, const char *model, const char *serial);
+// NULL when there is none, or one of another firmware.
+char *caps_cache_load(Arena *a, const char *key, const u16 *firmware);
 void caps_cache_save(const char *key, const char *raw, const u16 *firmware);
 void caps_cache_clear(void);

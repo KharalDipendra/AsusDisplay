@@ -1,38 +1,51 @@
-// Battery care for portable ZenScreen monitors.
+// Portable monitors with a battery of their own (ZenScreen): deciding how bright the screen and how
+// strong the power over USB-C should be. Nothing here talks to a monitor.
 #pragma once
-#include "base/json.h"
+#include "reading.h"
+
+// What the user chose. Thresholds are in percent.
+typedef struct {
+    // Keep the screen at half brightness while the battery is low.
+    bool dim_when_low;
+    u8 dim_threshold;
+    // Pause charging when the battery is nearly full.
+    bool pause_when_full;
+    // Take less power from a laptop that runs on its own battery.
+    bool spare_laptop;
+    // Stop powering other devices while the battery is low.
+    bool stop_power_out;
+    u8 power_out_threshold;
+    // Kept for the settings file. Nothing uses them.
+    bool auto_dim, reduce_refresh;
+} BatteryOptions;
+
+enum { DEFAULT_BATTERY_THRESHOLD = 20 };
 
 typedef struct {
-    bool battery_mode, optimized_charging, balanced_laptop_battery, stop_pd_out, auto_dim,
-        reduce_refresh_on_battery;
-    u8 battery_threshold, stop_pd_out_threshold;
-} ZenConfig;
-ZenConfig zen_config_load(void);
-bool zen_config_save(const ZenConfig *c, Err *err);
+    // Percent, the value of VCP_PD_IN and that of VCP_BRIGHTNESS; or UNREADABLE.
+    i32 charge, power_in, brightness;
+    // The levels it lists for the power it takes, in the high byte.
+    const u16 *power_levels;
+    size_t power_level_count;
+    // The computer it hangs on.
+    bool laptop_on_battery;
+    u8 laptop_charge;
+} BatteryReport;
+
+// What was changed on one monitor, so that it can be put back.
+typedef struct {
+    bool is_dimmed, is_paused, is_power_out_stopped;
+    // UNREADABLE when there is nothing to put back.
+    i32 old_brightness, old_power_in;
+} BatteryState;
+#define BATTERY_UNTOUCHED ((BatteryState){.old_brightness = UNREADABLE, .old_power_in = UNREADABLE})
 
 typedef struct {
-    bool on_ac, has_battery;
-    u8 percent;
-} HostPower;
-HostPower host_power(void);
-
-typedef struct {
-    bool ok;
-    u16 v;
-} OptU16;
-#define SOME_U16(x) ((OptU16){true, (u16)(x)})
-// What was changed on a monitor's behalf, so it can be put back.
-typedef struct {
-    bool battery_mode_active, charging_paused, pd_out_stopped, dimmed;
-    OptU16 saved_brightness, saved_pd_in;
-} ZenState;
-typedef enum { ZEN_BRIGHTNESS, ZEN_PD_IN, ZEN_PD_OUT } ZenWhat;
-typedef struct {
-    ZenWhat what;
+    u8 code;
     u16 value;
-} ZenAction;
-enum { ZEN_MAX_ACTIONS = 8 };
+} CodeWrite;
+enum { BATTERY_WRITES_MAX = 8 };
 
-size_t zen_battery_step(const ZenConfig *c, ZenState *s, OptU16 battery, OptU16 pd_in,
-                        const u16 *pd_in_values, size_t pd_in_count, OptU16 brightness,
-                        HostPower host, ZenAction out[ZEN_MAX_ACTIONS]);
+// Returns how many writes are due, in the order in which they have to be made.
+size_t battery_care(const BatteryOptions *options, BatteryState *state, const BatteryReport *report,
+                    CodeWrite out[BATTERY_WRITES_MAX]);

@@ -1,386 +1,397 @@
-// Finding monitors, and raw access to one: every read and write goes through monitor_get and
-// monitor_set, which keep `shadow`, the last value seen for each code. A write that makes the
-// monitor change other settings by itself forgets those.
-#include "monitor_parts.h"
+#include "monitor.h"
+#include "codes.h"
 #include "base/clock.h"
-#include "base/error.h"
-#include "base/number.h"
 #include "base/text.h"
-#include <stdlib.h>
-#include <string.h>
+#include <stdio.h>
 
-enum { UNKNOWN, YES, NO };                      // the *_state fields
-enum { CACHE_EMPTY, CACHE_VALUE, CACHE_ERROR }; // ReadCache.state
+// ---- opening
 
-// ---- finding
-
-void monitor_init(Monitor *m, const Display *d) {
-    *m = (Monitor){.ddc = d->ddc, .edid = d->edid, .has_edid = d->has_edid};
+void monitor_open(Monitor *m, const Display *d) {
+    *m = (Monitor){.edid = d->edid, .has_edid = d->has_edid};
     const char *name = d->has_edid && d->edid.has_name ? d->edid.name
                        : d->os_name                    ? d->os_name
                                                        : "unknown";
     m->id = str_dup(&m->arena, d->id);
-    m->connector = d->connector ? str_dup(&m->arena, d->connector) : NULL;
-    m->model = str_dup(&m->arena, name);
-    m->line = product_line(name);
-    m->is_asus = (d->has_edid && str_eq(d->edid.manufacturer, "AUS")) || m->line != LINE_UNKNOWN;
-    m->is_oled = is_oled(name);
-    m->is_dock = is_dock(name);
-    m->is_self_calibrating = is_self_calibrating(name);
-    m->usage_in_minutes = usage_time_in_minutes(name);
+    m->connector = str_dup(&m->arena, d->connector);
+    m->model = model_from_name(str_dup(&m->arena, name));
+    m->is_asus = (d->has_edid && str_eq(d->edid.manufacturer, "AUS"))
+                 || m->model.line != LINE_UNKNOWN;
+    registers_open(&m->registers, d->ddc);
 }
 
-void monitors_close(Monitor *m, size_t count) {
-    for (size_t i = 0; i < count; i++) {
-        ddc_close(m[i].ddc);
-        arena_release(&m[i].arena);
-    }
+void monitor_close(Monitor *m) {
+    registers_close(&m->registers);
+    arena_release(&m->arena);
 }
 
-// A ZenScreen Duo (MQ149CD) shows up twice, once per screen, but both answer for the same settings.
-static bool is_zenscreen_duo_half(Monitor *m) {
-    enum { DUO_LAYOUT = 0xF2, TWO_SCREENS = 2, SAME_ON_BOTH = 0x0205 };
-    Vcp v;
-    if (!str_findi(m->model, "mq149cd") || !monitor_get(m, DUO_LAYOUT, &v, NULL)) return false;
-    return v.current >> 8 == TWO_SCREENS && v.current != SAME_ON_BOTH
-           && (v.current & 0xFF) != VCP_NOT_NOW;
+void monitor_set_sleep_multiplier(Monitor *m, double multiplier) {
+    ddc_set_sleep_multiplier(m->registers.ddc, multiplier);
 }
-static size_t drop_second_duo_half(Monitor *m, size_t count) {
-    size_t kept = 0;
-    bool seen = false;
-    for (size_t i = 0; i < count; i++) {
-        bool half = is_zenscreen_duo_half(&m[i]);
-        if (half && seen) {
-            monitors_close(&m[i], 1);
-            continue;
-        }
-        seen |= half;
-        if (kept != i) m[kept] = m[i];
-        kept++;
-    }
-    return kept;
-}
-
-static int asus_first_then_id(const void *a, const void *b) {
-    const Monitor *x = a, *y = b;
-    if (x->is_asus != y->is_asus) return y->is_asus - x->is_asus;
-    return str_cmpi(x->id, y->id);
-}
-
-Monitor *monitors_find(Arena *a, const DdcOptions *options, size_t *count) {
-    size_t found_count;
-    Display *found = ddc_find(a, options, &found_count);
-    Monitor *m = NEW_ARRAY(a, Monitor, found_count + 1);
-    for (size_t i = 0; i < found_count; i++) {
-        monitor_init(&m[i], &found[i]);
-        m[i].use_cache = !options->no_cache;
-    }
-    *count = drop_second_duo_half(m, found_count);
-    qsort(m, *count, sizeof *m, asus_first_then_id);
-    return m;
-}
-
-static bool is_called(const Monitor *m, const char *name) {
-    return str_findi(m->model, name) || str_eqi(m->id, name)
-           || (m->connector && str_eqi(m->connector, name))
-           || (m->edid.has_serial && str_eqi(m->edid.serial, name));
-}
-
-bool monitors_select(Arena *a, const Monitor *m, size_t count, const char *selector,
-                     size_t **picked, size_t *picked_count, Err *err) {
-    size_t *list = *picked = NEW_ARRAY(a, size_t, count + 1);
-    *picked_count = 0;
-    if (!count) return fail(err, "no DDC/CI monitors found");
-    if (!selector) return *picked_count = 1, true;
-    const char *name = str_trim(a, selector);
-    if (!*name) return fail(err, "monitor selector cannot be empty");
-
-    i64 index;
-    if (strspn(name, "0123456789") == strlen(name) && parse_number(name, &index)) {
-        if ((u64)index >= count) return fail(err, "no monitor %lld, see 'list'", (long long)index);
-        list[(*picked_count)++] = (size_t)index;
-        return true;
-    }
-    bool all = str_eqi(name, "all");
-    for (size_t i = 0; i < count; i++) {
-        if (all || is_called(&m[i], name)) list[(*picked_count)++] = i;
-    }
-    return *picked_count || fail(err, "no monitor matches '%s', see 'list'", name);
-}
-
-// ---- raw access
 
 void monitor_pause(const Monitor *m, u32 ms) {
-    if (!m->skip_sleeps) sleep_ms(ms);
-}
-bool monitor_known(const Monitor *m, u8 code) {
-    return codes_have(&m->known, code);
-}
-bool monitor_known_as(const Monitor *m, u8 code, u16 value) {
-    return monitor_known(m, code) && m->shadow[code].current == value;
-}
-static void remember(Monitor *m, u8 code, Vcp v) {
-    m->shadow[code] = v;
-    codes_add(&m->known, code);
-}
-static void forget(Monitor *m, u8 code) {
-    codes_drop(&m->known, code);
+    if (!m->no_pauses) sleep_ms(ms);
 }
 
-bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err) {
-    if (!ddc_get(m->ddc, code, out, err)) return false;
-    remember(m, code, *out);
-    if (code == VCP_VERSION && m->version_state == UNKNOWN) {
-        m->version = *out;
-        m->version_state = YES;
-    }
-    return true;
+// ---- what it is
+
+static const char *read_caps(Monitor *m, Arena *a) {
+    if (!m->keep_caps) return ddc_caps(m->registers.ddc, a, &m->caps_error);
+    // New firmware can come with new capabilities.
+    Vcp firmware;
+    bool has_firmware = register_known(&m->registers, VCP_FIRMWARE, &firmware)
+                        || register_read(&m->registers, VCP_FIRMWARE, &firmware, NULL);
+    const u16 *version = has_firmware ? &firmware.max : NULL;
+    const char *serial = m->edid.has_serial ? m->edid.serial : NULL;
+    const char *key = caps_cache_key(a, m->model.name, serial);
+    const char *raw = key ? caps_cache_load(a, key, version) : NULL;
+    if (raw) return raw;
+    raw = ddc_caps(m->registers.ddc, a, &m->caps_error);
+    if (raw && key) caps_cache_save(key, raw, version);
+    return raw;
 }
 
-static bool is_factory_reset(u8 code) {
-    return code == VCP_RESET_ALL || code == VCP_RESET_LUMINANCE || code == VCP_RESET_GEOMETRY
-           || code == VCP_RESET_COLOR || code == VCP_RESET_TV;
-}
-
-// The two ProArt presets for HDR HLG are variants of a group, written with 00 in the low byte, that
-// has to be chosen first.
-static bool is_hlg_preset(u16 value) {
-    return value == 0x11FF || value == 0x12FF;
-}
-static bool is_proart_preset(const Monitor *m, u8 code) {
-    return code == VCP_PROART_PRESET && m->line == LINE_PROART;
-}
-
-bool monitor_set(Monitor *m, u8 code, u16 value, Err *err) {
-    if (!ddc_set(m->ddc, code, value, err)) return false;
-    Vcp now = {value, monitor_known(m, code) ? m->shadow[code].max : 0};
-    bool is_mode = code == VCP_MODE || is_proart_preset(m, code);
-    // On the old layout the code of Reset Mode is the crosshair.
-    if (is_mode || is_factory_reset(code) || (code == VCP_RESET_MODE && !monitor_old_layout(m))) {
-        m->known = (CodeSet){0};
-        bool is_group = is_proart_preset(m, code) && !(value & 0xFF) && is_hlg_preset(value | 0xFF);
-        if (is_mode && !is_group) remember(m, code, now);
-        return true;
-    }
-    remember(m, code, now);
-    switch (code) {
-    case VCP_BLUE_LIGHT:
-    case VCP_OLD_BLUE_LIGHT:
-        forget(m, VCP_BRIGHTNESS);
-        forget(m, VCP_BLUE_GAIN);
-        break;
-    case VCP_COLOR_TEMP:
-        forget(m, VCP_RED_GAIN);
-        forget(m, VCP_GREEN_GAIN);
-        forget(m, VCP_BLUE_GAIN);
-        break;
-    // Old layout: the crosshair, timer and FPS counter move, and so do the limits of their
-    // position.
-    case VCP_OLD_CROSSHAIR:
-        forget(m, VCP_OLD_CROSSHAIR_X);
-        forget(m, VCP_OLD_CROSSHAIR_Y);
-        break;
-    case VCP_OLD_TIMER:
-    case VCP_OLD_FPS_COUNTER:
-        forget(m, VCP_OLD_TIMER_X);
-        forget(m, VCP_OLD_TIMER_Y);
-        break;
-    default: break;
-    }
-    return true;
-}
-
-bool monitor_set_mode(Monitor *m, u8 code, u16 value, Err *err) {
-    if (is_proart_preset(m, code) && is_hlg_preset(value)) {
-        if (!monitor_set(m, code, value & 0xFF00, err)) return false;
-        monitor_pause(m, 100);
-    }
-    return monitor_set(m, code, value, err);
-}
-
-// The vendor byte and table version never change, so they are asked for once. On the old layout
-// 0xEF is Shadow Boost, which does.
-static bool get_unless_fixed(Monitor *m, u8 code, Vcp *out, Err *err) {
-    if (code != VCP_VERSION || m->version_state != YES || monitor_old_layout(m))
-        return monitor_get(m, code, out, err);
-    *out = m->version;
-    return true;
-}
-bool monitor_get_cached(Monitor *m, u8 code, ReadCache *cache, Vcp *out, Err *err) {
-    if (!cache) return get_unless_fixed(m, code, out, err);
-    if (cache->state[code] == CACHE_EMPTY) {
-        Err reason;
-        cache->state[code] = CACHE_VALUE;
-        if (!get_unless_fixed(m, code, &cache->vcp[code], &reason)) {
-            cache->state[code] = CACHE_ERROR;
-            cache->error[code] = cache->arena ? str_dup(cache->arena, reason.msg) : "no answer";
-        }
-    }
-    *out = cache->vcp[code];
-    return cache->state[code] == CACHE_VALUE || fail(err, "%s", cache->error[code]);
-}
-
-// ---- what the monitor is
-
-// The capabilities string takes seconds to read, so it is kept on disk, by model, serial number and
-// firmware.
-static void load_caps(Monitor *m) {
-    Arena t = {0};
-    Vcp fw = {0};
-    const char *key = NULL, *raw = NULL;
-    const u16 *version = NULL;
-    if (m->use_cache) {
-        if (monitor_known(m, VCP_FIRMWARE))
-            version = &m->shadow[VCP_FIRMWARE].max;
-        else if (monitor_get(m, VCP_FIRMWARE, &fw, NULL))
-            version = &fw.max;
-        key = caps_cache_key(&t, m->model, m->edid.has_serial ? m->edid.serial : NULL);
-    }
-    if (key) raw = caps_cache_load(&t, key, version);
-    if (!raw) {
-        raw = ddc_caps(m->ddc, &t, &m->caps_err);
-        if (raw && key) caps_cache_save(key, raw, version);
-    }
-    if (!raw) raw = caps_fallback(m->model);
-    m->caps_state = raw ? YES : NO;
-    if (raw) m->caps = caps_parse(&m->arena, str_dup(&m->arena, raw));
-    arena_release(&t);
-}
 const Caps *monitor_caps(Monitor *m, Err *err) {
-    if (m->caps_state == UNKNOWN) load_caps(m);
-    if (m->caps_state == YES) return &m->caps;
-    fail(err, "%s", m->caps_err.msg);
+    if (!m->caps_asked) {
+        Arena t = {0};
+        const char *raw = read_caps(m, &t);
+        if (!raw) raw = caps_fallback(m->model.name);
+        if (raw) m->caps = caps_parse(&m->arena, str_dup(&m->arena, raw));
+        m->has_caps = raw;
+        m->caps_asked = true;
+        arena_release(&t);
+    }
+    if (m->has_caps) return &m->caps;
+    fail(err, "%s", m->caps_error.msg);
     return NULL;
 }
 
-bool monitor_firmware(Monitor *m, u16 *version) {
-    Vcp v;
-    if (!monitor_get(m, VCP_FIRMWARE, &v, NULL)) return false;
-    *version = v.max;
-    return true;
-}
-bool monitor_mcu_firmware(Monitor *m, u16 *version) {
-    Vcp v;
-    if (m->is_dock || !monitor_get(m, VCP_MCU_FIRMWARE, &v, NULL) || !v.current
-        || v.current == VCP_NOT_NOW)
-        return false;
-    *version = v.current;
-    return true;
-}
-
-static bool has_version(Monitor *m) {
-    if (m->version_state == UNKNOWN) {
-        m->version_state = ddc_get(m->ddc, VCP_VERSION, &m->version, NULL) ? YES : NO;
-        if (m->version_state == YES) remember(m, VCP_VERSION, m->version);
-    }
-    return m->version_state == YES;
-}
-bool monitor_new_table(Monitor *m) {
-    return has_version(m) && m->version.max >> 8 == 2;
-}
-bool monitor_speaks_asus(Monitor *m) {
-    return has_version(m) && is_asus_vendor(m->version.current);
-}
-
-// Older gaming monitors use another set of codes (see catalog_build_old). A monitor that does not
-// answer 0xEF is never one of them: on a current monitor the old crosshair code is Reset Mode.
-static bool find_old_layout(Monitor *m) {
-    if (m->line != LINE_GAMING || !m->has_edid || !str_eq(m->edid.manufacturer, "AUS"))
-        return false;
-    if (!has_version(m) || is_asus_vendor(m->version.current)) return false;
-    const Caps *caps = monitor_caps(m, NULL);
+static bool has_displaywidget_modes(Monitor *m) {
     size_t count = 0;
+    const Caps *caps = monitor_caps(m, NULL);
     const u16 *modes = caps ? caps_values(caps, VCP_MODE, &count) : NULL;
-    return modes && has_old_layout_modes(modes, count);
-}
-bool monitor_old_layout(Monitor *m) {
-    if (m->old_layout_state == UNKNOWN) m->old_layout_state = find_old_layout(m) ? YES : NO;
-    return m->old_layout_state == YES;
+    return rules_are_displaywidget_modes(modes, count);
 }
 
-// ---- its settings
-
-static void sort_by_group(
-    Feature *list,
-    size_t count) { // an insertion sort: short list, already nearly in order, and order matters
-    for (size_t i = 1; i < count; i++) {
-        Feature f = list[i];
-        size_t at = i;
-        for (; at && group_rank(list[at - 1].group) > group_rank(f.group); at--)
-            list[at] = list[at - 1];
-        list[at] = f;
+// Finds out which codes the monitor speaks. The version answers most of it. Where that is no
+// ASUS answer, a gaming monitor may still be one with the DisplayWidget layout, whose code for
+// Shadow Boost it is.
+Layout monitor_layout(Monitor *m) {
+    if (m->layout) return m->layout;
+    Vcp version;
+    m->layout = LAYOUT_LEGACY;
+    if (register_look(&m->registers, VCP_VERSION, &version, NULL)) {
+        m->speaks_asus = rules_is_asus_vendor(version.current);
+        bool may_be_older = !m->speaks_asus && m->model.line == LINE_GAMING && m->has_edid
+                            && str_eq(m->edid.manufacturer, "AUS");
+        if (may_be_older && has_displaywidget_modes(m))
+            m->layout = LAYOUT_DISPLAYWIDGET;
+        else
+            codes_add(&m->registers.fixed, VCP_VERSION);
+        if (m->layout == LAYOUT_LEGACY && version.max >> 8 == 2) m->layout = LAYOUT_NEW;
     }
-}
-static void load_catalog(Monitor *m) {
-    if (m->catalog_state == YES) return;
-    m->catalog_state = YES;
-    if (monitor_old_layout(m))
-        m->feature_count = catalog_build_old(m->model, m->features);
-    else
-        m->feature_count = catalog_build(m->model, monitor_new_table(m) ? TABLE_NEW : TABLE_LEGACY,
-                                         m->features);
-    sort_by_group(m->features, m->feature_count);
+    catalog_settings(&m->model, m->layout, m->settings);
+    return m->layout;
 }
 
-const Feature *monitor_feature(Monitor *m, const char *key) {
-    load_catalog(m);
-    for (size_t i = 0; i < m->feature_count; i++) {
-        if (str_eqi(m->features[i].key, key)) return &m->features[i];
-    }
-    return NULL;
+bool monitor_firmware(Monitor *m, Firmware *out, Err *err) {
+    Vcp v;
+    *out = (Firmware){0};
+    if (!register_read(&m->registers, VCP_FIRMWARE, &v, NULL))
+        return fail(err, "couldn't read firmware version from %s", m->model.name);
+    out->version = v.max;
+    if (m->model.is_self_calibrating && !m->model.is_dock
+        && register_read(&m->registers, VCP_MCU_FIRMWARE, &v, NULL) && v.current != VCP_NOT_NOW)
+        out->calibration = v.current;
+    return true;
 }
 
-static bool lists_any(const Caps *caps, u8 code, const u16 *values, size_t count) {
-    for (size_t i = 0; i < count; i++)
+// ---- which settings it has
+
+const Setting *monitor_setting(Monitor *m, SettingId id) {
+    monitor_layout(m);
+    return id < SETTING_COUNT ? m->settings[id] : NULL;
+}
+
+static bool lists_any(const Caps *caps, u8 code, const u16 values[4]) {
+    for (size_t i = 0; i < 4 && values[i]; i++)
         if (caps_value(caps, code, values[i])) return true;
     return false;
 }
-const char *monitor_unsupported(Monitor *m, const Feature *f, Arena *a) {
-    if (is_private_code(f->code) && !monitor_speaks_asus(m) && !monitor_old_layout(m))
-        return "ASUS-only setting; this isn't an ASUS monitor";
-    if (f->hide_oled && m->is_oled) return "not used on OLED panels";
+
+Lack monitor_lack(Monitor *m, const Setting *s) {
+    Layout layout = monitor_layout(m);
+    if (code_is_private(s->code) && !m->speaks_asus && layout != LAYOUT_DISPLAYWIDGET)
+        return LACK_NOT_ASUS;
+    if (s->flags & NOT_ON_OLED && m->model.is_oled) return LACK_NOT_ON_OLED;
     const Caps *caps = monitor_caps(m, NULL);
-    if (!caps) return NULL;
-    if (!caps_has(caps, f->code))
-        return a ? str_fmt(a, "not advertised (VCP 0x%02X)", f->code) : "not advertised";
+    // Without capabilities, trying is the only way to know.
+    if (!caps) return LACK_NOTHING;
+    if (!caps_has(caps, s->code)) return LACK_CODE;
     size_t count;
-    const u16 *values = caps_values(caps, f->code, &count);
-    if (f->kind == KIND_TOGGLE && count == 1 && !(values[0] & f->bit))
-        return "not in the monitor's toggle set";
-    if (f->need_count && !lists_any(caps, f->code, f->need, f->need_count))
-        return "not available on this monitor";
-    if (lists_any(caps, f->code, f->avoid, f->avoid_count)) return "marked not available";
-    return NULL;
+    const u16 *values = caps_values(caps, s->code, &count);
+    // The one value listed for a code of switches has the bits of those that there are.
+    if (s->kind == SWITCH && count == 1 && !(values[0] & s->mask)) return LACK_SWITCH;
+    if (s->need[0] && !lists_any(caps, s->code, s->need)) return LACK_VALUE;
+    if (lists_any(caps, s->code, s->avoid)) return LACK_MARKED;
+    return LACK_NOTHING;
 }
 
-static void find_supported(Monitor *m) {
-    if (m->supported_state == YES) return;
-    m->supported_state = YES;
-    for (size_t i = 0; i < m->feature_count; i++)
-        m->supported[i] = !monitor_unsupported(m, &m->features[i], NULL);
+void lack_text(Lack lack, const Setting *s, char out[LACK_TEXT]) {
+    static const char *const TEXTS[] = {
+        [LACK_NOTHING] = "",
+        [LACK_NOT_ASUS] = "ASUS-only setting; this isn't an ASUS monitor",
+        [LACK_NOT_ON_OLED] = "not used on OLED panels",
+        [LACK_CODE] = "not advertised",
+        [LACK_SWITCH] = "not in the monitor's toggle set",
+        [LACK_VALUE] = "not available on this monitor",
+        [LACK_MARKED] = "marked not available",
+    };
+    if (lack == LACK_CODE)
+        snprintf(out, LACK_TEXT, "%s (VCP 0x%02X)", TEXTS[lack], s->code);
+    else
+        snprintf(out, LACK_TEXT, "%s", TEXTS[lack]);
 }
-size_t monitor_features(Monitor *m, bool all, const Feature *out[MAX_FEATURES]) {
+
+const Setting *monitor_supported(Monitor *m, SettingId id) {
+    const Setting *s = monitor_setting(m, id);
+    return s && monitor_lack(m, s) == LACK_NOTHING ? s : NULL;
+}
+
+void monitor_offered(Monitor *m, const Setting *s, u64 out[2]) {
     size_t count = 0;
-    load_catalog(m);
-    if (!all) find_supported(m);
-    for (size_t i = 0; i < m->feature_count; i++) {
-        if (all || m->supported[i]) out[count++] = &m->features[i];
+    const Caps *caps = s->choice_count ? monitor_caps(m, NULL) : NULL;
+    const u16 *listed = caps ? caps_values(caps, s->code, &count) : NULL;
+    out[0] = out[1] = 0;
+    for (size_t i = 0; i < s->choice_count; i++) {
+        u16 raw = setting_raw(s, s->choices[i].value);
+        if (count && rules_lists_choice(s, m->model.line, raw, listed, count))
+            out[i / 64] |= 1ull << i % 64;
     }
-    return count;
+    if (!out[0] && !out[1]) out[0] = out[1] = ~0ull;
 }
 
-// On the old layout only its own settings pass, since any other code means something else there.
-static bool is_old_layout_setting(Monitor *m, u8 code) {
-    load_catalog(m);
-    for (size_t i = 0; i < m->feature_count; i++) {
-        if (m->features[i].code == code && is_changeable(&m->features[i])) return true;
+// ---- reading
+
+void monitor_new_round(Monitor *m) {
+    registers_new_round(&m->registers);
+}
+bool monitor_is_silent(const Monitor *m) {
+    return m->registers.unanswered && !m->registers.has_answered;
+}
+bool monitor_read_code(Monitor *m, u8 code, Vcp *out, Err *err) {
+    return register_read(&m->registers, code, out, err);
+}
+bool monitor_look_at_code(Monitor *m, u8 code, Vcp *out, Err *err) {
+    return register_look(&m->registers, code, out, err);
+}
+
+i32 monitor_value_of_code(Monitor *m, u8 code) {
+    Vcp value;
+    return monitor_read_code(m, code, &value, NULL) ? value.current : UNREADABLE;
+}
+i32 monitor_battery(Monitor *m) {
+    i32 raw = monitor_value_of_code(m, VCP_BATTERY);
+    return raw != UNREADABLE && rules_is_charge((u16)raw) ? raw : UNREADABLE;
+}
+bool monitor_is_off(Monitor *m) {
+    i32 power = monitor_value_of_code(m, VCP_POWER);
+    return power != UNREADABLE && rules_is_off((u16)power);
+}
+
+bool monitor_known(const Monitor *m, const Setting *s, u16 *value) {
+    Vcp raw;
+    if (!register_known(&m->registers, s->code, &raw)) return false;
+    *value = setting_value(s, raw.current);
+    return true;
+}
+
+static bool is_crosshair_position(const Setting *s) {
+    return s->id == SETTING_CROSSHAIR_X || s->id == SETTING_CROSSHAIR_Y;
+}
+// How far a slider really goes. The limit that the monitor gives for the crosshair can be too low,
+// and its own menu may already have moved the crosshair past it.
+static u16 real_max(Monitor *m, const Setting *s, const Reading *r) {
+    if (!is_crosshair_position(s) || !m->settings[SETTING_CROSSHAIR]) return r->max;
+    Vcp crosshair = {0};
+    register_look(&m->registers, m->settings[SETTING_CROSSHAIR]->code, &crosshair, NULL);
+    u32 max = r->max + (u32)rules_crosshair_extra(&m->model, crosshair.current);
+    return (u16)CLAMP(max, r->value, 0xFFFF);
+}
+
+// What another setting has to say about this one.
+static Lock lock_from_elsewhere(Monitor *m, const Setting *s, const Reading *r) {
+    // The time until the screen turns off counts only while a detection distance is set.
+    if (s->id == SETTING_PROXIMITY_TIMER)
+        return r->raw.current & 0xFF ? LOCK_NONE : LOCK_NEEDS_DISTANCE;
+    bool is_gain = s->id == SETTING_RED || s->id == SETTING_GREEN || s->id == SETTING_BLUE;
+    if (!is_gain || m->model.line == LINE_PROART) return LOCK_NONE;
+    enum { USER = 0x0B };
+    Vcp temperature;
+    if (!register_look(&m->registers, VCP_COLOR_TEMP, &temperature, NULL)) return LOCK_NONE;
+    return (temperature.current & 0xFF) == USER ? LOCK_NONE : LOCK_NEEDS_USER_TEMPERATURE;
+}
+
+static Scale menu_scale(Monitor *m, const Setting *s, const Reading *r) {
+    if (s->id == SETTING_USAGE_TIME)
+        return (Scale){.unit = m->model.counts_minutes ? UNIT_MINUTES : UNIT_HOURS};
+    if (s->id == SETTING_BRIGHTNESS) {
+        Scale nits = {.unit = UNIT_NITS};
+        const Caps *caps = m->model.line == LINE_PROART ? monitor_caps(m, NULL) : NULL;
+        if (caps && caps_nits(caps, &nits.lowest_nits, &nits.coarse_nits)) return nits;
+        if (m->model.is_dock) return (Scale){.unit = UNIT_FROM_ONE};
+    }
+    u16 step = rules_menu_step(s, m->layout, m->model.line, r->max);
+    return step > 1 ? (Scale){.unit = UNIT_TIMES, .factor = step} : (Scale){0};
+}
+
+bool monitor_has_own_steps(Monitor *m, const Setting *s) {
+    Unit unit = menu_scale(m, s, &(Reading){0}).unit;
+    return s->kind == SLIDER && (unit == UNIT_NITS || unit == UNIT_FROM_ONE);
+}
+
+bool monitor_read(Monitor *m, const Setting *s, Reading *out, Err *err) {
+    Vcp raw;
+    if (s->kind == ACTION) return fail(err, "%s is write-only", setting_key(s->id));
+    if (!register_look(&m->registers, s->code, &raw, err)) return false;
+    *out = reading_from(s, raw);
+    if (out->lock) return true;
+    out->max = real_max(m, s, out);
+    out->scale = menu_scale(m, s, out);
+    out->lock = lock_from_elsewhere(m, s, out);
+    return true;
+}
+
+// ---- writing
+
+bool monitor_write_code(Monitor *m, u8 code, u16 value, Effect *effect, Err *err) {
+    if (!effect && !m->layout) {
+        // Finding out what else it changes would take more messages than the write, and nobody
+        // asks.
+        registers_forget_all(&m->registers);
+        return register_write(&m->registers, code, value, err);
+    }
+    Vcp before = {.current = (u16)~value};
+    register_known(&m->registers, code, &before);
+    Effect e = rules_effect(monitor_layout(m), m->model.line, code, before.current, value);
+    if (effect) *effect = e;
+    if (!register_write(&m->registers, code, value, err)) return false;
+
+    // What the monitor changes by itself has to be read again.
+    if (e.reach == REACH_CODES) {
+        for (int other = 0; other < 256; other++) {
+            if (codes_have(&e.codes, (u8)other)) register_forget(&m->registers, (u8)other);
+            if (codes_have(&e.doubtful, (u8)other)) register_doubt(&m->registers, (u8)other);
+        }
+    } else if (e.reach == REACH_PICTURE) {
+        registers_forget_all(&m->registers);
+        // An HLG group is not a mode yet, so the monitor will report something else.
+        bool is_mode = value & 0xFF || !rules_is_hlg_preset(m->model.line, code, value | 0xFF);
+        if (is_mode) register_remember(&m->registers, code, (Vcp){value, before.max});
+    } else if (e.reach == REACH_EVERYTHING) {
+        registers_forget_all(&m->registers);
+    }
+    return true;
+}
+
+bool monitor_write_mode(Monitor *m, u16 value, Effect *effect, Err *err) {
+    u8 code = rules_mode_code(m->model.line);
+    if (rules_is_hlg_preset(m->model.line, code, value)) {
+        if (!monitor_write_code(m, code, value & 0xFF00, effect, err)) return false;
+        monitor_pause(m, HLG_GROUP_MS);
+    }
+    return monitor_write_code(m, code, value, effect, err);
+}
+
+bool monitor_write_switches(Monitor *m, u16 on, u16 off, Effect *effect, Err *err) {
+    Vcp now;
+    if (effect) *effect = (Effect){0};
+    if (!register_read(&m->registers, VCP_SWITCHES, &now, err)) return false;
+    u16 next = (u16)((now.current & ~off) | on);
+    return next == now.current || monitor_write_code(m, VCP_SWITCHES, next, effect, err);
+}
+
+// ---- one setting: the value to write
+
+static bool slider_value(Monitor *m, const Setting *s, Edit edit, u16 *out, Err *err) {
+    Vcp raw;
+    // To set a number, only the limit is needed, which is the same as last time. This keeps
+    // dragging a slider quick.
+    bool knows_enough = edit.kind == EDIT_SET && !(s->flags & SHARES_CODE)
+                        && register_known(&m->registers, s->code, &raw) && raw.max;
+    if (!knows_enough && !register_read(&m->registers, s->code, &raw, err)) return false;
+    Reading now = reading_from(s, raw);
+    return edit_slider_value(edit, now.value, real_max(m, s, &now), out, err);
+}
+
+static bool switch_value(Monitor *m, const Setting *s, Edit edit, u16 *out, Err *err) {
+    Vcp raw;
+    if (!edit.force && monitor_lack(m, s))
+        return fail(err, "%s does not support %s", m->model.name, setting_key(s->id));
+    if (!register_read(&m->registers, s->code, &raw, err)) return false;
+    *out = edit.kind == EDIT_FLIP ? !setting_value(s, raw.current) : edit.amount != 0;
+    return true;
+}
+
+static bool refuse_choice(const Monitor *m, const Setting *s, u16 value, Err *err) {
+    const Choice *choice = choice_with_value(s, value);
+    char number[8];
+    snprintf(number, sizeof number, "%u", value);
+    return fail(err, "%s doesn't list %s as a value for %s. Use --force to send it anyway.",
+                m->model.name, choice ? choice->name : number, setting_key(s->id));
+}
+static bool choice_value(Monitor *m, const Setting *s, Edit edit, u16 *out, Err *err) {
+    enum { FIRST_SRGB = 3, SECOND_SRGB = 10 };
+    *out = (u16)edit.amount;
+    if (edit.force) return true;
+    if (s->id == SETTING_HDR && !*out)
+        return fail(err, "can't switch HDR off over DDC/CI; turn off HDR in your display settings");
+    const Caps *caps = monitor_caps(m, NULL);
+    if (!caps) return true;
+    if (!caps_has(caps, s->code))
+        return fail(err, "%s does not support %s", m->model.name, setting_key(s->id));
+    size_t count;
+    const u16 *listed = caps_values(caps, s->code, &count);
+    // Some gaming monitors have a second sRGB mode in place of the first.
+    if (s->id == SETTING_MODE && m->model.line == LINE_GAMING && m->layout != LAYOUT_DISPLAYWIDGET
+        && *out == FIRST_SRGB && caps_value(caps, s->code, SECOND_SRGB))
+        *out = SECOND_SRGB;
+    if (rules_lists_choice(s, m->model.line, setting_raw(s, *out), listed, count)) return true;
+    return refuse_choice(m, s, *out, err);
+}
+
+static bool value_of(Monitor *m, const Setting *s, Edit edit, u16 *out, Err *err) {
+    switch (s->kind) {
+    case SLIDER: return slider_value(m, s, edit, out, err);
+    case SWITCH: return switch_value(m, s, edit, out, err);
+    case CHOICE:
+    case ACTION: return choice_value(m, s, edit, out, err);
+    case INFO: break;
     }
     return false;
 }
-bool monitor_is_blocked(Monitor *m, u8 code) {
-    static const u8 NEVER[] = {VCP_POWER, VCP_HDR, VCP_GAMEPLUS_POSITION, VCP_OSD_OPERATE,
-                               VCP_RESET_MODE};
-    if (monitor_old_layout(m)) return !is_old_layout_setting(m, code);
-    return is_factory_reset(code) || memchr(NEVER, code, sizeof NEVER)
-           || (code == VCP_HDR_LEGACY && !monitor_new_table(m));
+
+bool monitor_edit(Monitor *m, Edit edit, Effect *effect, Err *err) {
+    Effect own;
+    if (!effect) effect = &own;
+    *effect = (Effect){0};
+    const Setting *s = monitor_setting(m, edit.id);
+    if (!s) return fail(err, "%s does not support %s", m->model.name, setting_key(edit.id));
+    u16 value;
+    if (!edit_is_allowed(s, edit.force, err) || !value_of(m, s, edit, &value, err)) return false;
+
+    u16 raw = setting_raw(s, value);
+    if (s->flags & SHARES_CODE) {
+        // A switch or slider has just read the others' bits.
+        Vcp now;
+        if (s->kind == CHOICE ? !register_read(&m->registers, s->code, &now, err)
+                              : !register_known(&m->registers, s->code, &now))
+            return false;
+        raw |= now.current & ~s->mask;
+    }
+    bool written = s->id == SETTING_MODE ? monitor_write_mode(m, raw, effect, err)
+                                         : monitor_write_code(m, s->code, raw, effect, err);
+    // It shares the code of the picture mode, but the monitor reports it at once.
+    if (s->id == SETTING_COLOR_SPACE) effect->reports_late = false;
+    if (written) monitor_pause(m, effect->rest_ms);
+    return written;
 }
