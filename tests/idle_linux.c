@@ -3,6 +3,7 @@
 #include "check.h"
 #include "system/idle.h"
 #include <sys/stat.h>
+#include <unistd.h>
 
 // ---- the clock
 
@@ -12,7 +13,10 @@ u64 now_us(void) {
     return now;
 }
 void sleep_ms(u32 ms) {
+    enum { LONGEST_REAL_MS = 10 };
     now += ms * 1000ull;
+    // The other program that is run needs real time to end.
+    if (ms <= LONGEST_REAL_MS) usleep(ms * 1000);
 }
 LocalTime local_time(void) {
     return (LocalTime){0};
