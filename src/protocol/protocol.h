@@ -4,6 +4,16 @@
 
 typedef struct { u16 current, max; } Vcp;  // reply to a "Get VCP Feature" request
 
+// A set of VCP codes: one bit for each of the 256.
+static inline bool codes_have(const u64 set[4], u8 code) { return set[code >> 6] >> (code & 63) & 1; }
+static inline void codes_add(u64 set[4], u8 code) { set[code >> 6] |= 1ull << (code & 63); }
+static inline void codes_drop(u64 set[4], u8 code) { set[code >> 6] &= ~(1ull << (code & 63)); }
+static inline size_t codes_count(const u64 set[4]) {
+    size_t n = 0;
+    for (int i = 0; i < 4; i++) n += (size_t)__builtin_popcountll(set[i]);
+    return n;
+}
+
 double sane_sleep_multiplier(double mult);         // 0.1 to 20, and 1.0 for anything that is not a positive number
 void firmware_label(u16 version, char out[12]);    // MCE### up to 100, MCM### above
 

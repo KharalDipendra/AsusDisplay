@@ -16,30 +16,19 @@ Settings settings_defaults(void) {
     };
 }
 
-// The three names below are stored exactly as listed, so another spelling refuses the file like any other wrong value.
-static Theme read_theme(Fields *f, Theme fallback) {
-    if (!json_get(f->object, "theme")) return fallback;
-    const char *name = field_str(f, "theme");
-    for (int i = 0; i < THEME_COUNT; i++) if (str_eq(name, theme_id((Theme)i))) return (Theme)i;
-    if (str_eq(name, "rose-pine-dawn") || str_eq(name, "dawn")) return THEME_ROSE_PINE_LIGHT;
-    if (str_eq(name, "pro-art")) return THEME_PROART;
-    f->ok = false;
-    return fallback;
+static Theme read_theme(Fields *f, Theme theme) {
+    if (json_get(f->object, "theme") && !theme_from_id(field_str(f, "theme"), &theme)) f->ok = false;
+    return theme;
 }
-static TextRendering read_text_rendering(Fields *f, TextRendering fallback) {
-    if (!json_get(f->object, "text_rendering")) return fallback;
-    const char *name = field_str(f, "text_rendering");
-    for (int i = 0; i < TEXT_RENDERING_COUNT; i++) if (str_eq(name, text_rendering_id((TextRendering)i))) return (TextRendering)i;
-    f->ok = false;
-    return fallback;
+static TextRendering read_text_rendering(Fields *f, TextRendering r) {
+    if (json_get(f->object, "text_rendering") && !text_rendering_from_id(field_str(f, "text_rendering"), &r)) f->ok = false;
+    return r;
 }
-static Language read_language(Fields *f, Language fallback) {
-    if (!json_get(f->object, "ui_language")) return fallback;
-    const char *name = field_str(f, "ui_language");
-    for (int i = 0; i < LANGUAGE_COUNT; i++) if (str_eq(name, language_id((Language)i))) return (Language)i;
-    if (str_eq(name, "pt")) return LANGUAGE_PT;
-    f->ok = false;
-    return fallback;
+static Language read_language(Fields *f, Language l) {
+    if (!json_get(f->object, "ui_language")) return l;
+    const char *id = field_str(f, "ui_language");
+    if (!language_from_id(str_eq(id, "pt") ? "pt-pt" : id, &l)) f->ok = false;  // "pt": from older versions
+    return l;
 }
 static double read_multiplier(Fields *f, double fallback) {
     const Json *value = json_get(f->object, "sleep_multiplier");

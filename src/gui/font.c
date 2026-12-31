@@ -206,8 +206,9 @@ static void add_segment(Outline *o, Segment s) {
 }
 static void outline_move(Outline *o, float x, float y) { add_segment(o, (Segment){SEGMENT_MOVE, {x}, {y}}); }
 static void outline_line(Outline *o, float x, float y) { add_segment(o, (Segment){SEGMENT_LINE, {x}, {y}}); }
-static void outline_quad(Outline *o, float cx, float cy, float x, float y) { add_segment(o,
-                                                                                         (Segment){SEGMENT_QUAD, {cx, x}, {cy, y}}); }
+static void outline_quad(Outline *o, float cx, float cy, float x, float y) {
+    add_segment(o, (Segment){SEGMENT_QUAD, {cx, x}, {cy, y}});
+}
 
 FontBox outline_box(const Outline *o) {
     FontBox b = {1e9f, 1e9f, -1e9f, -1e9f};
@@ -311,14 +312,29 @@ static void trace_contour(Outline *o, const Point *p, int count) {
 
 // ---------------------------------------------------------------- glyf variations
 
-// How much of a variation applies at the current weight. All other axes stay at their default.
-static float variation_strength(const Font *f, u32 peak, u32 range, bool has_range) {
+// The variations of a glyph are a list of "tuples". Each has a place on the axes where it applies fully (its peak), a range around
+// that place where it fades out, and a shift for some or all of the points.
+enum { TUPLES_SHARE_POINTS = 0x8000, TUPLES_COUNT = 0x0fff };
+enum { TUPLE_OWN_PEAK = 0x8000, TUPLE_HAS_RANGE = 0x4000, TUPLE_OWN_POINTS = 0x2000, TUPLE_SHARED_PEAK = 0x0fff };
+
+// Where the glyph's tuples start. 0: it looks the same at every weight.
+static u32 find_tuples(const Font *f, u32 glyph) {
+    u32 gvar = f->gvar.offset, offsets = gvar + 20;
+    if (!f->gvar.length || glyph >= read16(f, gvar + 12)) return 0;
+    bool wide = read16(f, gvar + 14) & 1;
+    u32 start = wide ? read32(f, offsets + 4 * glyph) : 2 * read16(f, offsets + 2 * glyph);
+    u32 end = wide ? read32(f, offsets + 4 * glyph + 4) : 2 * read16(f, offsets + 2 * glyph + 2);
+    return end > start ? gvar + read32(f, gvar + 16) + start : 0;
+}
+
+// How much of a tuple applies at the current weight. All other axes stay at their default. `range` 0: from the default to the peak.
+static float tuple_strength(const Font *f, u32 peak, u32 range) {
     float strength = 1;
     for (int axis = 0; axis < f->axis_count; axis++) {
         float top = (float)read_i16(f, peak + 2 * (u32)axis) / 16384, at = axis == f->weight_axis ? f->weight_position : 0;
         if (top == 0) continue;
         float start = MIN(top, 0), end = MAX(top, 0);
-        if (has_range) {
+        if (range) {
             start = (float)read_i16(f, range + 2 * (u32)axis) / 16384;
             end = (float)read_i16(f, range + 2 * (u32)(f->axis_count + axis)) / 16384;
         }
@@ -329,34 +345,49 @@ static float variation_strength(const Font *f, u32 peak, u32 range, bool has_ran
     return strength;
 }
 
-// Run-length packed list of point numbers. Count 0 stands for all points.
-static u64 read_point_numbers(const Font *f, u64 at, u16 *numbers, int room, int *count) {
-    int total = (int)read8(f, at++), number = 0, n = 0;
-    if (total & 0x80) total = (total & 0x7f) << 8 | (int)read8(f, at++);
-    *count = MIN(total, room);
-    while (n < *count) {
+typedef struct { u16 *at; int count; } PointNumbers;
+
+static void list_all_points(PointNumbers *numbers, int all) {
+    for (int i = 0; i < all; i++) numbers->at[i] = (u16)i;
+    numbers->count = all;
+}
+
+// Run-length packed. A count of 0 stands for all points.
+static u64 read_point_numbers(const Font *f, u64 at, PointNumbers *numbers, int all) {
+    int count = (int)read8(f, at++), number = 0, n = 0;
+    if (count & 0x80) count = (count & 0x7f) << 8 | (int)read8(f, at++);
+    if (!count) list_all_points(numbers, all); else numbers->count = MIN(count, all);
+    while (count && n < numbers->count) {
         u32 control = read8(f, at++);
-        for (u32 run = 0; run <= (control & 0x7f) && n < *count; run++) {
+        for (u32 run = 0; run <= (control & 0x7f) && n < numbers->count; run++) {
             number += (int)(control & 0x80 ? read16(f, at) : read8(f, at));
             at += control & 0x80 ? 2 : 1;
-            numbers[n++] = (u16)number;
-        }
-    }
-    return at;
-}
-static u64 read_deltas(const Font *f, u64 at, float *deltas, int count) {
-    for (int n = 0; n < count;) {
-        u32 control = read8(f, at++);
-        for (u32 run = 0; run <= (control & 0x3f) && n < count; run++) {
-            if (control & 0x80) { deltas[n++] = 0; continue; }
-            deltas[n++] = control & 0x40 ? (float)read_i16(f, at) : (float)(int8_t)read8(f, at);
-            at += control & 0x40 ? 2 : 1;
+            numbers->at[n++] = (u16)number;
         }
     }
     return at;
 }
 
 typedef struct { float x, y; bool set; } Shift;
+
+// One axis of the shifts, in the order of `numbers` and run-length packed as well.
+static u64 read_shifts(const Font *f, u64 at, PointNumbers numbers, float strength, Shift *shifts, int all, bool vertical) {
+    for (int n = 0; n < numbers.count;) {
+        u32 control = read8(f, at++);
+        for (u32 run = 0; run <= (control & 0x3f) && n < numbers.count; run++, n++) {
+            float delta = 0;
+            if (!(control & 0x80)) {
+                delta = control & 0x40 ? (float)read_i16(f, at) : (float)(int8_t)read8(f, at);
+                at += control & 0x40 ? 2 : 1;
+            }
+            int point = numbers.at[n];
+            if (point >= all) continue;
+            if (vertical) shifts[point].y = delta * strength; else shifts[point].x = delta * strength;
+            shifts[point].set = true;
+        }
+    }
+    return at;
+}
 
 static float interpolate(float at, float from, float to, float shift_from, float shift_to) {
     if (from > to) {
@@ -386,59 +417,37 @@ static void fill_contour_shifts(const Point *p, Shift *s, int count) {
     }
 }
 
-enum { TUPLE_OWN_PEAK = 0x8000, TUPLE_HAS_RANGE = 0x4000, TUPLE_OWN_POINTS = 0x2000 };
-
 // Moves the points (phantom ones included) to where they are at the current weight. `contours`: whether to interpolate along contours,
 // which composite glyphs do not have.
 static void apply_variations(const Font *f, u32 glyph, Points points, bool contours, Arena *a) {
-    if (!f->gvar.length || f->weight_position == 0 || glyph >= read16(f, f->gvar.offset + 12)) return;
-    u32 shared_peaks = f->gvar.offset + read32(f, f->gvar.offset + 8), offsets = f->gvar.offset + 20;
-    bool wide = read16(f, f->gvar.offset + 14) & 1;
-    u32 start = wide ? read32(f, offsets + 4 * glyph) : 2 * read16(f, offsets + 2 * glyph);
-    u32 end = wide ? read32(f, offsets + 4 * glyph + 4) : 2 * read16(f, offsets + 2 * glyph + 2);
-    if (end <= start) return;
-    u32 record = f->gvar.offset + read32(f, f->gvar.offset + 16) + start;
-    const u32 count_mask = 0xfff, most = 512;               // far more than real fonts have
-    u32 tuples = read16(f, record), header = record + 4;
+    u32 record = f->weight_position == 0 ? 0 : find_tuples(f, glyph);
+    if (!record) return;
+    const u32 most = 512;                                   // far more tuples than real fonts have
     int all = points.count + PHANTOM_POINTS;
-    u64 data = (u64)record + read16(f, record + 2);
-    u16 *shared = NEW_ARRAY(a, u16, all), *own = NEW_ARRAY(a, u16, all);
-    float *dx = NEW_ARRAY(a, float, all), *dy = NEW_ARRAY(a, float, all);
+    PointNumbers shared = {NEW_ARRAY(a, u16, all), 0}, own = {NEW_ARRAY(a, u16, all), 0};
     Shift *shifts = NEW_ARRAY(a, Shift, all), *total = NEW_ARRAY(a, Shift, all);
-    int shared_count = 0;
-    if (tuples & 0x8000) data = read_point_numbers(f, data, shared, all, &shared_count);
-    for (u32 t = 0; t < MIN(tuples & count_mask, most); t++) {
-        u32 size = read16(f, header), index = read16(f, header + 2), axes = 2 * (u32)f->axis_count;
+    u32 tuples = read16(f, record), header = record + 4, axes = 2 * (u32)f->axis_count;
+    u64 data = (u64)record + read16(f, record + 2);
+    if (tuples & TUPLES_SHARE_POINTS) data = read_point_numbers(f, data, &shared, all); else list_all_points(&shared, all);
+    for (u32 t = 0; t < MIN(tuples & TUPLES_COUNT, most); t++) {
+        u32 size = read16(f, header), flags = read16(f, header + 2), range = 0;
+        u32 peak = f->gvar.offset + read32(f, f->gvar.offset + 8) + (flags & TUPLE_SHARED_PEAK) * axes;
         header += 4;
-        u32 peak = shared_peaks + (index & 0xfff) * axes;
-        if (index & TUPLE_OWN_PEAK) { peak = header; header += axes; }
-        u32 range = header;
-        if (index & TUPLE_HAS_RANGE) header += 2 * axes;
-        float strength = variation_strength(f, peak, range, index & TUPLE_HAS_RANGE);
+        if (flags & TUPLE_OWN_PEAK) { peak = header; header += axes; }
+        if (flags & TUPLE_HAS_RANGE) { range = header; header += 2 * axes; }
         u64 at = data;
         data += size;
+        float strength = tuple_strength(f, peak, range);
         if (strength == 0) continue;
-        const u16 *numbers = shared;
-        int count = shared_count;
-        if (index & TUPLE_OWN_POINTS) {
-            at = read_point_numbers(f, at, own, all, &count);
-            numbers = own;
-        }
-        bool every = count == 0;
-        if (every) count = all;
-        at = read_deltas(f, at, dx, count);
-        read_deltas(f, at, dy, count);
+        if (flags & TUPLE_OWN_POINTS) at = read_point_numbers(f, at, &own, all);
+        PointNumbers numbers = flags & TUPLE_OWN_POINTS ? own : shared;
         memset(shifts, 0, sizeof(Shift) * (size_t)all);
-        for (int i = 0; i < count; i++) {
-            int n = every ? i : numbers[i];
-            if (n < all) shifts[n] = (Shift){dx[i] * strength, dy[i] * strength, true};
-        }
-        if (contours && !every) {
-            for (int first = 0, i = 0; i < points.count; i++) {
-                if (!points.at[i].ends_contour) continue;
-                fill_contour_shifts(points.at + first, shifts + first, i + 1 - first);
-                first = i + 1;
-            }
+        at = read_shifts(f, at, numbers, strength, shifts, all, false);
+        read_shifts(f, at, numbers, strength, shifts, all, true);
+        for (int first = 0, i = 0; contours && i < points.count; i++) {
+            if (!points.at[i].ends_contour) continue;
+            fill_contour_shifts(points.at + first, shifts + first, i + 1 - first);
+            first = i + 1;
         }
         for (int i = 0; i < all; i++) {
             total[i].x += shifts[i].x;
@@ -582,6 +591,17 @@ static u32 index_end(const Font *f, u32 index) {
     return index + 2 + (count + 1) * size + read_sized(f, (u64)index + 3 + (u64)count * size, size);
 }
 
+// The integers that DICTs and glyph programs write alike. `b` is the first byte: 28, or 32 to 254. Moves `at` past the rest.
+static int cff_integer(const Font *f, u32 b, u64 *at) {
+    if (b == 28) {
+        *at += 2;
+        return read_i16(f, *at - 2);
+    }
+    if (b <= 246) return (int)b - 139;
+    int low = (int)read8(f, (*at)++);
+    return b <= 250 ? ((int)b - 247) * 256 + low + 108 : -((int)b - 251) * 256 - low - 108;
+}
+
 // Finds one operator in a DICT and returns its first operands as whole numbers. Two-byte operators are 0x0c00 | second byte.
 static int dict_find(const Font *f, FontTable dict, u32 wanted, int *values, int room) {
     int stack[48], depth = 0;
@@ -597,12 +617,9 @@ static int dict_find(const Font *f, FontTable dict, u32 wanted, int *values, int
             continue;
         }
         int value = 0;
-        if (b == 28) { value = read_i16(f, at); at += 2; }
-        else if (b == 29) { value = (int)read32(f, at); at += 4; }
+        if (b == 29) { value = (int)read32(f, at); at += 4; }
         else if (b == 30) while (at < end && (read8(f, at++) & 15) != 15) continue;  // a decimal fraction, which nothing here needs
-        else if (b <= 246) value = (int)b - 139;
-        else if (b <= 250) value = ((int)b - 247) * 256 + (int)read8(f, at++) + 108;
-        else if (b <= 254) value = -((int)b - 251) * 256 - (int)read8(f, at++) - 108;
+        else if (b < 255) value = cff_integer(f, b, &at);
         if (depth < (int)COUNT(stack)) stack[depth++] = value;
     }
     return 0;
@@ -651,6 +668,15 @@ static u32 glyph_subrs(const Font *f, u32 glyph) {
     }
     return local_subrs(f, index_item(f, f->cff_at.fd_array, part));
 }
+
+// Operators of a glyph's program. "H" is level, "V" upright and "R" any direction.
+enum {
+    OP_HSTEM = 1, OP_VSTEM = 3, OP_VMOVE = 4, OP_RLINE = 5, OP_HLINE = 6, OP_VLINE = 7, OP_RCURVE = 8, OP_CALL_LOCAL = 10,
+    OP_RETURN = 11, OP_ESCAPE = 12, OP_END = 14, OP_HSTEM_MASKED = 18, OP_HINT_MASK = 19, OP_COUNTER_MASK = 20, OP_RMOVE = 21,
+    OP_HMOVE = 22, OP_VSTEM_MASKED = 23, OP_CURVES_LINE = 24, OP_LINES_CURVE = 25, OP_VVCURVE = 26, OP_HHCURVE = 27,
+    OP_CALL_GLOBAL = 29, OP_VHCURVE = 30, OP_HVCURVE = 31,
+};
+enum { FLEX_LEVEL = 34, FLEX = 35, FLEX_LEVEL_ENDS = 36, FLEX_ONE_LINE = 37 };  // after OP_ESCAPE
 
 typedef struct {
     const Font *font;
@@ -711,19 +737,19 @@ static void cff_lines_and_curves(CharString *c, int lines, int curves, bool line
 static void cff_flex(CharString *c, u32 op) {
     const float *s = c->stack;                              // missing operands read as 0: the stack is cleared before use
     switch (op) {
-    case 34:  // hflex
+    case FLEX_LEVEL:
         cff_curve(c, s[0], 0, s[1], s[2], s[3], 0);
         cff_curve(c, s[4], 0, s[5], -s[2], s[6], 0);
         break;
-    case 35:  // flex
+    case FLEX:
         cff_curve(c, s[0], s[1], s[2], s[3], s[4], s[5]);
         cff_curve(c, s[6], s[7], s[8], s[9], s[10], s[11]);
         break;
-    case 36:  // hflex1
+    case FLEX_LEVEL_ENDS:
         cff_curve(c, s[0], s[1], s[2], s[3], s[4], 0);
         cff_curve(c, s[5], 0, s[6], s[7], s[8], -(s[1] + s[3] + s[7]));
         break;
-    case 37: {  // flex1
+    case FLEX_ONE_LINE: {
         float dx = s[0] + s[2] + s[4] + s[6] + s[8], dy = s[1] + s[3] + s[5] + s[7] + s[9];
         bool level = fabsf(dx) > fabsf(dy);
         cff_curve(c, s[0], s[1], s[2], s[3], s[4], s[5]);
@@ -757,40 +783,36 @@ static void cff_run(CharString *c, FontTable code, int depth) {
         u32 b = read8(f, at++);
         if (b >= 32 || b == 28) {                           // a number
             float value;
-            if (b == 28) { value = (float)read_i16(f, at); at += 2; }
-            else if (b <= 246) value = (float)((int)b - 139);
-            else if (b <= 250) value = (float)(((int)b - 247) * 256 + (int)read8(f, at++) + 108);
-            else if (b <= 254) value = (float)(-((int)b - 251) * 256 - (int)read8(f, at++) - 108);
-            else { value = (float)(i32)read32(f, at) / 65536; at += 4; }
+            if (b == 255) { value = (float)(i32)read32(f, at) / 65536; at += 4; } else value = (float)cff_integer(f, b, &at);
             if (c->depth < (int)COUNT(c->stack)) s[c->depth++] = value;
             continue;
         }
         if (--c->budget < 0) { c->done = true; return; }
         switch (b) {
-        case 10: cff_call(c, c->subrs, depth); continue;
-        case 29: cff_call(c, f->cff_at.global_subrs, depth); continue;
-        case 11: return;
-        case 14: c->done = true; return;
-        case 1: case 3: case 18: case 23: c->stems += c->depth / 2; break;
-        case 19: case 20:                                   // hint masks: one bit per stem, some of which may still be on the stack
+        case OP_CALL_LOCAL: cff_call(c, c->subrs, depth); continue;
+        case OP_CALL_GLOBAL: cff_call(c, f->cff_at.global_subrs, depth); continue;
+        case OP_RETURN: return;
+        case OP_END: c->done = true; return;
+        case OP_HSTEM: case OP_VSTEM: case OP_HSTEM_MASKED: case OP_VSTEM_MASKED: c->stems += c->depth / 2; break;
+        case OP_HINT_MASK: case OP_COUNTER_MASK:            // one bit per stem, some of which may still be on the stack
             c->stems += c->depth / 2;
             at += (u64)(c->stems + 7) / 8;
             break;
         // A glyph may put its width in front of the first move, so moves count from the end.
-        case 4: cff_move(c, 0, c->depth ? s[c->depth - 1] : 0); break;
-        case 22: cff_move(c, c->depth ? s[c->depth - 1] : 0, 0); break;
-        case 21: if (c->depth >= 2) cff_move(c, s[c->depth - 2], s[c->depth - 1]); break;
-        case 5: cff_lines_and_curves(c, c->depth / 2, 0, true); break;
-        case 6: cff_straight_lines(c, true); break;
-        case 7: cff_straight_lines(c, false); break;
-        case 8: cff_lines_and_curves(c, 0, c->depth / 6, false); break;
-        case 24: cff_lines_and_curves(c, 1, (c->depth - 2) / 6, false); break;
-        case 25: cff_lines_and_curves(c, (c->depth - 6) / 2, 1, true); break;
-        case 26: cff_same_way_curves(c, false); break;
-        case 27: cff_same_way_curves(c, true); break;
-        case 30: cff_alternating_curves(c, false); break;
-        case 31: cff_alternating_curves(c, true); break;
-        case 12: cff_flex(c, read8(f, at++)); break;
+        case OP_VMOVE: cff_move(c, 0, c->depth ? s[c->depth - 1] : 0); break;
+        case OP_HMOVE: cff_move(c, c->depth ? s[c->depth - 1] : 0, 0); break;
+        case OP_RMOVE: if (c->depth >= 2) cff_move(c, s[c->depth - 2], s[c->depth - 1]); break;
+        case OP_RLINE: cff_lines_and_curves(c, c->depth / 2, 0, true); break;
+        case OP_HLINE: cff_straight_lines(c, true); break;
+        case OP_VLINE: cff_straight_lines(c, false); break;
+        case OP_RCURVE: cff_lines_and_curves(c, 0, c->depth / 6, false); break;
+        case OP_CURVES_LINE: cff_lines_and_curves(c, 1, (c->depth - 2) / 6, false); break;
+        case OP_LINES_CURVE: cff_lines_and_curves(c, (c->depth - 6) / 2, 1, true); break;
+        case OP_VVCURVE: cff_same_way_curves(c, false); break;
+        case OP_HHCURVE: cff_same_way_curves(c, true); break;
+        case OP_VHCURVE: cff_alternating_curves(c, false); break;
+        case OP_HVCURVE: cff_alternating_curves(c, true); break;
+        case OP_ESCAPE: cff_flex(c, read8(f, at++)); break;
         default: break;
         }
         cff_clear(c);
@@ -810,6 +832,8 @@ bool font_outline(const Font *f, u32 glyph, Arena *a, Outline *out) {
 }
 
 // ---------------------------------------------------------------- opening
+
+bool font_file_name(const char *name) { return str_endsi(name, ".ttf") || str_endsi(name, ".otf") || str_endsi(name, ".ttc"); }
 
 int font_collection_size(FontData data) {
     Font f = {.data = data};
@@ -910,8 +934,8 @@ bool font_open(Font *f, FontData data, int index, Err *err) {
     f->glyf = find_table(f, directory, TAG('g', 'l', 'y', 'f'));
     f->loca = find_table(f, directory, TAG('l', 'o', 'c', 'a'));
     f->cff = find_table(f, directory, TAG('C', 'F', 'F', ' '));
-    if (f->cff.length ? !cff_open(f) : !f->glyf.length || !f->loca.length) return fail(err,
-                                                                                       "the font has no outlines that can be read");
+    bool has_outlines = f->cff.length ? cff_open(f) : f->glyf.length && f->loca.length;
+    if (!has_outlines) return fail(err, "the font has no outlines that can be read");
 
     FontTable gpos = find_table(f, directory, TAG('G', 'P', 'O', 'S')), kern = find_table(f, directory, TAG('k', 'e', 'r', 'n'));
     if (gpos.length) find_gpos_kerning(f, gpos);

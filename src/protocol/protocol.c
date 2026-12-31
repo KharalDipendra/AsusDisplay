@@ -37,25 +37,32 @@ bool edid_parse(const u8 *data, size_t len, Edid *out) {
 
 // ---------------------------------------------------------------- DDC/CI framing
 
+// The first byte of each message, as the standard numbers them.
+enum { GET_VCP = 0x01, GET_VCP_REPLY = 0x02, SET_VCP = 0x03, GET_CAPS = 0xF3, GET_CAPS_REPLY = 0xE3 };
+enum { MAX_PAYLOAD = 5 };
+// A checksum covers the I2C address as well: the monitor's in a request, and in a reply this one, which stands for the host.
+enum { VIRTUAL_HOST_ADDRESS = 0x50 };
+
 static u8 checksum(u8 seed, const u8 *p, size_t n) {
     while (n--) seed ^= *p++;
     return seed;
 }
 
 Packet packet_make(const u8 *payload, size_t len) {
-    Packet p = {.len = (u8)(MIN(len, (size_t)5) + 3), .buf = {HOST_ADDRESS, (u8)(0x80 | MIN(len, (size_t)5))}};
-    memcpy(p.buf + 2, payload, p.len - 3u);
-    p.buf[p.len - 1] = checksum(DDC_ADDRESS << 1, p.buf, p.len - 1u);
+    len = MIN(len, (size_t)MAX_PAYLOAD);
+    Packet p = {.len = (u8)(len + 3), .buf = {HOST_ADDRESS, (u8)(0x80 | len)}};
+    memcpy(p.buf + 2, payload, len);
+    p.buf[len + 2] = checksum(DDC_ADDRESS << 1, p.buf, len + 2);
     return p;
 }
-Packet packet_get_vcp(u8 code) { return packet_make((u8[]){0x01, code}, 2); }
-Packet packet_set_vcp(u8 code, u16 value) { return packet_make((u8[]){0x03, code, (u8)(value >> 8), (u8)value}, 4); }
-Packet packet_get_caps(u16 offset) { return packet_make((u8[]){0xF3, (u8)(offset >> 8), (u8)offset}, 3); }
+Packet packet_get_vcp(u8 code) { return packet_make((u8[]){GET_VCP, code}, 2); }
+Packet packet_set_vcp(u8 code, u16 value) { return packet_make((u8[]){SET_VCP, code, (u8)(value >> 8), (u8)value}, 4); }
+Packet packet_get_caps(u16 offset) { return packet_make((u8[]){GET_CAPS, (u8)(offset >> 8), (u8)offset}, 3); }
 
 const u8 *reply_payload(const u8 *r, size_t len, size_t *payload_len) {
     if (len < 3 || r[0] != DDC_ADDRESS << 1 || !(r[1] & 0x80)) return NULL;
     size_t n = r[1] & 0x7F;
-    if (!n || len < n + 3 || checksum(0x50, r, n + 2) != r[n + 2]) return NULL;
+    if (!n || len < n + 3 || checksum(VIRTUAL_HOST_ADDRESS, r, n + 2) != r[n + 2]) return NULL;
     *payload_len = n;
     return r + 2;
 }
@@ -63,7 +70,7 @@ const u8 *reply_payload(const u8 *r, size_t len, size_t *payload_len) {
 Reply reply_vcp(const u8 *r, size_t len, u8 code, Vcp *out) {
     size_t n;
     const u8 *p = reply_payload(r, len, &n);
-    if (!p || n < 3 || p[0] != 0x02 || p[2] != code) return REPLY_RETRY;
+    if (!p || n < 3 || p[0] != GET_VCP_REPLY || p[2] != code) return REPLY_RETRY;
     if (p[1] == 0x01) return REPLY_UNSUPPORTED;
     if (p[1] != 0x00 || n != 8) return REPLY_RETRY;
     *out = (Vcp){.max = (u16)(p[4] << 8 | p[5]), .current = (u16)(p[6] << 8 | p[7])};
@@ -73,7 +80,7 @@ Reply reply_vcp(const u8 *r, size_t len, u8 code, Vcp *out) {
 Reply reply_caps(const u8 *r, size_t len, u16 offset, const u8 **data, size_t *data_len) {
     size_t n;
     const u8 *p = reply_payload(r, len, &n);
-    if (!p || n < 3 || p[0] != 0xE3 || (p[1] << 8 | p[2]) != offset) return REPLY_RETRY;
+    if (!p || n < 3 || p[0] != GET_CAPS_REPLY || (p[1] << 8 | p[2]) != offset) return REPLY_RETRY;
     *data = p + 3;
     *data_len = n - 3;
     return REPLY_OK;

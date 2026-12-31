@@ -55,25 +55,24 @@ static void set_behaviour(void) {
 
 // The launcher shows a busy pointer until it hears that the window is there.
 static void finish_startup(void) {
-    enum { PROPERTY_CHANGE = 1 << 22, PIECE = 20 };
-    const char *id = getenv("DESKTOP_STARTUP_ID");
-    if (str_empty(id)) return;
+    enum { PIECE = 20 };
+    if (!*desktop.startup_id) return;
     X11 *x = &desktop.x;
     char text[512];
-    size_t len = (size_t)CLAMP(snprintf(text, sizeof text, "remove: ID=%s", id), 0, (int)sizeof text - 1) + 1;
+    size_t len = (size_t)CLAMP(snprintf(text, sizeof text, "remove: ID=%s", desktop.startup_id), 0, (int)sizeof text - 1) + 1;
     for (size_t at = 0; at < len; at += PIECE) {
         u32 message[8] = {X_CLIENT_MESSAGE | 8 << 8, the_window.id, atom(at ? A_NET_STARTUP_INFO : A_NET_STARTUP_INFO_BEGIN)};
         memcpy(message + 3, text + at, MIN(len - at, (size_t)PIECE));
-        x11_send(x, X_SEND_EVENT, 0, X11_WORDS(x->root, PROPERTY_CHANGE), message, sizeof message);
+        x11_send(x, X_SEND_EVENT, 0, X11_WORDS(x->root, X_WANT_PROPERTY), message, sizeof message);
     }
-    unsetenv("DESKTOP_STARTUP_ID");                                   // programs we start are not that launch
+    *desktop.startup_id = 0;
 }
 
 // ---------------------------------------------------------------- opening and closing
 
 static void create(void) {
-    enum { BORDER = 1 << 3, BIT_GRAVITY = 1 << 4, EVENT_MASK = 1 << 11, COLORMAP = 1 << 13, INPUT_OUTPUT = 1, NORTH_WEST = 1 };
-    enum { KEYS = 3, BUTTONS = 12, CROSSING = 48, MOTION = 64, EXPOSURE = 1 << 15, STRUCTURE = 1 << 17, FOCUS = 1 << 21, PROPERTY = 1 << 22 };
+    enum { BORDER = 1 << 3, BIT_GRAVITY = 1 << 4, COLORMAP = 1 << 13, INPUT_OUTPUT = 1, NORTH_WEST = 1 };
+    const u32 events = X_WANT_KEYS | X_WANT_BUTTONS | X_WANT_CROSSING | X_WANT_MOTION | X_WANT_EXPOSURE | X_WANT_STRUCTURE | X_WANT_FOCUS | X_WANT_PROPERTY;
     X11 *x = &desktop.x;
     Window *w = &the_window;
     u32 visual = x->rgb_visual ? x->rgb_visual : x->argb_visual;
@@ -84,8 +83,7 @@ static void create(void) {
     int left = MAX((x->root_width - w->width) / 2, 0), top = MAX((x->root_height - w->height) / 2, 0);
     x11_call(x, X_CREATE_COLORMAP, 0, w->colormap, x->root, visual);
     x11_call(x, X_CREATE_WINDOW, (u8)w->depth, w->id, x->root, x11_pair(left, top), x11_pair(w->width, w->height), x11_pair(0, INPUT_OUTPUT), visual,
-             BORDER | BIT_GRAVITY | EVENT_MASK | COLORMAP, 0, NORTH_WEST,
-             KEYS | BUTTONS | CROSSING | MOTION | EXPOSURE | STRUCTURE | FOCUS | PROPERTY, w->colormap);
+             BORDER | BIT_GRAVITY | X_ATTRIBUTE_EVENTS | COLORMAP, 0, NORTH_WEST, events, w->colormap);
     x11_call(x, X_CREATE_GC, 0, w->gc, w->id, 0);
 }
 
@@ -129,8 +127,8 @@ void x_window_show(Window *w) {
     if (!w->visible) {
         const u32 maximized[] = {atom(A_NET_WM_STATE_MAXIMIZED_VERT), atom(A_NET_WM_STATE_MAXIMIZED_HORZ)};
         if (w->maximized) x11_set_words(x, w->id, atom(A_NET_WM_STATE), ATOM_ATOM, maximized, COUNT(maximized));  // forgotten when it was hidden
-        const char *startup = getenv("DESKTOP_STARTUP_ID");
-        if (!str_empty(startup)) x11_set_property(x, w->id, atom(A_NET_STARTUP_ID), atom(A_UTF8_STRING), 8, startup, strlen(startup));
+        const char *startup = desktop.startup_id;
+        if (*startup) x11_set_property(x, w->id, atom(A_NET_STARTUP_ID), atom(A_UTF8_STRING), 8, startup, strlen(startup));
         x11_call(x, X_MAP_WINDOW, 0, w->id);
         w->visible = true;
         push_event((Event){.kind = EV_STATE});
@@ -155,13 +153,12 @@ static void remember_place(Window *w) {
 }
 
 void x_window_hide(Window *w) {
-    enum { SUBSTRUCTURE_NOTIFY_AND_REDIRECT = 1 << 19 | 1 << 20 };
     X11 *x = &desktop.x;
     if (!w->visible) return;
     w->visible = w->focused = w->minimized = false;
     x11_call(x, X_UNMAP_WINDOW, 0, w->id);
     // A minimised window is unmapped already, so the manager is told as well.
-    x11_call(x, X_SEND_EVENT, 0, x->root, SUBSTRUCTURE_NOTIFY_AND_REDIRECT, X_UNMAP_NOTIFY, x->root, w->id, 0, 0, 0, 0, 0);
+    x11_call(x, X_SEND_EVENT, 0, x->root, X_WANT_MANAGER, X_UNMAP_NOTIFY, x->root, w->id, 0, 0, 0, 0, 0);
     remember_place(w);
     x11_flush(x);
     push_event((Event){.kind = EV_STATE});
@@ -268,7 +265,7 @@ static void read_state(Window *w) {
 }
 
 static void manager_message(Window *w, const u8 *p) {
-    enum { SUBSTRUCTURE_NOTIFY_AND_REDIRECT = 1 << 19 | 1 << 20, EVENT = 32 };
+    enum { EVENT = 32 };
     u32 protocol = get32(p + 12);
     if (get32(p + 8) != atom(A_WM_PROTOCOLS)) return;
     if (protocol == atom(A_WM_DELETE_WINDOW)) push_event((Event){.kind = EV_CLOSE});
@@ -281,7 +278,7 @@ static void manager_message(Window *w, const u8 *p) {
         u8 answer[EVENT];
         memcpy(answer, p, EVENT);
         memcpy(answer + 4, &desktop.x.root, 4);
-        x11_send(&desktop.x, X_SEND_EVENT, 0, X11_WORDS(desktop.x.root, SUBSTRUCTURE_NOTIFY_AND_REDIRECT), answer, EVENT);
+        x11_send(&desktop.x, X_SEND_EVENT, 0, X11_WORDS(desktop.x.root, X_WANT_MANAGER), answer, EVENT);
     }
 }
 
@@ -333,13 +330,13 @@ void x_window_settings_changed(void) {
     x_window_set_cursor(w, w->cursor);
     float before = w->scale, now = desktop.settings.scale;
     if (before == now) return;
-    // From the size asked for last, since the app may not have taken it yet.
-    int width = (int)((float)w->asked_width / before * now + 0.5f), height = (int)((float)w->asked_height / before * now + 0.5f);
     w->scale = now;
     set_size_hints();
-    if (w->maximized) width = w->asked_width, height = w->asked_height;
-    else x11_call(x, X_CONFIGURE_WINDOW, 0, w->id, WIDTH_AND_HEIGHT, (u32)width, (u32)height);
-    w->asked_width = width;                                           // a window manager that refuses tells us the old size again
-    w->asked_height = height;
-    push_event((Event){.kind = EV_RESIZE, .w = width, .h = height, .scale = now});
+    if (!w->maximized) {                                              // from the size asked for last; the app may not have taken it yet
+        w->asked_width = (int)((float)w->asked_width / before * now + 0.5f);
+        w->asked_height = (int)((float)w->asked_height / before * now + 0.5f);
+        // A window manager that refuses tells us the old size again.
+        x11_call(x, X_CONFIGURE_WINDOW, 0, w->id, WIDTH_AND_HEIGHT, (u32)w->asked_width, (u32)w->asked_height);
+    }
+    push_event((Event){.kind = EV_RESIZE, .w = w->asked_width, .h = w->asked_height, .scale = now});
 }

@@ -56,14 +56,13 @@ static void navigation(App *a) {
 static void update_banner(App *a) {
     if (!app_update_banner(a)) return;
     const UpdateInfo *u = &a->update;
-    bool applying = *a->update_applying, install = false, dismiss = false;
-    const char *current = u->current + (*u->current == 'v');
-    const char *title = applying ? a->update_applying : ui_fmt("Update available: %s (current v%s)", u->tag, current);
+    bool applying = *a->update_applying, install = false;
+    const char *title = applying ? a->update_applying : ui_fmt("Update available: %s (current v%s)", u->tag, without_v(u->current));
     ui_banner(palette->accent, palette->accent, title, ui_fmt("%s installation", install_label(u->kind)));
     if (update_installs_itself(u)) install = ui_button("update-now", "Update now", BUTTON_PRIMARY, applying);
     else if (ui_button("update-download", "Download", BUTTON_PRIMARY, false)) open_url(u->release_url);
     if (ui_button("update-notes", "Notes", BUTTON_NORMAL, false)) open_url(u->release_url);
-    dismiss = ui_button("update-dismiss", "Dismiss", BUTTON_NORMAL, applying);
+    bool dismiss = ui_button("update-dismiss", "Dismiss", BUTTON_NORMAL, applying);
     ui_end();
     if (install) app_apply_update(a);
     if (dismiss) app_dismiss_update(a);
@@ -132,7 +131,7 @@ static void changes_footer(App *a) {
 
 static void content(App *a) {
     ui_content();
-    ui_page(ui_fmt("page-%d", a->page), NULL);
+    ui_page(ui_fmt("%d", a->page), NULL);
     update_banner(a);
     ui_text(page_label(a->page, a->settings.language), TYPE_TITLE, WEIGHT_SEMIBOLD, palette->text);
     page_cards(a);
@@ -144,11 +143,10 @@ static void content(App *a) {
 // ---------------------------------------------------------------- above everything else
 
 static void toast(App *a) {
-    enum { ABOVE_FOOTER = 84 };
     if (!a->toast.visible) return;
     bool footer = page_is_monitor_page(a->page) && a->active < a->monitor_count && app_footer_visible(a, a->active);
     const char *action = a->toast.undo == UNDO_NONE ? NULL : "Undo";
-    if (ui_toast("toast", a->toast.message, a->toast.is_error, action, footer ? ABOVE_FOOTER : 0)) app_undo(a);
+    if (ui_toast("toast", a->toast.message, a->toast.is_error, action, footer ? FOOTER_HEIGHT : 0)) app_undo(a);
 }
 
 static void confirm_dialog(App *a) {

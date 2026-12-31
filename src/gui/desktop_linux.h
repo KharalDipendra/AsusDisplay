@@ -36,6 +36,7 @@ typedef struct {
     u32 time;                                                         // the server's clock at the last key press or click
     char app_id[64];
     char activation_token[256];                                       // whoever was clicked on lets our window come to the front with this
+    char startup_id[256];                                             // X11: the launch in the menu that we are the answer to
     Keymap keymap;
     X11Extension xkb, xinput, randr, shm, sync, render;               // major 0 when the server lacks it
     DesktopSettings settings;
@@ -47,7 +48,6 @@ extern Desktop desktop;
 // desktop_linux.c
 void push_event(Event e);
 bool event_waiting(EventKind kind);
-void ignore_input(bool ignore);                                       // while a dialog is open, keys and clicks are not for us
 bool pump_events(int timeout_ms);                                     // waits for something and handles it; false when nothing came
 bool display_gone(void);                                              // the display server hung up
 int count_clicks(int button, int x, int y, u32 time);                 // for a press: 2 when it makes a double click
@@ -57,7 +57,6 @@ enum { LINES_PER_STEP = 3 };                                          // of a mo
 void cursor_settings(DesktopSettings *s);                             // fills in the theme and size where nothing said them
 typedef struct { int width, height, hot_x, hot_y; u32 *pixels; } CursorImage;
 bool cursor_load(Arena *a, Cursor c, const char *theme, int size, CursorImage *out);
-bool cursor_parse(Arena *a, Bytes file, int size, CursorImage *out);  // an Xcursor file: the picture nearest to `size`
 
 // x11_picture_linux.c: the pixels, in memory that the X server reads directly where it can
 typedef struct {
@@ -187,4 +186,6 @@ DBus *session_bus(void);                                              // NULL wh
 bool tray_message(DBus *bus, const DBusMessage *m);
 bool portal_message(DBus *bus, const DBusMessage *m);
 void portal_start(void);                                              // asks for the dark-mode preference
+void portal_lost(void);                                               // the bus is gone, and the file dialog with it
+void dialog_program_check(void);                                      // after a wake-up: the program that shows the file dialog may have ended
 bool portal_prefers_dark(bool otherwise);

@@ -5,6 +5,8 @@
 #define MAX_DEPTH 64
 #define MAX_FLOATING 16
 #define SCROLL_BAR_ALPHA 0x90000000u
+#define FNV_START 2166136261u                               // ids are FNV-1a hashes of the widgets' names
+#define FNV_PRIME 16777619u
 
 static struct {
     Canvas *canvas;
@@ -17,7 +19,6 @@ static struct {
     u32 seeds[MAX_DEPTH];                                   // ui_push_index()
     size_t seed_count;
     bool dirty, everything, settling;                       // settling: input was answered, so show the result before taking more
-    u64 wake_at;                                            // 0: never
     Cursor cursor;
     WindowAsk ask;
     Edge ask_edge;
@@ -41,16 +42,7 @@ void ui_stop(void) {
 
 void ui_refresh(void) { ui.dirty = true; }
 void ui_repaint(void) { ui.dirty = ui.everything = true; }
-void ui_wake_after(u32 ms) {
-    u64 at = now_ms() + ms;
-    if (!ui.wake_at || at < ui.wake_at) ui.wake_at = at;
-}
-int ui_timeout(void) {
-    if (ui.dirty || input_pending()) return 0;
-    if (!ui.wake_at) return -1;
-    u64 now = now_ms();
-    return ui.wake_at <= now ? 0 : (int)MIN(ui.wake_at - now, 3600000);
-}
+int ui_timeout(void) { return ui.dirty || input_pending() ? 0 : -1; }
 
 Cursor ui_cursor(void) { return ui.cursor; }
 void ui_ask(WindowAsk what, Edge edge) {
@@ -71,6 +63,7 @@ int ui_px(float points) {                                   // halves round down
     float pixels = points * ui.scale;
     return (int)(pixels + 0.4999f);
 }
+int ui_border_px(const Box *b) { return b->border_width > 0 ? MAX(ui_px(b->border_width), 1) : 0; }
 
 Arena *ui_arena(void) { return &ui.arena; }
 const char *ui_fmt(const char *fmt, ...) {
@@ -83,18 +76,19 @@ const char *ui_fmt(const char *fmt, ...) {
 }
 
 static u32 hash_bytes(u32 h, const void *bytes, size_t n) {
-    for (const u8 *p = bytes; n--; p++) h = (h ^ *p) * 16777619u;
+    for (const u8 *p = bytes; n--; p++) h = (h ^ *p) * FNV_PRIME;
     return h;
 }
+static u32 seed(void) { return ui.seed_count ? ui.seeds[ui.seed_count - 1] : FNV_START; }
+
 u32 ui_id(const char *name) {
-    u32 seed = ui.seed_count ? ui.seeds[ui.seed_count - 1] : 2166136261u;
-    u32 h = hash_bytes(seed, name, strlen(name));
+    u32 h = hash_bytes(seed(), name, strlen(name));
     return h ? h : 1;
 }
 void ui_push_index(int index) {
     if (ui.seed_count == MAX_DEPTH) return;
-    u32 seed = ui.seed_count ? ui.seeds[ui.seed_count - 1] : 2166136261u;
-    ui.seeds[ui.seed_count++] = hash_bytes(seed ^ 0x9e3779b9u, &index, sizeof index);
+    u32 h = hash_bytes(seed() ^ 0x9e3779b9u, &index, sizeof index);  // other than what a name of the same bytes gives
+    ui.seeds[ui.seed_count++] = h;
 }
 void ui_pop_index(void) { if (ui.seed_count) ui.seed_count--; }
 
@@ -132,7 +126,6 @@ void ui_frame_begin(int width, int height, float scale) {
     ui.height = height;
     ui.scale = scale > 0 ? scale : 1;
     ui.dirty = false;
-    ui.wake_at = 0;
     ui.seed_count = ui.floating_count = 0;
     arena_reset(&ui.arena);
     input_next(!ui.settling);
@@ -155,8 +148,8 @@ static void paint_shadow(const Node *n) {
     if (n->box.shadow == SHADOW_NONE) return;
     for (int i = 0; i < 2; i++) {
         const float *s = shapes[n->box.shadow][i];
-        Rect r = inset(n->at, -ui_px(s[1]));
-        if (s[1] < 0) r = inset(n->at, ui_px(-s[1]));
+        int larger = s[1] < 0 ? -ui_px(-s[1]) : ui_px(s[1]);
+        Rect r = inset(n->at, -larger);
         r.y += ui_px(s[0]);
         draw_shadow(ui.canvas, r, s[2] * ui.scale, faded(0x1a000000, n->opacity));
     }
@@ -165,9 +158,8 @@ static void paint_shadow(const Node *n) {
 static void paint_background(const Node *n) {
     const Box *b = &n->box;
     paint_shadow(n);
-    BoxPaint paint = {faded(b->fill, n->opacity), faded(b->border, n->opacity), 0, b->radius * ui.scale};
-    if (b->border_width > 0) paint.border_width = MAX(ui_px(b->border_width), 1);
-    draw_box(ui.canvas, n->at, paint);
+    draw_box(ui.canvas, n->at, (BoxPaint){.fill = faded(b->fill, n->opacity), .border = faded(b->border, n->opacity),
+                                          .border_width = ui_border_px(b), .radius = b->radius * ui.scale});
 }
 
 static void paint_lines(const Node *n) {
@@ -197,13 +189,15 @@ static void paint_cut_text(const Node *n, int baseline) {
 static void paint_text(const Node *n) {
     const TextLine *t = n->text;
     int baseline = n->at.y + text_baseline(t->size, n->line_height);
-    if (n->one_line && t->width > (float)n->at.w) {
-        paint_cut_text(n, baseline);
+    Color color = faded(n->color, n->opacity);
+    if (n->one_line) {
+        if (t->width > (float)n->at.w) paint_cut_text(n, baseline);
+        else draw_text(ui.canvas, t, 0, t->count, (float)n->at.x, baseline, color);
         return;
     }
     for (int start = 0; start < t->count; baseline += n->line_height) {
-        TextPiece piece = n->one_line ? (TextPiece){0, t->count, t->count, t->width} : text_wrap(t, start, (float)n->at.w);
-        draw_text(ui.canvas, t, piece.start, piece.end, (float)n->at.x, baseline, faded(n->color, n->opacity));
+        TextPiece piece = text_wrap(t, start, (float)n->at.w);
+        draw_text(ui.canvas, t, piece.start, piece.end, (float)n->at.x, baseline, color);
         start = piece.next;
     }
 }
@@ -231,8 +225,8 @@ static void paint_field(const Node *n) {
     draw_clip(ui.canvas, inner);
     if (n->select_to > n->select_from) {
         int from = x + (int)n->select_from, to = x + (int)(n->select_to + 0.999f);
-        draw_box(ui.canvas, (Rect){from, top, to - from, n->line_height}, (BoxPaint){.fill = palette->accent_soft,
-                                                                                     .radius = 3 * ui.scale});
+        BoxPaint paint = {.fill = palette->accent_soft, .radius = 3 * ui.scale};
+        draw_box(ui.canvas, (Rect){from, top, to - from, n->line_height}, paint);
     }
     draw_text(ui.canvas, t, 0, t->count, (float)x, top + text_baseline(t->size, n->line_height), faded(n->color, n->opacity));
     if (n->active && n->select_to <= n->select_from) {
@@ -261,7 +255,7 @@ static void remember_hit(const Node *n, Rect visible, int layer, u32 scroll) {
     });
 }
 
-// The original has no scroll bar. This one only shows while the mouse is over what it scrolls.
+// Only shows while the mouse is over what it scrolls.
 static void paint_scroll_bar(const Node *n, Rect visible, int layer) {
     u32 bar = scroll_bar_id(n->box.id);
     bool held = input.active == bar;
@@ -287,8 +281,7 @@ static void paint(const Node *n, Rect visible, int layer, u32 scroll) {
     case NODE_BOX: break;
     }
     bool clips = n->box.clip || n->box.scroll;
-    Rect inner = clips ? rect_intersect(inset(n->at, n->box.border_width > 0 ? MAX(ui_px(n->box.border_width), 1) : 0),
-                                        visible) : visible;
+    Rect inner = clips ? rect_intersect(inset(n->at, ui_border_px(&n->box)), visible) : visible;
     if (clips) draw_clip(ui.canvas, inner);
     for (const Node *child = n->first; child; child = child->next) {
         if (!child->box.floating) paint(child, inner, layer, n->box.scroll ? n->box.id : scroll);

@@ -18,14 +18,15 @@ void hotkeys_page(App *a);
 void lightbar_page(App *a);
 void settings_page(App *a);
 
-// A file dialog holds up the program until it is closed, so a page only asks for one. It opens once the frame is on screen.
+// What a page opens a file dialog for. The rest happens when the person has chosen, wherever the app is by then.
 typedef enum {
-    FILES_NONE, FILES_FIRMWARE_FOLDER, FILES_EXPORT_PROFILE, FILES_EXPORT_DISPLAYWIDGET, FILES_IMPORT_PROFILE, FILES_SAVE_REPORT, FILES_INSTALL_ICC,
+    FILES_FIRMWARE_FOLDER, FILES_EXPORT_PROFILE, FILES_EXPORT_DISPLAYWIDGET, FILES_IMPORT_PROFILE, FILES_SAVE_REPORT, FILES_INSTALL_ICC,
 } FileTask;
-void files_ask(FileTask task, const char *subject);         // subject: the profile's name, or the file name to suggest. May be NULL
-bool files_asked(void);
-void files_run(App *a, Window *w);
+// subject: the profile's name, the firmware's address or the report's serial number. name: the file to suggest. Either may be NULL.
+void files_ask(FileTask task, const char *subject, const char *name);
+void files_chosen(App *a);                                  // at EV_DIALOG
 
 // Small things that several pages use.
 bool feature_usable(const FeatureState *f);                 // there is one, and nothing stops it from being changed
 bool update_installs_itself(const UpdateInfo *u);           // no: the person has to download it
+const char *without_v(const char *version);                 // "v1.2" and "1.2" both give "1.2"

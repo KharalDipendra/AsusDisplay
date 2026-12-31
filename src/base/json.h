@@ -35,7 +35,6 @@ Json *json_array(Arena *a);
 Json *json_object(Arena *a);
 void json_add(Json *array, Json *item);
 void json_set(Json *object, const char *key, Json *value);  // replaces an existing key in place
-bool json_remove(Json *object, const char *key);
 void json_sort(Json *object);                 // by key bytes, like a BTreeMap
 Json *json_copy(Arena *a, const Json *j);
 

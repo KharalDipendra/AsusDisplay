@@ -21,19 +21,12 @@ static bool ask_xprintidle(u64 *ms) {
     return ok;
 }
 
-// dbus.h reads no 64-bit numbers; nothing else in the app needs them. They are aligned from the start of the body.
-static bool read_u64(const BusReader *r, u64 *out) {
-    size_t at = ((size_t)(r->at - r->start) + 7) & ~(size_t)7;
-    if (!reader_is(r, "t") || at + 8 > (size_t)(r->end - r->start)) return false;
-    memcpy(out, r->start + at, 8);
-    return true;
-}
-static bool read_number(const BusReader *body, u64 *out) {
-    BusReader r = *body;
-    if (reader_is(&r, "t")) return read_u64(&r, out);
-    if (!reader_is(&r, "u")) return false;
-    *out = read_u32(&r);
-    return r.ok;
+// Some services count in 32 bits and some in 64.
+static bool read_number(BusReader body, u64 *out) {
+    if (reader_is(&body, "t")) *out = read_u64(&body);
+    else if (reader_is(&body, "u")) *out = read_u32(&body);
+    else return false;
+    return body.ok;
 }
 
 static bool on_bus(bool system) {
@@ -48,7 +41,7 @@ static bool ask_service(const char *name, const char *path, const char *method, 
     dbus_begin_call(&bus, name, path, name, method, "");
     if (!dbus_call(&bus, ANSWER_LIMIT_MS, &answer, NULL)) return false;
     BusReader body = dbus_body(&answer);
-    return read_number(&body, ms);
+    return read_number(body, ms);
 }
 
 static bool session_property(const char *name, DBusMessage *answer, BusReader *value) {
@@ -66,14 +59,14 @@ static bool session_property(const char *name, DBusMessage *answer, BusReader *v
 static bool ask_login_manager(u64 *ms) {
     DBusMessage answer;
     BusReader value;
-    u64 since = 0;
     if (!on_bus(true) || !session_property("IdleHint", &answer, &value)) return false;
     bool idle = read_u32(&value) != 0;
     if (!value.ok) return false;
     *ms = 0;
     if (!idle) return true;
-    if (!session_property("IdleSinceHintMonotonic", &answer, &value) || !read_u64(&value, &since) || !since) return false;
-    u64 now = now_us();
+    if (!session_property("IdleSinceHintMonotonic", &answer, &value)) return false;
+    u64 since = read_u64(&value), now = now_us();
+    if (!since) return false;
     *ms = now > since ? (now - since) / 1000 : 0;
     return true;
 }

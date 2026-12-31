@@ -24,7 +24,6 @@ static u32 argb_format(void) {
 }
 
 static u32 cursor_from_image(const CursorImage *image) {
-    enum { Z_PIXMAP = 2 };
     X11 *x = &desktop.x;
     u32 format = argb_format();
     size_t bytes = (size_t)image->width * (size_t)image->height * 4;
@@ -32,7 +31,7 @@ static u32 cursor_from_image(const CursorImage *image) {
     u32 pixmap = x11_new_id(x), gc = x11_new_id(x), picture = x11_new_id(x), cursor = x11_new_id(x), size = x11_pair(image->width, image->height);
     x11_call(x, X_CREATE_PIXMAP, 32, pixmap, x->root, size);
     x11_call(x, X_CREATE_GC, 0, gc, pixmap, 0);
-    x11_send(x, X_PUT_IMAGE, Z_PIXMAP, X11_WORDS(pixmap, gc, size, 0, 32 << 8), image->pixels, bytes);
+    x11_send(x, X_PUT_IMAGE, X_Z_PIXMAP, X11_WORDS(pixmap, gc, size, 0, 32 << 8), image->pixels, bytes);
     x11_call(x, desktop.render.major, RENDER_CREATE_PICTURE, picture, pixmap, format, 0);
     x11_call(x, desktop.render.major, RENDER_CREATE_CURSOR, cursor, picture, x11_pair(image->hot_x, image->hot_y));
     x11_call(x, desktop.render.major, RENDER_FREE_PICTURE, picture);

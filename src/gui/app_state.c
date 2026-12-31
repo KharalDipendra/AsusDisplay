@@ -13,16 +13,16 @@ bool same_display_id(const char *a, const char *b) {
 
 // ---------------------------------------------------------------- one setting
 
-size_t feature_choices(const FeatureState *f, const Choice *out[128]) {
+size_t feature_choices(const FeatureState *f, const Choice *out[MAX_CHOICES]) {
     size_t count = 0;
-    for (size_t i = 0; i < f->def.choice_count && i < 128; i++) {
+    for (size_t i = 0; i < f->def.choice_count && i < MAX_CHOICES; i++) {
         if (f->offered[i / 64] >> i % 64 & 1) out[count++] = &f->def.choices[i];
     }
     return count;
 }
 
 const Choice *feature_choice_named(const FeatureState *f, const char *name) {
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t count = feature_choices(f, choices);
     for (size_t i = 0; i < count; i++) if (str_eq(choices[i]->name, name)) return choices[i];
     return NULL;

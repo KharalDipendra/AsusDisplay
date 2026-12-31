@@ -49,6 +49,7 @@ static const char *or_null(const char *text) { return *text ? text : NULL; }
 static void save_profile(App *a) {
     app_save_profile(a, form.profile.text);
     text_field_set(&form.profile, "");
+    ui_focus("profile-name");
 }
 
 static void profiles_card(App *a) {
@@ -79,16 +80,16 @@ static void profiles_card(App *a) {
             name = ui_fmt("%s", p->name);
         }
     }
-    if (ui_switch_row("export-dwc-fmt", "Export in DisplayWidget Center format",
-                      hint("Exports JSON compatible with official ASUS DisplayWidget Center."), form.displaywidget, false))
-        form.displaywidget = !form.displaywidget;
+    ui_flip_row("export-dwc-fmt", "Export in DisplayWidget Center format",
+                hint("Exports JSON compatible with official ASUS DisplayWidget Center."), &form.displaywidget, false);
     if (ui_button_row("import", "Import a profile", hint("Load an AsusDisplay or official DisplayWidget Center .json export."), "Import…",
-                      BUTTON_NORMAL, false)) files_ask(FILES_IMPORT_PROFILE, NULL);
+                      BUTTON_NORMAL, false)) files_ask(FILES_IMPORT_PROFILE, NULL, NULL);
     ui_end();
 
     if (save) save_profile(a);
     if (what == APPLY) app_apply_profile(a, name, false);
-    if (what == EXPORT) files_ask(form.displaywidget ? FILES_EXPORT_DISPLAYWIDGET : FILES_EXPORT_PROFILE, name);
+    if (what == EXPORT) files_ask(form.displaywidget ? FILES_EXPORT_DISPLAYWIDGET : FILES_EXPORT_PROFILE, name,
+                                  ui_fmt("%s.json", profile_file_name(ui_arena(), name)));
     if (what == DELETE) app_delete_profile(a, name);
 }
 
@@ -185,7 +186,7 @@ static void schedule_card(App *a) {
 // ---------------------------------------------------------------- automatic picture mode
 
 static Options mode_options(const FeatureState *mode, const char *prefix) {
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t count = mode ? feature_choices(mode, choices) : 0;
     Options o = options_for(count + 1);
     for (size_t i = 0; i < count; i++) offer(&o, ui_fmt("%s%u", prefix, choices[i]->raw), choices[i]->label);
@@ -193,7 +194,7 @@ static Options mode_options(const FeatureState *mode, const char *prefix) {
 }
 
 static const char *mode_text(const FeatureState *mode, i32 raw) {
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t count = mode ? feature_choices(mode, choices) : 0;
     if (raw < 0) return "";
     for (size_t i = 0; i < count; i++) if (choices[i]->raw == (u16)raw) return choices[i]->label;
@@ -259,6 +260,7 @@ static void new_rule_line(App *a, const FeatureState *mode, bool off) {
     add |= ui_button("rule-add", "Add", BUTTON_PRIMARY, off);
     ui_end();
     ui_end();
+    if (add) ui_focus("rule-process");                      // ready for the next one
     if (add && app_appsync_add(a, form.process.text, or_null(form.app_target))) text_field_set(&form.process, "");
 }
 

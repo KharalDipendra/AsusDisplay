@@ -10,7 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static bool errno_fail(Err *err) { return fail(err, "%s (os error %d)", strerror(errno), errno); }
+static bool errno_fail(Err *err) { return fail_system(err, NULL, errno); }
 
 // ---------------------------------------------------------------- staging folder
 
@@ -44,9 +44,15 @@ void stage_remove(const char *dir) { nftw(dir, remove_entry, 16, FTW_DEPTH | FTW
 
 typedef enum { RAN_OK, RAN_FAILED, RAN_MISSING } RunResult;
 
-static void describe_exit(const char *program, int status, Err *err) {
-    if (WIFSIGNALED(status)) fail(err, "%s exited with signal: %d", program, WTERMSIG(status));
+// Waits for a program to end. `problem` is what it wrote to stderr, which says more than its exit code; empty when unknown.
+static RunResult wait_for(pid_t pid, const char *program, const char *problem, Err *err) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (status == 0) return RAN_OK;
+    if (*problem) fail(err, "%s", problem);
+    else if (WIFSIGNALED(status)) fail(err, "%s exited with signal: %d", program, WTERMSIG(status));
     else fail(err, "%s exited with exit status: %d", program, WEXITSTATUS(status));
+    return RAN_FAILED;
 }
 
 static char *read_all(Arena *a, int fd) {
@@ -75,12 +81,7 @@ static RunResult run_quietly(Arena *a, const char *const *argv, Err *err) {
     if (pid < 0) { errno_fail(err); close(fd[0]); return RAN_FAILED; }
     char *problem = read_all(a, fd[0]);
     close(fd[0]);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (status == 0) return RAN_OK;
-    if (*problem) fail(err, "%s", problem);
-    else describe_exit(argv[0], status, err);
-    return RAN_FAILED;
+    return wait_for(pid, argv[0], problem, err);
 }
 // Runs a program in the user's own terminal, where it can ask for a password.
 static RunResult run_in_terminal(const char *const *argv, Err *err) {
@@ -91,15 +92,11 @@ static RunResult run_in_terminal(const char *const *argv, Err *err) {
         _exit(127);
     }
     if (pid < 0) { errno_fail(err); return RAN_FAILED; }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (status == 0) return RAN_OK;
-    describe_exit(argv[0], status, err);
-    return RAN_FAILED;
+    return wait_for(pid, argv[0], "", err);
 }
 static RunResult run(Arena *a, const char *const *argv, bool in_terminal, Err *err) {
     if (!program_exists(argv[0])) {
-        fail(err, "failed to run %s: No such file or directory (os error 2)", argv[0]);
+        fail_system(err, str_fmt(a, "failed to run %s", argv[0]), ENOENT);
         return RAN_MISSING;
     }
     return in_terminal ? run_in_terminal(argv, err) : run_quietly(a, argv, err);
@@ -116,9 +113,14 @@ static RunResult run_elevated(Arena *a, const char *helper, const char *option, 
 // sudo asks in a terminal, pkexec in a window. The other one is tried only when the first is not installed, not when the user says no.
 static bool run_as_root(Arena *a, const char *const *command, bool interactive, Err *err) {
     if (geteuid() == 0) return run(a, command, interactive, err) == RAN_OK;
-    RunResult r = interactive ? run_elevated(a, "sudo", NULL, command, true, err) : run_elevated(a, "pkexec", NULL, command, false, err);
-    if (r == RAN_MISSING)
-        r = interactive ? run_elevated(a, "pkexec", NULL, command, false, err) : run_elevated(a, "sudo", "-n", command, false, err);
+    RunResult r;
+    if (interactive) {
+        r = run_elevated(a, "sudo", NULL, command, true, err);
+        if (r == RAN_MISSING) r = run_elevated(a, "pkexec", NULL, command, false, err);
+    } else {
+        r = run_elevated(a, "pkexec", NULL, command, false, err);
+        if (r == RAN_MISSING) r = run_elevated(a, "sudo", "-n", command, false, err);
+    }
     return r == RAN_OK;
 }
 
@@ -209,7 +211,7 @@ static char *find_install_script(Arena *a, const char *extracted) {
 static bool apply_tarball(Arena *a, const UpdateInfo *u, const char *stage, const char *asset, bool relaunch_gui, bool interactive,
                           UpdateOutcome *out, Err *err) {
     char *extracted = path_join(a, stage, "extracted");
-    if (mkdir(extracted, 0700)) { errno_fail(err); return fail_context(err, "cannot create %s", extracted); }
+    if (mkdir(extracted, 0700)) return fail_system(err, str_fmt(a, "cannot create %s", extracted), errno);
     RunResult r = run(a, (const char *[]){"tar", "-xzf", asset, "-C", extracted, NULL}, false, err);
     if (r != RAN_OK) return r == RAN_FAILED ? fail_context(err, "tar failed to extract %s", asset) : false;
     char *script = find_install_script(a, extracted);

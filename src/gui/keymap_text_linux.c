@@ -125,6 +125,19 @@ static void read_virtual_modifiers(Reader *r) {                       // virtual
     skip_statement(r);
 }
 
+// What the keys that carry one of these symbols are, by the modifier map.
+static u8 modifiers_of_symbols(const Reader *r, u16 first, u16 last) {
+    u8 found = 0;
+    for (size_t k = 0; k < KEYS; k++) {
+        const KeyInfo *key = &r->map->keys[k];
+        for (u32 s = 0; r->key_mods[k] && s < (u32)key->groups * key->width; s++) {
+            u32 symbol = r->symbols[key->first + s];
+            if (symbol >= first && symbol <= last) found |= r->key_mods[k];
+        }
+    }
+    return found;
+}
+
 // Which real modifier a virtual one stands for: whatever the keys are that carry its symbols. The usual ones where no key does.
 static void resolve_virtual(Reader *r) {
     static const struct { const char *name; u16 first, last; u8 usual; } CARRIERS[] = {
@@ -134,14 +147,7 @@ static void resolve_virtual(Reader *r) {
     for (size_t i = 0; i < r->virtual_count; i++) {
         for (size_t c = 0; c < COUNT(CARRIERS) && !r->virtual_mods[i]; c++) {
             if (!str_eq(r->virtual_names[i], CARRIERS[c].name)) continue;
-            u8 found = 0;
-            for (size_t k = 0; k < KEYS; k++) {
-                const KeyInfo *key = &r->map->keys[k];
-                for (u32 s = 0; r->key_mods[k] && s < (u32)key->groups * key->width; s++) {
-                    u32 symbol = r->symbols[key->first + s];
-                    if (symbol >= CARRIERS[c].first && symbol <= CARRIERS[c].last) found |= r->key_mods[k];
-                }
-            }
+            u8 found = modifiers_of_symbols(r, CARRIERS[c].first, CARRIERS[c].last);
             r->virtual_mods[i] = found ? found : CARRIERS[c].usual;
         }
     }
@@ -398,7 +404,6 @@ static void read_sections(Reader *r) {
 }
 
 bool keymap_read_text(Keymap *map, const char *text) {
-    enum { SYM_NUM_LOCK = 0xFF7F };
     arena_release(&map->arena);
     *map = (Keymap){0};
     Arena a = {0};

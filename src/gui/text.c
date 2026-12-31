@@ -40,15 +40,13 @@ static const Fallback GENERAL_FALLBACKS[] = {
 };
 static const Fallback JAPANESE[] = {
     {"YuGothR", 1}, {"YuGothM", 1}, {"meiryo", 2}, {"NotoSansCJK-Regular", 0}, {"NotoSansCJKjp-Regular", 0}, {"NotoSansJP-Regular", 0},
-    {"SourceHanSans-Regular", 0}, {"SourceHanSansJP-Regular", 0}, {"ipagp", 0}, {"ipag", 0}, {"TakaoPGothic",
-                                                                                              0}, {"VL-Gothic-Regular", 0},
-    {"msgothic", 1},
+    {"SourceHanSans-Regular", 0}, {"SourceHanSansJP-Regular", 0}, {"ipagp", 0}, {"ipag", 0}, {"TakaoPGothic", 0},
+    {"VL-Gothic-Regular", 0}, {"msgothic", 1},
 };
 static const Fallback SIMPLIFIED_CHINESE[] = {
     {"msyh", 1}, {"NotoSansCJK-Regular", 2}, {"NotoSansCJKsc-Regular", 0}, {"NotoSansSC-Regular", 0}, {"SourceHanSans-Regular", 2},
-    {"SourceHanSansSC-Regular", 0}, {"SourceHanSansCN-Regular", 0}, {"wqy-microhei", 0}, {"wqy-zenhei",
-                                                                                          0}, {"DroidSansFallbackFull", 0},
-    {"DroidSansFallback", 0}, {"simsun", 0},
+    {"SourceHanSansSC-Regular", 0}, {"SourceHanSansCN-Regular", 0}, {"wqy-microhei", 0}, {"wqy-zenhei", 0},
+    {"DroidSansFallbackFull", 0}, {"DroidSansFallback", 0}, {"simsun", 0},
 };
 static const Fallback TRADITIONAL_CHINESE[] = {
     {"msjh", 1}, {"NotoSansCJK-Regular", 3}, {"NotoSansCJKtc-Regular", 0}, {"NotoSansTC-Regular", 0}, {"SourceHanSans-Regular", 3},
@@ -114,12 +112,11 @@ static void set_face_weight(Face *face, int weight) {
     for (int i = 0; face->advances && i < face->font.glyph_count; i++) face->advances[i] = -1;
 }
 
-static bool open_family(const Family *family) {
+// Makes these files the main font, one for each weight. NULL: the regular one stands in.
+static bool open_main_font(const char *const files[WEIGHT_COUNT]) {
     static const int weights[WEIGHT_COUNT] = {400, 500, 600};
-    const char *regular = find_file(family->files[WEIGHT_REGULAR]);
     for (int w = 0; w < WEIGHT_COUNT; w++) {
-        const char *path = w ? find_file(family->files[w]) : regular;
-        if (!open_face(&faces[w], path ? path : regular, 0)) {
+        if (!open_face(&faces[w], files[w] ? files[w] : files[WEIGHT_REGULAR], 0)) {
             while (w--) close_face(&faces[w]);
             return false;
         }
@@ -128,17 +125,21 @@ static bool open_family(const Family *family) {
     return true;
 }
 
+static bool open_family(const Family *family) {
+    const char *files[WEIGHT_COUNT];
+    for (int w = 0; w < WEIGHT_COUNT; w++) files[w] = find_file(family->files[w]);
+    return open_main_font(files);
+}
+
 // Last resort on an unusual system: any upright font with the letters of the alphabet.
 static bool open_any_family(bool monospace) {
     for (size_t i = 0; i < paths.len; i++) {
         Face face;
         if (!open_face(&face, paths.at[i], 0)) continue;
-        bool usable = !face.font.italic && (monospace || !face.font.monospace) && font_glyph(&face.font, 'A') && font_glyph(&face.font, 'z') &&
-                      font_glyph(&face.font, '0');
+        const Font *f = &face.font;
+        bool usable = !f->italic && (monospace || !f->monospace) && font_glyph(f, 'A') && font_glyph(f, 'z') && font_glyph(f, '0');
         close_face(&face);
-        if (usable && open_face(&faces[0], paths.at[i], 0) && open_face(&faces[1], paths.at[i], 0) &&
-            open_face(&faces[2], paths.at[i], 0))
-            return true;
+        if (usable && open_main_font((const char *[WEIGHT_COUNT]){paths.at[i]})) return true;
     }
     return false;
 }
@@ -226,7 +227,7 @@ static int choose_face(u32 c, Weight weight) {
 
 // Lines are kept from one frame to the next: a frame looks here first, then takes over what the frame before had, and only then
 // shapes the text. What was used in neither frame is gone with its arena.
-typedef struct { Arena arena; TextLine *slots[1024]; int count; size_t bytes; } LineTable;
+typedef struct { Arena arena; TextLine *slots[1024]; int count; } LineTable;
 static LineTable tables[2];
 static int current;
 
@@ -310,7 +311,6 @@ const TextLine *text_shape(const char *s, Weight weight, float pixel_size) {
         *t = (TextLine){.key = key, .bytes = (u32)bytes, .size = pixel_size};
         shape(t, s, weight, glyphs);
     }
-    now->bytes += sizeof *t + sizeof(Glyph) * room;
     if (now->count < (int)COUNT(now->slots) * 3 / 4) {      // beyond that, far more text than any page has, lines are not shared
         now->count++;
         *slot = t;
@@ -322,7 +322,6 @@ static void clear_table(LineTable *t) {
     arena_reset(&t->arena);
     memset(t->slots, 0, sizeof t->slots);
     t->count = 0;
-    t->bytes = 0;
 }
 void text_end_frame(void) {
     current = !current;
@@ -381,7 +380,7 @@ TextPiece text_wrap(const TextLine *t, int start, float width) {
 
 // ---------------------------------------------------------------- glyph pictures
 
-#define GLYPH_SLOTS 4096                                    // a power of two
+#define GLYPH_SLOTS 4096                                    // 2 to the power of 12: a key's hash has 12 bits
 #define GLYPH_BYTES_LIMIT (4 << 20)
 #define MAX_GLYPH_PIXELS 512
 
@@ -451,6 +450,26 @@ static void filter_subpixels(const u8 *wide, int width, int height, u8 *out) {
     }
 }
 
+// Where a glyph goes on its picture: scaled, snapped and moved, with `across` samples for each pixel of the width.
+typedef struct { float scale, shift, left, top; int across; Snap snap; } Placement;
+
+static void trace_outline(Raster *r, const Outline *o, const Placement *to) {
+    for (int i = 0; i < o->count; i++) {
+        const Segment *s = &o->at[i];
+        float x[3], y[3];
+        for (int p = 0; p < 3; p++) {
+            x[p] = (s->x[p] * to->scale + to->shift - to->left) * (float)to->across;
+            y[p] = to->top - snapped(&to->snap, s->y[p] * to->scale);
+        }
+        switch (s->kind) {
+        case SEGMENT_MOVE: raster_move(r, x[0], y[0]); break;
+        case SEGMENT_LINE: raster_line(r, x[0], y[0]); break;
+        case SEGMENT_QUAD: raster_quad(r, x[0], y[0], x[1], y[1]); break;
+        case SEGMENT_CUBIC: raster_cubic(r, x[0], y[0], x[1], y[1], x[2], y[2]); break;
+        }
+    }
+}
+
 static GlyphImage draw_glyph(const Font *f, u32 glyph, float pixel_size, int quarter, Arena *scratch) {
     GlyphImage image = {.subpixel = subpixel};
     Outline o;
@@ -467,20 +486,7 @@ static GlyphImage draw_glyph(const Font *f, u32 glyph, float pixel_size, int qua
     int width = (int)(right - left), height = (int)(top - bottom), across = subpixel ? 3 : 1;
     Raster r;
     raster_start(&r, scratch, width * across, height);
-    for (int i = 0; i < o.count; i++) {
-        const Segment *s = &o.at[i];
-        float x[3], y[3];
-        for (int p = 0; p < 3; p++) {
-            x[p] = (s->x[p] * scale + shift - left) * (float)across;
-            y[p] = top - snapped(&snap, s->y[p] * scale);
-        }
-        switch (s->kind) {
-        case SEGMENT_MOVE: raster_move(&r, x[0], y[0]); break;
-        case SEGMENT_LINE: raster_line(&r, x[0], y[0]); break;
-        case SEGMENT_QUAD: raster_quad(&r, x[0], y[0], x[1], y[1]); break;
-        case SEGMENT_CUBIC: raster_cubic(&r, x[0], y[0], x[1], y[1], x[2], y[2]); break;
-        }
-    }
+    trace_outline(&r, &o, &(Placement){scale, shift, left, top, across, snap});
     size_t bytes = (size_t)width * (size_t)height * (size_t)across;
     u8 *mask = arena_alloc(&glyph_arena, bytes);
     glyph_bytes += bytes;
@@ -499,24 +505,28 @@ static GlyphImage draw_glyph(const Font *f, u32 glyph, float pixel_size, int qua
     return image;
 }
 
+static GlyphSlot *find_glyph_slot(u64 key) {
+    size_t i = (key * 0x9e3779b97f4a7c15ull) >> 52;
+    while (glyph_slots[i].key && glyph_slots[i].key != key) i = (i + 1) % GLYPH_SLOTS;
+    return &glyph_slots[i];
+}
+
 GlyphImage glyph_image(const Glyph *g, float pixel_size, int quarter) {
     u32 size_bits;
     memcpy(&size_bits, &pixel_size, 4);
     u64 key = 1ull << 63 | (u64)size_bits << 27 | (u64)g->face << 19 | (u64)(quarter & 3) << 17 | (u64)g->glyph;
-    size_t i = (key * 0x9e3779b97f4a7c15ull) >> 52;
-    for (; glyph_slots[i].key; i = (i + 1) % GLYPH_SLOTS) if (glyph_slots[i].key == key) return glyph_slots[i].image;
+    GlyphSlot *slot = find_glyph_slot(key);
+    if (slot->key) return slot->image;
     if (glyph_count >= GLYPH_SLOTS * 3 / 4 || glyph_bytes > GLYPH_BYTES_LIMIT) {
         forget_glyphs();
-        i = (key * 0x9e3779b97f4a7c15ull) >> 52;
+        slot = find_glyph_slot(key);
     }
     static Arena scratch;
-    glyph_slots[i] = (GlyphSlot){key, draw_glyph(&faces[g->face].font, g->glyph, pixel_size, quarter, &scratch)};
+    *slot = (GlyphSlot){key, draw_glyph(&faces[g->face].font, g->glyph, pixel_size, quarter, &scratch)};
     arena_reset(&scratch);
     glyph_count++;
-    return glyph_slots[i].image;
+    return slot->image;
 }
-
-size_t text_memory(void) { return glyph_bytes + tables[0].bytes + tables[1].bytes; }
 
 void text_stop(void) {
     for (int i = 0; i < face_count; i++) close_face(&faces[i]);

@@ -140,7 +140,13 @@ u32 read_u32(BusReader *r) {
     const u8 *p = expect(r, "uib") ? take(r, 4, 4) : NULL;
     return p ? load32(p) : 0;
 }
-u8 read_byte(BusReader *r) {
+u64 read_u64(BusReader *r) {
+    const u8 *p = expect(r, "t") ? take(r, 8, 8) : NULL;
+    u64 v = 0;
+    if (p) memcpy(&v, p, 8);
+    return v;
+}
+static u8 read_byte(BusReader *r) {
     const u8 *p = expect(r, "y") ? take(r, 1, 1) : NULL;
     return p ? *p : 0;
 }
@@ -274,8 +280,12 @@ static bool send_bytes(DBus *b, const u8 *p, size_t len) {
     while (len && !b->failed) {
         ssize_t n = send(b->fd, p, len, MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) b->failed = true;
-        else p += n, len -= (size_t)n;
+        if (n <= 0) {
+            b->failed = true;
+            break;
+        }
+        p += n;
+        len -= (size_t)n;
     }
     return !b->failed;
 }
@@ -473,7 +483,9 @@ static bool sign_in(DBus *b, Err *err) {
     for (const char *d = uid; *d; d++) len += snprintf(hello + len, sizeof hello - (size_t)len, "%02x", *d);
     len += snprintf(hello + len, sizeof hello - (size_t)len, "\r\n");
     if (!send_bytes(b, (const u8 *)hello, (size_t)len)) return fail(err, "The D-Bus connection is closed");
-    while (!memchr(b->in ? b->in : (const u8 *)"", '\n', b->in_end)) if (!receive(b, 1, SIGN_IN_TIMEOUT_MS)) return fail(err, "The D-Bus daemon did not answer");
+    while (!b->in_end || !memchr(b->in, '\n', b->in_end)) {
+        if (!receive(b, 1, SIGN_IN_TIMEOUT_MS)) return fail(err, "The D-Bus daemon did not answer");
+    }
     if (b->in_end < 2 || memcmp(b->in, "OK", 2)) return fail(err, "The D-Bus daemon refused us");
     b->in_end = 0;
     if (!send_bytes(b, (const u8 *)"BEGIN\r\n", 7)) return fail(err, "The D-Bus connection is closed");

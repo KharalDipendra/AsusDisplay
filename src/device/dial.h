@@ -7,8 +7,12 @@
 typedef enum { DIAL_MICROSOFT = 1, DIAL_ASUS, DIAL_OSD, DIAL_CALIBRATION } DialMode;
 typedef struct { DialMode mode; bool vibration, has_firmware, has_uuid; char firmware[40], uuid[24]; } DialInfo;
 
-// What an input report asks for, as the number the monitor's on-screen menu understands (VCP 0xEB, "OSD Keys"):
-//   0 close, 2 up, 3 down, 4 right, 5 left, 6 enter, 8 input, 10 shortcut 1, 11 shortcut 2. Turning the ring gives 4 or 5.
+// What an input report asks for, as the number the monitor's on-screen menu understands (VCP_OSD_OPERATE).
+// Turning the ring is right or left.
+enum {
+    DIAL_CLOSE = 0, DIAL_UP = 2, DIAL_DOWN = 3, DIAL_RIGHT = 4, DIAL_LEFT = 5, DIAL_ENTER = 6, DIAL_INPUT = 8,
+    DIAL_SHORTCUT_1 = 10, DIAL_SHORTCUT_2 = 11,
+};
 enum { DIAL_MAX_ACTIONS = 10 };
 size_t dial_parse_report(const u8 *report, size_t len, u8 actions[DIAL_MAX_ACTIONS]);
 

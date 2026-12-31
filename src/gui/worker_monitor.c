@@ -53,7 +53,8 @@ static void drop_monitors(Worker *w) {
     w->monitor_count = 0;
 }
 
-void worker_use_monitors(Worker *w, Arena *arena, Monitor *found, size_t count) {
+// Replaces the list and takes over the arena that it is in.
+static void use_monitors(Worker *w, Arena *arena, Monitor *found, size_t count) {
     drop_monitors(w);
     w->monitors_arena = *arena;
     *arena = (Arena){0};
@@ -77,7 +78,7 @@ void worker_discover(Worker *w, bool fresh) {
     Arena arena = {0};
     size_t count = 0;
     Monitor *found = find_monitors(w, &arena, &count);
-    worker_use_monitors(w, &arena, found, count);
+    use_monitors(w, &arena, found, count);
 }
 
 // A monitor stopped answering. A driver restart gives it a new handle, so look for monitors again, but only once.
@@ -157,7 +158,7 @@ void worker_check_displays(Worker *w) {
 
     Monitor *found = find_monitors(w, &arena, &count);
     if (same_monitors(w, found, count)) take_recovered(w, &arena, found, count);
-    else worker_use_monitors(w, &arena, found, count);
+    else use_monitors(w, &arena, found, count);
 }
 
 // ---------------------------------------------------------------- reading settings
@@ -203,7 +204,7 @@ static void find_offered(Monitor *m, const Feature *f, u64 offered[2]) {
     const Caps *caps = f->choice_count ? monitor_caps(m, NULL) : NULL;
     const u16 *declared = caps ? caps_values(caps, f->code, &declared_count) : NULL;
     offered[0] = offered[1] = 0;
-    for (size_t i = 0; i < f->choice_count && i < 128; i++) {
+    for (size_t i = 0; i < f->choice_count && i < MAX_CHOICES; i++) {
         if (declared_count && choice_is_declared(f, f->choices[i].raw, declared, declared_count)) offered[i / 64] |= 1ull << i % 64;
     }
     if (!offered[0] && !offered[1]) offered[0] = offered[1] = ~0ull;

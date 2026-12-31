@@ -11,6 +11,11 @@ u32 app_send_text(App *a, CommandKind kind, const char *text) {
     c.text = str_dup(&c.arena, text);
     return commands_push(c);
 }
+u32 app_send_path(App *a, CommandKind kind, const char *path) {
+    Command c = {.kind = kind, .monitor = a->active};
+    c.path = str_dup(&c.arena, path);
+    return commands_push(c);
+}
 
 static void show_toast(App *a, bool is_error, UndoKind undo, const char *fmt, va_list args) {
     enum { SHORT_MS = 4000, LONG_MS = 8000 };  // errors take longer to read, and Undo needs time to decide

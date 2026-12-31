@@ -132,21 +132,16 @@ char *http_post_json(Arena *a, const char *url, const char *body, const HttpHead
 }
 
 static bool make_parent(Arena *a, const char *file, Err *err) {
-    size_t len = (size_t)(path_name(file) - file);
-    if (len <= 1) return true;  // no folder given, or the root
-    const char *dir = str_dupn(a, file, len - 1);
-    return make_dirs(dir, err);
+    const char *folder = path_folder(a, file);
+    return !*folder || make_dirs(folder, err);
 }
 
-bool http_download(const char *url, const char *dest, u32 timeout_s, void (*on_chunk)(void *ctx, const u8 *data, size_t len), void *ctx,
-                   u64 *size, Err *err) {
+bool http_download(const char *url, const char *dest, u32 timeout_s, ChunkFn on_chunk, void *ctx, Err *err) {
     Arena a = {0};
     HttpRequest r = {.method = "GET", .text = url, .timeout_s = timeout_s};
-    u64 written = 0;
     bool ready = prepare(&a, &r, err) && make_parent(&a, dest, err);
-    bool ok = ready && http_save(&r, dest, on_chunk, ctx, &written, err);
+    bool ok = ready && http_save(&r, dest, on_chunk, ctx, err);
     if (ready && !ok) remove_file(dest);  // half a file must not pass for a whole one
-    if (size) *size = written;
     arena_release(&a);
     return ok;
 }

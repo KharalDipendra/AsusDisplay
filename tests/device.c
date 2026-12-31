@@ -50,7 +50,8 @@ static struct {
 size_t hid_find(const HidFilter *f, Hid *out, size_t max) {
     g_usb.wanted = *f;
     size_t n = MIN(g_usb.present, max);
-    for (size_t i = 0; i < n; i++) out[i] = (Hid){.path = "/dev/hidraw7", .serial = "S1", .feature_len = (u16)i};
+    for (size_t i = 0; i < n; i++) out[i] = (Hid){.path = "/dev/hidraw7", .serial = "S1"};
+    if (n > 1) copy_text(out[1].path, sizeof out[1].path, "/dev/hidraw8");
     g_usb.open += n;
     return n;
 }
@@ -91,7 +92,7 @@ bool hid_read_exact(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
 }
 
 bool hid_set_feature(Hid *h, const u8 *report, size_t len, Err *err) {
-    if (g_usb.broken || h->feature_len) return fail(err, "not the dial");  // only the first device is one
+    if (g_usb.broken || !str_eq(h->path, "/dev/hidraw7")) return fail(err, "not the dial");  // only the first device is one
     CHECK(len == 32 && report[0] == 0x0A);
     g_usb.setting = report[2];
     if (report[1] == 0xC0 && report[2] == 3) g_usb.mode = report[3];
@@ -159,13 +160,11 @@ bool http_exists(const char *url, u32 timeout_s) {
     atomic_fetch_sub(&g_asking, 1);
     return found;
 }
-bool http_download(const char *url, const char *dest, u32 timeout_s, void (*on_chunk)(void *ctx, const u8 *data, size_t len), void *ctx,
-                   u64 *size, Err *err) {
+bool http_download(const char *url, const char *dest, u32 timeout_s, ChunkFn on_chunk, void *ctx, Err *err) {
     (void)url;
     (void)timeout_s;
     (void)ctx;
     CHECK(!on_chunk);
-    *size = 3;
     return write_text(dest, "zip", err);
 }
 char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers, size_t count, u32 timeout_s, Err *err) {

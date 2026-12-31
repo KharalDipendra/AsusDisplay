@@ -44,5 +44,3 @@ TextPiece text_wrap(const TextLine *t, int start, float width);
 // A glyph's picture. `mask` holds one byte per pixel, or three (red, green, blue) when `subpixel` is set. NULL: nothing to draw.
 typedef struct { const u8 *mask; i16 left, top, width, height; bool subpixel; } GlyphImage;
 GlyphImage glyph_image(const Glyph *g, float pixel_size, int quarter);  // `quarter`: how far right of a whole pixel, in quarters
-
-size_t text_memory(void);                                   // bytes held for glyph pictures and shaped lines

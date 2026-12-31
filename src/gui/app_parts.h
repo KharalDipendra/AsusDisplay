@@ -8,6 +8,7 @@ void app_toast(App *a, bool is_error, UndoKind undo, const char *fmt, ...) PRINT
 // Queues a command for the worker and returns its number. The first is for the active monitor and nothing else to say.
 u32 app_send(App *a, CommandKind kind);
 u32 app_send_text(App *a, CommandKind kind, const char *text);
+u32 app_send_path(App *a, CommandKind kind, const char *path);
 
 // ---------------------------------------------------------------- app_state.c
 
@@ -26,5 +27,4 @@ void app_forget_footer(AppMonitor *m);                                    // Kee
 
 // ---------------------------------------------------------------- app_actions.c, app_rules.c
 
-void app_write(App *a, const char *key, const char *input, bool force, bool keep);
 void app_note_ids(App *a);                                                // so that new rules get ids that were never used

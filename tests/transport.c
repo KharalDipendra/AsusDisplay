@@ -4,6 +4,7 @@
 #include "../src/transport/http.h"
 #ifndef _WIN32
 #include <fcntl.h>
+#include <stdlib.h>
 #include <unistd.h>
 #endif
 
@@ -190,10 +191,21 @@ static void test_headers(void) {
 static void test_download_refusal(void) {
     const char *file = path_join(&g_arena, temp_dir(&g_arena), "asusdisplay-transport-test");
     write_text(file, "keep", NULL);
-    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL, NULL, NULL), "download", "bad address");
+    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL, NULL), "download", "bad address");
     check_text(read_text(&g_arena, file), "keep", "a refused download leaves the file alone");
     remove_file(file);
 }
+
+#ifndef _WIN32
+// Nothing listens on port 1, so curl fails before there is any answer. Its reason must reach the person.
+static void test_no_connection(void) {
+    Err err;
+    setenv("https_proxy", "http://127.0.0.1:1", 1);
+    setenv("no_proxy", "", 1);
+    check(!http_get(&g_arena, "https://example.com/", NULL, 0, 5, &err), "no connection", "gave an answer");
+    check(str_findi(err.msg, "curl") && !str_findi(err.msg, "HTTP 0"), "no connection", err.msg);
+}
+#endif
 
 int main(void) {
     test_names();
@@ -208,6 +220,9 @@ int main(void) {
     test_bad_urls();
     test_headers();
     test_download_refusal();
+#ifndef _WIN32
+    test_no_connection();
+#endif
     arena_release(&g_arena);
     return g_failed != 0;
 }

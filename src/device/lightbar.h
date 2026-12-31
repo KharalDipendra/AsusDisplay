@@ -15,8 +15,6 @@ const char *effect_name(Effect e);          // "Static"
 LightbarZones lightbar_default_zones(void);
 void white_duty(u8 brightness, u16 kelvin, u8 *cool, u8 *warm);
 bool duty_to_white(u8 cool, u8 warm, u8 *brightness, u16 *kelvin);  // false when the light is off
-void rgb_report(Effect e, u8 r, u8 g, u8 b, u8 out[LIGHTBAR_REPORT_LEN]);
-void white_report(u8 cool, u8 warm, u8 out[LIGHTBAR_REPORT_LEN]);
 
 size_t lightbar_find(Hid out[LIGHTBAR_MAX]);
 void lightbar_state(Hid *h, Arena *a, LightbarState *out);

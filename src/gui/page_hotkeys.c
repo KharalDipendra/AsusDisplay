@@ -15,33 +15,21 @@ static void general_card(App *a) {
 #endif
     bool changed = false;
     ui_card("HotKeys & EZ OSD");
-    if (ui_switch_row("hk-enabled", "Enable global hotkeys", hint(about), h->enabled, false)) {
-        h->enabled = !h->enabled;
-        changed = true;
-    }
-    if (ui_switch_row("hk-cursor", "Target monitor under mouse cursor", hint("Controls whichever monitor your mouse cursor is currently on."),
-                      h->target_under_cursor, !h->enabled)) {
-        h->target_under_cursor = !h->target_under_cursor;
-        changed = true;
-    }
-    if (ui_switch_row("hk-ez-nav", "EZ OSD keyboard navigation",
-                      hint("When OSD is opened with the EZ OSD hotkey, Ctrl + Arrows / Enter / Backspace drives the menu."),
-                      h->ez_osd_nav, !h->enabled)) {
-        h->ez_osd_nav = !h->ez_osd_nav;
-        changed = true;
-    }
-    if (ui_switch_row("hk-gamepad", "Gamepad EZ OSD control",
-                      hint("Press LB+RB+LT+RT on a controller, START to open OSD, and D-pad/A/B to navigate."), h->gamepad_osd, false)) {
-        h->gamepad_osd = !h->gamepad_osd;
-        changed = true;
-    }
+    changed |= ui_flip_row("hk-enabled", "Enable global hotkeys", hint(about), &h->enabled, false);
+    changed |= ui_flip_row("hk-cursor", "Target monitor under mouse cursor", hint("Controls whichever monitor your mouse cursor is currently on."),
+                           &h->target_under_cursor, !h->enabled);
+    changed |= ui_flip_row("hk-ez-nav", "EZ OSD keyboard navigation",
+                           hint("When OSD is opened with the EZ OSD hotkey, Ctrl + Arrows / Enter / Backspace drives the menu."),
+                           &h->ez_osd_nav, !h->enabled);
+    changed |= ui_flip_row("hk-gamepad", "Gamepad EZ OSD control",
+                           hint("Press LB+RB+LT+RT on a controller, START to open OSD, and D-pad/A/B to navigate."), &h->gamepad_osd, false);
     if (ui_button_row("hk-reset", "Reset keybindings", hint("Restores all shortcut combinations to their factory defaults."),
                       "Reset Defaults", BUTTON_NORMAL, false)) app_hotkeys_reset(a);
     ui_end();
     if (changed) app_hotkeys_changed(a);
 }
 
-static bool flip(const char *id, const char *label, bool *on, bool disabled) {
+static bool flip_button(const char *id, const char *label, bool *on, bool disabled) {
     if (!ui_button(id, label, *on ? BUTTON_PRIMARY : BUTTON_NORMAL, disabled)) return false;
     *on = !*on;
     return true;
@@ -57,9 +45,9 @@ static bool binding_row(const Hotkeys *h, HotkeyBinding *b) {
     ui_row(hotkey_label(b->action), taken >= 0 ? hint_error(ui_fmt("Conflicts with %s", hotkey_label((HotkeyAction)taken))) : hint(combo));
     ui_hbox_wrap(6);
     bool off = !h->enabled, changed = false;
-    changed |= flip("ctrl", "Ctrl", &c->ctrl, off);
-    changed |= flip("alt", "Alt", &c->alt, off);
-    changed |= flip("shift", "Shift", &c->shift, off);
+    changed |= flip_button("ctrl", "Ctrl", &c->ctrl, off);
+    changed |= flip_button("alt", "Alt", &c->alt, off);
+    changed |= flip_button("shift", "Shift", &c->shift, off);
     Option options[COUNT(keys)];
     for (size_t i = 0; i < COUNT(keys); i++) options[i] = (Option){keys[i], keys[i]};
     int pick = ui_dropdown("key", options, COUNT(keys), key, off, 96, "Key");

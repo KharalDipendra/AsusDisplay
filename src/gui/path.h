@@ -16,7 +16,6 @@ void raster_move(Raster *r, float x, float y);              // closes the contou
 void raster_line(Raster *r, float x, float y);
 void raster_quad(Raster *r, float cx, float cy, float x, float y);
 void raster_cubic(Raster *r, float c1x, float c1y, float c2x, float c2y, float x, float y);
-void raster_close(Raster *r);
 void raster_finish(Raster *r, FillRule rule, u8 *mask);     // width * height bytes, 0 to 255
 
 // Adds the shape of an SVG path ("M8 1a.75.75 0 0 1 ..."), scaled and then moved. Stops at the first thing it does not know.

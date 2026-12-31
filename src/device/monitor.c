@@ -31,9 +31,10 @@ void monitors_close(Monitor *m, size_t count) {
 
 // A ZenScreen Duo (MQ149CD) shows up twice, once per screen, but both answer for the same settings.
 static bool is_zenscreen_duo_half(Monitor *m) {
+    enum { DUO_LAYOUT = 0xF2, TWO_SCREENS = 2, SAME_ON_BOTH = 0x0205 };
     Vcp v;
-    if (!str_findi(m->model, "mq149cd") || !monitor_get(m, 0xF2, &v, NULL)) return false;
-    return v.current >> 8 == 2 && v.current != 0x0205 && (v.current & 0xFF) != 0xFE;
+    if (!str_findi(m->model, "mq149cd") || !monitor_get(m, DUO_LAYOUT, &v, NULL)) return false;
+    return v.current >> 8 == TWO_SCREENS && v.current != SAME_ON_BOTH && (v.current & 0xFF) != VCP_NOT_NOW;
 }
 static size_t drop_second_duo_half(Monitor *m, size_t count) {
     size_t kept = 0;
@@ -102,17 +103,17 @@ void monitor_pause(const Monitor *m, u32 ms) {
     if (!m->skip_sleeps) sleep_ms(ms);
 }
 bool monitor_known(const Monitor *m, u8 code) {
-    return m->known[code >> 6] >> (code & 63) & 1;
+    return codes_have(m->known, code);
 }
 bool monitor_known_as(const Monitor *m, u8 code, u16 value) {
     return monitor_known(m, code) && m->shadow[code].current == value;
 }
 static void remember(Monitor *m, u8 code, Vcp v) {
     m->shadow[code] = v;
-    m->known[code >> 6] |= 1ull << (code & 63);
+    codes_add(m->known, code);
 }
 static void forget(Monitor *m, u8 code) {
-    m->known[code >> 6] &= ~(1ull << (code & 63));
+    codes_drop(m->known, code);
 }
 
 bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err) {
@@ -125,18 +126,23 @@ bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err) {
     return true;
 }
 
-// The factory reset codes, and Reset Mode, which is another setting on the old layout.
-static bool resets_settings(Monitor *m, u8 code) {
-    return code == 0x04 || code == 0x05 || code == 0x06 || code == 0x08 || code == 0x0A || (code == VCP_RESET_MODE && !monitor_old_layout(m));
+static bool is_factory_reset(u8 code) {
+    return code == VCP_RESET_ALL || code == VCP_RESET_LUMINANCE || code == VCP_RESET_GEOMETRY
+        || code == VCP_RESET_COLOR || code == VCP_RESET_TV;
 }
+
+// The two ProArt presets for HDR HLG are variants of a group, written with 00 in the low byte, that has to be chosen first.
+static bool is_hlg_preset(u16 value) { return value == 0x11FF || value == 0x12FF; }
+static bool is_proart_preset(const Monitor *m, u8 code) { return code == VCP_PROART_PRESET && m->line == LINE_PROART; }
 
 bool monitor_set(Monitor *m, u8 code, u16 value, Err *err) {
     if (!ddc_set(m->ddc, code, value, err)) return false;
     Vcp now = {value, monitor_known(m, code) ? m->shadow[code].max : 0};
-    bool is_mode = code == VCP_MODE || (code == VCP_PROART_PRESET && m->line == LINE_PROART);
-    if (is_mode || resets_settings(m, code)) {
+    bool is_mode = code == VCP_MODE || is_proart_preset(m, code);
+    // On the old layout the code of Reset Mode is the crosshair.
+    if (is_mode || is_factory_reset(code) || (code == VCP_RESET_MODE && !monitor_old_layout(m))) {
         memset(m->known, 0, sizeof m->known);
-        bool is_group = code == VCP_PROART_PRESET && (value == 0x1100 || value == 0x1200);
+        bool is_group = is_proart_preset(m, code) && !(value & 0xFF) && is_hlg_preset(value | 0xFF);
         if (is_mode && !is_group) remember(m, code, now);
         return true;
     }
@@ -146,16 +152,16 @@ bool monitor_set(Monitor *m, u8 code, u16 value, Err *err) {
     case VCP_OLD_BLUE_LIGHT: forget(m, VCP_BRIGHTNESS); forget(m, VCP_BLUE_GAIN); break;
     case VCP_COLOR_TEMP: forget(m, VCP_RED_GAIN); forget(m, VCP_GREEN_GAIN); forget(m, VCP_BLUE_GAIN); break;
     // Old layout: the crosshair, timer and FPS counter move, and so do the limits of their position.
-    case VCP_RESET_MODE: forget(m, 0x95); forget(m, 0x96); break;
-    case 0xEE:
-    case 0xF6: forget(m, 0x97); forget(m, 0x98); break;
+    case VCP_OLD_CROSSHAIR: forget(m, VCP_OLD_CROSSHAIR_X); forget(m, VCP_OLD_CROSSHAIR_Y); break;
+    case VCP_OLD_TIMER:
+    case VCP_OLD_FPS_COUNTER: forget(m, VCP_OLD_TIMER_X); forget(m, VCP_OLD_TIMER_Y); break;
     default: break;
     }
     return true;
 }
 
 bool monitor_set_mode(Monitor *m, u8 code, u16 value, Err *err) {
-    if (code == VCP_PROART_PRESET && (value == 0x11FF || value == 0x12FF)) {
+    if (is_proart_preset(m, code) && is_hlg_preset(value)) {
         if (!monitor_set(m, code, value & 0xFF00, err)) return false;
         monitor_pause(m, 100);
     }
@@ -211,9 +217,6 @@ const Caps *monitor_caps(Monitor *m, Err *err) {
     fail(err, "%s", m->caps_err.msg);
     return NULL;
 }
-const Caps *monitor_caps_if_any(Monitor *m) {
-    return monitor_caps(m, NULL);
-}
 
 bool monitor_firmware(Monitor *m, u16 *version) {
     Vcp v;
@@ -223,7 +226,7 @@ bool monitor_firmware(Monitor *m, u16 *version) {
 }
 bool monitor_mcu_firmware(Monitor *m, u16 *version) {
     Vcp v;
-    if (m->is_dock || !monitor_get(m, VCP_MCU_FIRMWARE, &v, NULL) || !v.current || v.current == 0xFE) return false;
+    if (m->is_dock || !monitor_get(m, VCP_MCU_FIRMWARE, &v, NULL) || !v.current || v.current == VCP_NOT_NOW) return false;
     *version = v.current;
     return true;
 }
@@ -247,7 +250,7 @@ bool monitor_speaks_asus(Monitor *m) {
 static bool find_old_layout(Monitor *m) {
     if (m->line != LINE_GAMING || !m->has_edid || !str_eq(m->edid.manufacturer, "AUS")) return false;
     if (!has_version(m) || is_asus_vendor(m->version.current)) return false;
-    const Caps *caps = monitor_caps_if_any(m);
+    const Caps *caps = monitor_caps(m, NULL);
     size_t count = 0;
     const u16 *modes = caps ? caps_values(caps, VCP_MODE, &count) : NULL;
     return modes && has_old_layout_modes(modes, count);
@@ -290,7 +293,7 @@ static bool lists_any(const Caps *caps, u8 code, const u16 *values, size_t count
 const char *monitor_unsupported(Monitor *m, const Feature *f, Arena *a) {
     if (is_private_code(f->code) && !monitor_speaks_asus(m) && !monitor_old_layout(m)) return "ASUS-only setting; this isn't an ASUS monitor";
     if (f->hide_oled && m->is_oled) return "not used on OLED panels";
-    const Caps *caps = monitor_caps_if_any(m);
+    const Caps *caps = monitor_caps(m, NULL);
     if (!caps) return NULL;
     if (!caps_has(caps, f->code)) return a ? str_fmt(a, "not advertised (VCP 0x%02X)", f->code) : "not advertised";
     size_t count;
@@ -325,7 +328,7 @@ static bool is_old_layout_setting(Monitor *m, u8 code) {
     return false;
 }
 bool monitor_is_blocked(Monitor *m, u8 code) {
-    static const u8 NEVER[] = {0x04, 0x05, 0x06, 0x08, 0x0A, 0xD6, 0xE2, 0xE8, 0xEB, 0xEC};
+    static const u8 NEVER[] = {VCP_POWER, VCP_HDR, VCP_GAMEPLUS_POSITION, VCP_OSD_OPERATE, VCP_RESET_MODE};
     if (monitor_old_layout(m)) return !is_old_layout_setting(m, code);
-    return memchr(NEVER, code, sizeof NEVER) || (code == VCP_HDR_LEGACY && !monitor_new_table(m));
+    return is_factory_reset(code) || memchr(NEVER, code, sizeof NEVER) || (code == VCP_HDR_LEGACY && !monitor_new_table(m));
 }

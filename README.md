@@ -45,7 +45,7 @@ It's free and open source, lightweight, with no account and no telemetry.
 | | AsusDisplay | ASUS DisplayWidget Center | Twinkle Tray / ddcutil |
 |---|---|---|---|
 | **OS** | Linux & Windows | Windows only | Windows or Linux |
-| **Footprint** | Two small native programs in C (CLI ~0.3 MB), no toolkit or runtime | ~600 MB (.NET + PyTorch) | Electron / CLI |
+| **Footprint** | ~0.5 MB zip, tarball or `.deb` (~1 MB GUI, ~0.3 MB CLI, plain C), no toolkit or runtime | ~600 MB (.NET + PyTorch) | Electron / CLI |
 | **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
 | **HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
 | **AppSync, Schedules, OLED Idle Dim & Target Mode** | Yes | No idle dim / schedule | Schedules / brightness only |
@@ -135,6 +135,8 @@ Once installed, AsusDisplay checks GitHub Releases for updates automatically (ca
    ```
    This puts `asusdisplay-gui.exe` and `asusdisplay.exe` in `build/windows`.
 
+It needs 64-bit Windows 10 (version 1607) or later.
+
 You can keep DisplayWidget Center installed, just don't run both at the same time.
 
 ### Linux
@@ -181,7 +183,9 @@ grants the logged-in user access to GPU I2C buses and ASUS USB HID accessories).
 AsusDisplay is now in your app menu.
 
 It needs glibc and an installed font, and uses `curl` for updates, firmware checks and factory colour
-reports.
+reports. A few features use another program if it is there: on X11, `xdotool` tells AppSync which app is in
+front, `xprintidle` helps idle dimming and `xrandr` rotates the picture; without a desktop portal,
+`zenity` or `kdialog` shows the file dialogs.
 
 ## FAQ
 

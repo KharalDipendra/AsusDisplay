@@ -149,10 +149,18 @@ static const char *const ITEM_PROPERTIES[] = {"Category", "Id", "Title", "Status
                                               "OverlayIconPixmap", "AttentionIconName", "AttentionIconPixmap", "AttentionMovieName", "ToolTip", "ItemIsMenu", "Menu"};
 static const char *const MENU_PROPERTIES[] = {"Version", "TextDirection", "Status", "IconThemePath"};
 
+// The properties that are plain text. NULL for any other.
+static const char *item_text(const char *name) {
+    if (str_eq(name, "Category")) return "ApplicationStatus";
+    if (str_eq(name, "Id")) return desktop.app_id;
+    if (str_eq(name, "Title")) return tray.text.title;
+    if (str_eq(name, "Status")) return "Active";
+    return str_ends(name, "Name") || str_eq(name, "IconThemePath") ? "" : NULL;
+}
+
 // Writes the value as a variant. False for a name we do not know.
 static bool put_item_property(BusWriter *w, const char *name) {
-    const char *text = str_eq(name, "Category") ? "ApplicationStatus" : str_eq(name, "Id") ? desktop.app_id : str_eq(name, "Title") ? tray.text.title
-                     : str_eq(name, "Status") ? "Active" : str_ends(name, "Name") || str_eq(name, "IconThemePath") ? "" : NULL;
+    const char *text = item_text(name);
     if (text) {
         put_variant_text(w, "s", text);
     } else if (str_eq(name, "WindowId")) {
@@ -250,11 +258,15 @@ static const char INTROSPECT_MENU[] =
     "<method name=\"AboutToShow\"><arg type=\"i\" direction=\"in\"/><arg type=\"b\" direction=\"out\"/></method>"
     "<signal name=\"LayoutUpdated\"><arg type=\"u\"/><arg type=\"i\"/></signal></interface></node>";
 
-static void register_item(DBus *bus) {
-    dbus_begin_call(bus, WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem", "s");
+static void put_own_name(BusWriter *w) {
     char name[64];
     snprintf(name, sizeof name, "%s-%d-1", ITEM_INTERFACE, (int)getpid());
-    put_text(&bus->out, name);
+    put_text(w, name);
+}
+
+static void register_item(DBus *bus) {
+    dbus_begin_call(bus, WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem", "s");
+    put_own_name(&bus->out);
     dbus_send(bus);
 }
 
@@ -292,10 +304,8 @@ static void tell_panel(DBus *bus, const char *signal) {
 
 static bool claim_name(DBus *bus) {
     enum { DO_NOT_QUEUE = 4 };
-    char name[64];
-    snprintf(name, sizeof name, "%s-%d-1", ITEM_INTERFACE, (int)getpid());
     dbus_begin_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su");
-    put_text(&bus->out, name);
+    put_own_name(&bus->out);
     put_u32(&bus->out, DO_NOT_QUEUE);
     if (!dbus_send(bus)) return false;
     dbus_watch_owner(bus, WATCHER);
@@ -383,10 +393,8 @@ bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, 
 void tray_hide(void) {
     DBus *bus = session_bus();
     if (tray.shown && bus) {                                          // giving up the name is how the panel learns that we left
-        char name[64];
-        snprintf(name, sizeof name, "%s-%d-1", ITEM_INTERFACE, (int)getpid());
         dbus_begin_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName", "s");
-        put_text(&bus->out, name);
+        put_own_name(&bus->out);
         dbus_send(bus);
     }
     tray.shown = false;

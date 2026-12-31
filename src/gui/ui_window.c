@@ -46,8 +46,7 @@ bool ui_monitor_tab(const char *id, const char *name, const char *note, Color do
     u32 tab = ui_id(id);
     Touch t = ui_touch(tab);
     ui_box((Box){.id = tab, .cursor = CURSOR_HAND, .focusable = true, .height = 28, .gap = SPACE_2, .pad = PAD(10, 0),
-                 .align = ALIGN_CENTER,
-                 .radius = RADIUS_SM, .fill = t.hovered ? palette->hover : active ? palette->overlay : 0});
+                 .align = ALIGN_CENTER, .radius = RADIUS_SM, .fill = t.hovered ? palette->hover : active ? palette->overlay : 0});
     ui_dot(7, dot);
     Weight weight = active ? WEIGHT_MEDIUM : WEIGHT_REGULAR;
     ui_text_line(name, TYPE_NUM, weight, active || t.hovered ? palette->text : palette->subtle);
@@ -108,14 +107,11 @@ bool ui_nav_item(const char *id, Icon icon, const char *label, bool active) {
     u32 item = ui_id(id);
     Touch t = ui_touch(item);
     ui_box((Box){.id = item, .cursor = CURSOR_HAND, .focusable = true, .height = 36, .gap = 10, .pad = {SPACE_3, 0, 10, 0},
-                 .align = ALIGN_CENTER,
-                 .radius = RADIUS_SM, .fill = t.hovered ? palette->hover : active ? palette->overlay : 0});
+                 .align = ALIGN_CENTER, .radius = RADIUS_SM, .fill = t.hovered ? palette->hover : active ? palette->overlay : 0});
     ui_icon(icon, 16, active ? palette->accent : palette->muted);
     ui_text_line(label, TYPE_BODY, active ? WEIGHT_MEDIUM : WEIGHT_REGULAR, active || t.hovered ? palette->text : palette->subtle);
     ui_end();
-    if (!t.clicked) return false;
-    ui_close_menu();
-    return input_acted();
+    return t.clicked && input_acted();
 }
 void ui_sidebar_line(void) {
     ui_box((Box){.axis = DOWN, .pad = PAD(0, SPACE_2)});
@@ -133,7 +129,7 @@ void ui_page(const char *id, const char *title) {
 }
 
 void ui_footer(void) {
-    ui_box((Box){.axis = DOWN, .height = 84, .pack = PACK_CENTER, .fill = palette->base, .line = {.top = 1},
+    ui_box((Box){.axis = DOWN, .height = FOOTER_HEIGHT, .pack = PACK_CENTER, .fill = palette->base, .line = {.top = 1},
                  .border = palette->border_subtle});
     ui_open((Box){.axis = DOWN, .pad = PAD(SPACE_8, 0), .max_width = PAGE_WIDTH, .center = true})->closes_parent = true;
 }

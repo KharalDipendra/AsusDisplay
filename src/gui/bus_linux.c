@@ -34,6 +34,9 @@ void bus_read(void) {
         dbus_reply_error(&session, &m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method");
     }
     while (dbus_next(&computer, &m)) sleep_message(&m);
-    if (session.failed) dbus_close(&session);                         // a bus that is gone stays gone until the next log-in
+    if (session.failed) {                                             // a bus that is gone stays gone until the next log-in
+        dbus_close(&session);
+        portal_lost();
+    }
     if (computer.failed) dbus_close(&computer);
 }

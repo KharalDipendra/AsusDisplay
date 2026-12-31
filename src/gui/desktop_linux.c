@@ -17,13 +17,9 @@ bool display_gone(void) { return desktop.wayland ? wl_gone() : desktop.x.dead; }
 // ---------------------------------------------------------------- the queue
 
 static EventQueue queue;
-static bool input_ignored;
-void ignore_input(bool ignore) { input_ignored = ignore; }
 bool event_waiting(EventKind kind) { return queue_have(&queue, kind); }
 
-void push_event(Event e) {
-    if (!input_ignored || !is_input(e.kind)) queue_push(&queue, e);
-}
+void push_event(Event e) { queue_push(&queue, e); }
 static bool pop_event(Event *out) {
     if (!queue_pop(&queue, out)) return false;
     if (out->kind == EV_RESIZE) window_apply_size(out->w, out->h);
@@ -48,6 +44,7 @@ int count_clicks(int button, int x, int y, u32 time) {
 static void take_wake_up(void) {
     u64 count;
     if (read(wake_fd, &count, sizeof count) != sizeof count) return;
+    dialog_program_check();
     if (!asked_to_quit) {
         woken = true;
         return;                                                       // a signal from here on wakes us once more
@@ -122,8 +119,18 @@ static void watch_signals(void) {
     }
 }
 
+// What the menu that started us passed on. Taken out, because it does not belong to the programs we start; done here, because
+// no other thread may be running when the environment changes.
+static void take_variable(const char *name, char *out, size_t size) {
+    const char *value = getenv(name);
+    copy_text(out, size, value ? value : "");
+    unsetenv(name);
+}
+
 bool desktop_start(const char *app_id, Err *err) {
     copy_text(desktop.app_id, sizeof desktop.app_id, app_id);
+    take_variable("DESKTOP_STARTUP_ID", desktop.startup_id, sizeof desktop.startup_id);
+    take_variable("XDG_ACTIVATION_TOKEN", desktop.activation_token, sizeof desktop.activation_token);
     wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (wake_fd < 0) return fail(err, "eventfd failed");
     bool wayland = !str_empty(getenv("WAYLAND_DISPLAY")), x = !str_empty(getenv("DISPLAY"));

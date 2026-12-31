@@ -3,6 +3,7 @@
 #include "window.h"
 
 enum { STATE_SHIFT = 1, STATE_LOCK = 2, STATE_CTRL = 4, STATE_ALT = 8, STATE_SUPER = 64 };  // the server's modifier bits
+enum { SYM_NUM_LOCK = 0xFF7F };                                       // the symbol of that key
 
 typedef struct { u8 mods, level; } KeyLevel;
 typedef struct { u8 mods; u8 count; const KeyLevel *at; } KeyType;    // which modifiers pick which level; no match means level 0

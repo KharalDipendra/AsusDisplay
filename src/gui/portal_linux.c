@@ -39,31 +39,46 @@ static void use_scheme(BusReader value) {
 
 // ---------------------------------------------------------------- file dialogs
 
-static struct { bool open, chosen; char request[256]; char uri[4096]; } dialog;
+// The portal shows the dialog and sends the answer later as a signal. Without a portal, zenity or kdialog shows it and prints the path.
+static struct {
+    enum { CLOSED, PORTAL_ASKED, PORTAL_SHOWS_IT, PROGRAM_SHOWS_IT } state;
+    Arena arena;                                                      // of all texts here
+    DialogOptions wanted;
+    char *path;                                                       // what was chosen
+    u32 call;                                                         // our question to the portal
+    const char *request;                                              // the object that will send the answer
+    Thread program;
+    atomic_bool program_ended;
+    ProcResult printed;
+} dialog;
 
-static void dialog_answered(const DBusMessage *m) {
-    BusReader r = dbus_body(m);
-    u32 result = read_u32(&r);
-    BusReader entries = read_array(&r);
-    dialog.open = false;
-    while (read_item(&entries)) {
-        read_struct(&entries);
-        const char *key = read_text_value(&entries);
-        BusReader value = read_variant(&entries);
-        if (result || !str_eq(key, "uris") || !reader_is(&value, "as")) continue;
-        BusReader uris = read_array(&value);
-        if (!read_item(&uris)) continue;
-        copy_text(dialog.uri, sizeof dialog.uri, read_text_value(&uris));
-        dialog.chosen = uris.ok;
-    }
+static void dialog_closed(char *path) {
+    dialog.state = CLOSED;
+    dialog.path = path;
+    push_event((Event){.kind = EV_DIALOG});
 }
+const char *dialog_path(void) { return dialog.path; }
 
 static char *path_from_uri(Arena *a, const char *uri) {
     const char *path = str_starts(uri, "file://") ? strchr(uri + 7, '/') : NULL;  // past a host name
     return path ? percent_decode(a, path) : NULL;
 }
 
-typedef struct { bool save, folder; const char *title, *name, *filter; } DialogOptions;
+static void dialog_answered(const DBusMessage *m) {
+    BusReader r = dbus_body(m);
+    char *path = NULL;
+    u32 result = read_u32(&r);
+    BusReader entries = read_array(&r);
+    while (read_item(&entries)) {
+        read_struct(&entries);
+        const char *key = read_text_value(&entries);
+        BusReader value = read_variant(&entries);
+        if (result || !str_eq(key, "uris") || !reader_is(&value, "as")) continue;
+        BusReader uris = read_array(&value);
+        if (read_item(&uris)) path = path_from_uri(&dialog.arena, read_text_value(&uris));
+    }
+    dialog_closed(path);
+}
 
 static void put_filter(BusWriter *w, Arena *a, const char *extension) {
     put_struct(w);
@@ -80,111 +95,122 @@ static void put_filter(BusWriter *w, Arena *a, const char *extension) {
     put_array_end(w, filters);
 }
 
-// Asks the portal to open the dialog. The answer comes later as a signal from a path that we can work out beforehand.
-static bool ask_portal(Arena *a, const Window *w, DialogOptions o) {
+static void put_folder(BusWriter *w, const char *folder) {
+    put_struct(w);
+    put_text(w, "current_folder");
+    put_signature(w, "ay");
+    BusArray bytes = put_array(w, 1);
+    for (const char *c = folder; *c; c++) put_byte(w, (u8)*c);
+    put_byte(w, 0);
+    put_array_end(w, bytes);
+}
+
+static bool ask_portal(void) {
     static u32 number;
     DBus *bus = session_bus();
     if (!bus) return false;
-    const char *token = str_fmt(a, "asusdisplay%u", ++number), *sender = str_replace(a, bus->name + 1, ".", "_");
-    snprintf(dialog.request, sizeof dialog.request, "%s/request/%s/%s", PORTAL_PATH, sender, token);
-    dbus_begin_call(bus, PORTAL, PORTAL_PATH, "org.freedesktop.portal.FileChooser", o.save ? "SaveFile" : "OpenFile", "ssa{sv}");
-    put_text(&bus->out, w && w->id ? str_fmt(a, "x11:%x", w->id) : "");
-    put_text(&bus->out, o.title);
+    Arena *a = &dialog.arena;
+    const DialogOptions *o = &dialog.wanted;
+    const char *home = getenv("HOME"), *token = str_fmt(a, "asusdisplay%u", ++number), *sender = str_replace(a, bus->name + 1, ".", "_");
+    bool save = o->kind == DIALOG_SAVE_FILE;
+    dialog.request = str_fmt(a, "%s/request/%s/%s", PORTAL_PATH, sender, token);
+    dbus_begin_call(bus, PORTAL, PORTAL_PATH, "org.freedesktop.portal.FileChooser", save ? "SaveFile" : "OpenFile", "ssa{sv}");
+    put_text(&bus->out, the_window.id ? str_fmt(a, "x11:%x", the_window.id) : "");
+    put_text(&bus->out, o->title);
     BusArray options = put_array(&bus->out, 8);
     put_entry_text(&bus->out, "handle_token", token);
     put_entry_u32(&bus->out, "modal", "b", true);
-    if (o.folder) put_entry_u32(&bus->out, "directory", "b", true);
-    if (o.name) put_entry_text(&bus->out, "current_name", o.name);
-    if (o.filter) put_filter(&bus->out, a, o.filter);
+    if (o->kind == DIALOG_OPEN_FOLDER) put_entry_u32(&bus->out, "directory", "b", true);
+    if (o->name) put_entry_text(&bus->out, "current_name", o->name);
+    if (save && !str_empty(home)) put_folder(&bus->out, home);
+    if (o->filter) put_filter(&bus->out, a, o->filter);
     put_array_end(&bus->out, options);
-    enum { PORTAL_START_MS = 10000 };
-    DBusMessage answer;
-    dialog.open = true;
-    dialog.chosen = false;
-    if (dbus_call(bus, PORTAL_START_MS, &answer, NULL)) {
-        BusReader r = dbus_body(&answer);
-        const char *handle = read_text_value(&r);                     // older portals choose the path themselves
-        if (r.ok) copy_text(dialog.request, sizeof dialog.request, handle);
-        return true;
-    }
-    return dialog.open = false;
+    dialog.call = dbus_send(bus);
+    return dialog.call != 0;
 }
 
-// Without a portal: a small program that shows the dialog and prints the path. It runs on a thread, so that our window stays alive.
-typedef struct { Arena arena; const char *argv[10]; ProcResult result; atomic_bool done; } DialogProgram;
-
-static void run_dialog_program(void *arg) {
-    DialogProgram *p = arg;
-    p->result = proc_run(&p->arena, p->argv, 0);
-    atomic_store(&p->done, true);
+static void run_dialog_program(void *argv) {
+    dialog.printed = proc_run(&dialog.arena, argv, 0);                // the arena is this thread's until it says that it has ended
+    atomic_store(&dialog.program_ended, true);
     desktop_wake();
 }
 
-static bool choose_program(DialogProgram *p, DialogOptions o) {
-    Arena *a = &p->arena;
-    const char *session = getenv("XDG_CURRENT_DESKTOP"), *pattern = o.filter ? str_fmt(a, "*.%s", o.filter) : "*", *name = o.name ? o.name : "";
-    bool kde = program_exists("kdialog") && ((session && strstr(session, "KDE")) || !program_exists("zenity"));
-    if (!kde && !program_exists("zenity")) return false;
-    int n = 0;
-    p->argv[n++] = kde ? "kdialog" : "zenity";
-    if (kde) {
-        p->argv[n++] = "--title";
-        p->argv[n++] = o.title;
-        p->argv[n++] = o.save ? "--getsavefilename" : o.folder ? "--getexistingdirectory" : "--getopenfilename";
-        p->argv[n++] = o.save && *name ? name : ".";
-        if (!o.folder) p->argv[n++] = pattern;
-    } else {
-        p->argv[n++] = "--file-selection";
-        p->argv[n++] = str_fmt(a, "--title=%s", o.title);
-        p->argv[n++] = str_fmt(a, "--file-filter=%s", pattern);
-        if (o.folder) p->argv[n++] = "--directory";
-        if (o.save) p->argv[n++] = "--save";
-        if (o.save) p->argv[n++] = "--confirm-overwrite";
-        if (o.save) p->argv[n++] = str_fmt(a, "--filename=%s", name);
-    }
+static const char *const *zenity_command(Arena *a, const DialogOptions *o, const char *pattern, const char *start) {
+    StrList words = {.arena = a};
+    list_push(&words, "zenity");
+    list_push(&words, "--file-selection");
+    list_push(&words, str_fmt(a, "--title=%s", o->title));
+    list_push(&words, str_fmt(a, "--file-filter=%s", pattern));
+    list_push(&words, str_fmt(a, "--filename=%s", start));
+    if (o->kind == DIALOG_OPEN_FOLDER) list_push(&words, "--directory");
+    if (o->kind == DIALOG_SAVE_FILE) list_push(&words, "--save");
+    if (o->kind == DIALOG_SAVE_FILE) list_push(&words, "--confirm-overwrite");
+    list_push(&words, NULL);
+    return words.at;
+}
+static const char *const *kdialog_command(Arena *a, const DialogOptions *o, const char *pattern, const char *start) {
+    static const char *const options[] = {
+        [DIALOG_OPEN_FILE] = "--getopenfilename", [DIALOG_SAVE_FILE] = "--getsavefilename", [DIALOG_OPEN_FOLDER] = "--getexistingdirectory",
+    };
+    StrList words = {.arena = a};
+    list_push(&words, "kdialog");
+    list_push(&words, "--title");
+    list_push(&words, o->title);
+    list_push(&words, options[o->kind]);
+    list_push(&words, start);
+    if (o->kind != DIALOG_OPEN_FOLDER) list_push(&words, pattern);
+    list_push(&words, NULL);
+    return words.at;
+}
+
+static bool start_dialog_program(void) {
+    Arena *a = &dialog.arena;
+    const DialogOptions *o = &dialog.wanted;
+    const char *session = getenv("XDG_CURRENT_DESKTOP"), *home = getenv("HOME");
+    const char *pattern = o->filter ? str_fmt(a, "*.%s", o->filter) : "*";
+    const char *start = str_fmt(a, "%s/%s", str_empty(home) ? "." : home, o->name ? o->name : "");
+    bool zenity = program_exists("zenity"), kde = program_exists("kdialog") && (!zenity || (session && strstr(session, "KDE")));
+    if (!kde && !zenity) return false;
+    const char *const *argv = kde ? kdialog_command(a, o, pattern, start) : zenity_command(a, o, pattern, start);
+    atomic_store(&dialog.program_ended, false);
+    dialog.state = PROGRAM_SHOWS_IT;
+    return thread_start(&dialog.program, run_dialog_program, (void *)argv);
+}
+
+void dialog_program_check(void) {
+    if (dialog.state != PROGRAM_SHOWS_IT || !atomic_load(&dialog.program_ended)) return;
+    thread_join(dialog.program);
+    char *path = dialog.printed.code == 0 ? dialog.printed.out : NULL;
+    if (path) path[strcspn(path, "\r\n")] = 0;
+    dialog_closed(str_empty(path) ? NULL : path);
+}
+
+static void ask_without_portal(void) {
+    if (!start_dialog_program()) dialog_closed(NULL);
+}
+
+static char *copy_or_null(Arena *a, const char *text) { return text ? str_dup(a, text) : NULL; }
+
+bool dialog_open(const DialogOptions *o) {
+    if (dialog.state != CLOSED) return false;
+    Arena *a = &dialog.arena;
+    arena_reset(a);
+    dialog.path = NULL;
+    dialog.wanted = (DialogOptions){o->kind, copy_or_null(a, o->title), copy_or_null(a, o->name), copy_or_null(a, o->filter)};
+    dialog.state = PORTAL_ASKED;                                      // the answer may take a second when the portal has to be started first
+    if (!ask_portal()) ask_without_portal();
     return true;
 }
 
-static char *ask_program(Arena *a, DialogOptions o) {
-    static DialogProgram p;
-    Thread thread;
-    p = (DialogProgram){0};
-    char *path = NULL;
-    if (choose_program(&p, o) && thread_start(&thread, run_dialog_program, &p)) {
-        while (!atomic_load(&p.done)) if (!pump_events(-1) && display_gone()) break;
-        thread_join(thread);
-        char *text = p.result.code == 0 && p.result.out ? p.result.out : NULL;
-        if (text) text[strcspn(text, "\r\n")] = 0;
-        if (text && *text) path = str_dup(a, text);
-    }
-    arena_release(&p.arena);
-    return path;
+static void portal_took_the_question(const DBusMessage *m) {
+    BusReader r = dbus_body(m);
+    const char *handle = read_text_value(&r);                         // older portals choose the object themselves
+    if (r.ok) dialog.request = str_dup(&dialog.arena, handle);
+    dialog.state = PORTAL_SHOWS_IT;
 }
 
-static char *run_dialog(Arena *a, const Window *w, DialogOptions o) {
-    Arena scratch = {0};
-    char *path = NULL;
-    ignore_input(true);
-    if (ask_portal(&scratch, w, o)) {
-        while (dialog.open && !display_gone() && session_bus() && !event_waiting(EV_QUIT)) pump_events(-1);
-        if (dialog.chosen) path = path_from_uri(a, dialog.uri);
-    } else {
-        path = ask_program(a, o);
-    }
-    dialog.open = false;
-    ignore_input(false);
-    arena_release(&scratch);
-    return path;
-}
-
-char *dialog_open_folder(Arena *a, Window *w, const char *title) {
-    return run_dialog(a, w, (DialogOptions){.folder = true, .title = title});
-}
-char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter) {
-    return run_dialog(a, w, (DialogOptions){.title = title, .filter = filter});
-}
-char *dialog_save_file(Arena *a, Window *w, const char *title, const char *name, const char *filter) {
-    return run_dialog(a, w, (DialogOptions){.save = true, .title = title, .name = name, .filter = filter});
+void portal_lost(void) {
+    if (dialog.state == PORTAL_ASKED || dialog.state == PORTAL_SHOWS_IT) dialog_closed(NULL);
 }
 
 // ---------------------------------------------------------------- notifications and links
@@ -224,12 +250,17 @@ bool portal_message(DBus *bus, const DBusMessage *m) {
     (void)bus;
     if (m->kind == BUS_RETURN || m->kind == BUS_ERROR) {
         if (m->kind == BUS_RETURN && m->reply_to == scheme_request) use_scheme(dbus_body(m));
+        if (dialog.state == PORTAL_ASKED && m->reply_to == dialog.call) {
+            if (m->kind == BUS_RETURN) portal_took_the_question(m);
+            else ask_without_portal();
+        }
         return true;                                                  // answers to calls that we do not follow up
     }
     if (m->kind != BUS_SIGNAL) return false;
     const char *portal = dbus_new_owner(m, PORTAL);
-    if (portal && !*portal) dialog.open = false;                      // it crashed, and its dialog with it
-    if (str_eq(m->member, "Response") && dialog.open && str_eq(m->path, dialog.request)) dialog_answered(m);
+    if (portal && !*portal) portal_lost();                            // it crashed, and its dialog with it
+    bool shown = dialog.state == PORTAL_ASKED || dialog.state == PORTAL_SHOWS_IT;
+    if (shown && str_eq(m->member, "Response") && str_eq(m->path, dialog.request)) dialog_answered(m);
     if (str_eq(m->interface, SETTINGS_INTERFACE) && str_eq(m->member, "SettingChanged")) {
         BusReader r = dbus_body(m);
         bool ours = str_eq(read_text_value(&r), APPEARANCE) && str_eq(read_text_value(&r), COLOR_SCHEME);

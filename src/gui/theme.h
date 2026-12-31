@@ -19,13 +19,13 @@ extern const Palette *palette;
 typedef enum { THEME_ROSE_PINE, THEME_ROSE_PINE_LIGHT, THEME_ROG, THEME_STANDARD, THEME_PROART, THEME_AUTO, THEME_COUNT } Theme;
 const char *theme_id(Theme t);                              // as stored in settings.json: "rose-pine", ...
 const char *theme_label(Theme t);
-bool theme_parse(const char *s, Theme *out);                // also takes the older names; false and Rosé Pine for anything unknown
+bool theme_from_id(const char *id, Theme *out);             // also takes the ids of older versions
 void theme_apply(Theme t, ProductLine line);                // `line` of the active monitor decides what THEME_AUTO means
 
 typedef enum { TEXT_GRAYSCALE, TEXT_SUBPIXEL, TEXT_AUTO, TEXT_RENDERING_COUNT } TextRendering;
 const char *text_rendering_id(TextRendering r);             // "grayscale", "subpixel", "auto"
 const char *text_rendering_label(TextRendering r);          // "Smooth", "ClearType", "System"
-bool text_rendering_parse(const char *s, TextRendering *out);
+bool text_rendering_from_id(const char *id, TextRendering *out);
 
 // Sizes in points. Pixels are points times the window's scale.
 #define SPACE_1 4.0f

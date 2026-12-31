@@ -13,5 +13,5 @@ bool http_exists(const char *url, u32 timeout_s);            // HEAD answers 200
 char *http_get(Arena *a, const char *url, const HttpHeader *headers, size_t count, u32 timeout_s, Err *err);
 char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers, size_t count, u32 timeout_s, Err *err);
 // Streams to a file. `on_chunk` sees every piece as it is written; it may be NULL.
-bool http_download(const char *url, const char *dest, u32 timeout_s, void (*on_chunk)(void *ctx, const u8 *data, size_t len), void *ctx,
-                   u64 *size, Err *err);
+typedef void (*ChunkFn)(void *ctx, const u8 *data, size_t len);
+bool http_download(const char *url, const char *dest, u32 timeout_s, ChunkFn on_chunk, void *ctx, Err *err);

@@ -1,8 +1,9 @@
 // The ROG light bar: white light to the front, coloured light on the wall behind the monitor, presets and when to switch them.
-#include <stdlib.h>
 #include "pages.h"
+#include <stdlib.h>
 
-enum { WARMEST = 2700, KELVIN_RANGE = 3800, SAME_AS_BEFORE = 70 };  // brightness to come back with when it was 0
+enum { WARMEST = 2700, KELVIN_RANGE = 3800 };
+enum { BRIGHTNESS_AFTER_0 = 70 };                           // what to come back with
 
 static struct { TextField process; char preset[128]; } form;
 
@@ -11,16 +12,14 @@ static struct { TextField process; char preset[128]; } form;
 static void front_card(App *a, const LightbarView *bar) {
     static const Option temperatures[] = {{"2700", "2700K"}, {"3650", "3650K"}, {"4600", "4600K"}, {"5550", "5550K"}, {"6500", "6500K"}};
     const LightbarZones *z = &bar->state.zones;
-    u8 lit = z->brightness ? z->brightness : SAME_AS_BEFORE;
+    u8 lit = z->brightness ? z->brightness : BRIGHTNESS_AFTER_0;
     const char *firmware = bar->state.firmware ? ui_fmt(" · FW %s", bar->state.firmware) : "";
-    bool power = false;
-    int level = -1, kelvin = -1, quick = -1;
     ui_card("Front White Light");
-    power = ui_switch_row("lb-front-power", "Front light power", hint(ui_fmt("%zu device(s)%s", bar->count, firmware)), z->front_on, false);
-    level = ui_slider_row("lb-level", "Front brightness", NO_HINT, z->brightness, 100, ui_fmt("%u%%", z->brightness), false);
-    kelvin = ui_slider_row("lb-kelvin", "Color temperature", NO_HINT, MAX(z->kelvin, WARMEST) - WARMEST, KELVIN_RANGE,
-                           ui_fmt("%u K", z->kelvin), false);
-    quick = ui_segmented_row("lb-temp-quick", "Quick temperature", NO_HINT, temperatures, COUNT(temperatures), ui_fmt("%u", z->kelvin), false);
+    bool power = ui_switch_row("lb-front-power", "Front light power", hint(ui_fmt("%zu device(s)%s", bar->count, firmware)), z->front_on, false);
+    int level = ui_slider_row("lb-level", "Front brightness", NO_HINT, z->brightness, 100, ui_fmt("%u%%", z->brightness), false);
+    int kelvin = ui_slider_row("lb-kelvin", "Color temperature", NO_HINT, MAX(z->kelvin, WARMEST) - WARMEST, KELVIN_RANGE,
+                               ui_fmt("%u K", z->kelvin), false);
+    int quick = ui_segmented_row("lb-temp-quick", "Quick temperature", NO_HINT, temperatures, COUNT(temperatures), ui_fmt("%u", z->kelvin), false);
     ui_end();
     if (power) app_lightbar_front(a, !z->front_on, z->front_on ? z->brightness : lit, z->kelvin);
     else if (level >= 0) app_lightbar_front(a, level > 0, (u8)level, z->kelvin);
@@ -34,15 +33,11 @@ static void back_card(App *a, const LightbarView *bar) {
     static const Color swatches[] = {0xffeb6f92, 0xfff6c177, 0xff9ccfd8, 0xff31748f, 0xffc4a7e7, 0xffebbcba, 0xffffffff};
     static const Option effects[] = {{"1", "Static"}, {"2", "Breathing"}, {"3", "Strobe"}, {"4", "Cycle"}, {"5", "Rainbow"}};
     LightbarZones next = bar->state.zones;
-    bool changed = false;
     ui_card("Back Aura RGB Lighting");
-    if (ui_switch_row("lb-rgb-power", "Back Aura RGB power", NO_HINT, next.rgb_on, false)) {
-        next.rgb_on = !next.rgb_on;
-        changed = true;
-    }
+    bool changed = ui_flip_row("lb-rgb-power", "Back Aura RGB power", NO_HINT, &next.rgb_on, false);
     int effect = ui_segmented_row("lb-effect", "Effect", NO_HINT, effects, COUNT(effects),
                                   bar->state.zones.rgb_on ? ui_fmt("%d", next.effect) : NULL, false);
-    int color = -1, red, green, blue;
+    int color = -1;
     ui_row("Swatches", NO_HINT);
     ui_hbox(SPACE_2);
     for (int i = 0; i < (int)COUNT(swatches); i++) {
@@ -51,9 +46,9 @@ static void back_card(App *a, const LightbarView *bar) {
     }
     ui_end();
     ui_end();
-    red = ui_slider_row("lb-r", "Red", NO_HINT, next.r, 255, NULL, false);
-    green = ui_slider_row("lb-g", "Green", NO_HINT, next.g, 255, NULL, false);
-    blue = ui_slider_row("lb-b", "Blue", NO_HINT, next.b, 255, NULL, false);
+    int red = ui_slider_row("lb-r", "Red", NO_HINT, next.r, 255, NULL, false);
+    int green = ui_slider_row("lb-g", "Green", NO_HINT, next.g, 255, NULL, false);
+    int blue = ui_slider_row("lb-b", "Blue", NO_HINT, next.b, 255, NULL, false);
     ui_end();
 
     if (effect >= 0) next.effect = (Effect)atoi(effects[effect].value);
@@ -127,6 +122,7 @@ static bool new_rule_row(const LightbarView *bar) {
     bool add = ui_button("lb-rule-add", "Add App Rule", BUTTON_PRIMARY, false);
     ui_end();
     ui_end();
+    if (add) ui_focus("lb-rule-proc");                      // ready for the next one
     return add;
 }
 

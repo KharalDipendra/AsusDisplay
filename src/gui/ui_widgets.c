@@ -6,7 +6,7 @@
 #define MENU_MAX_HEIGHT 320.0f
 
 u32 open_menu;
-int menu_cursor;
+static int menu_cursor;                                     // the highlighted option of the open menu
 
 // ---------------------------------------------------------------- texts and plain boxes
 
@@ -33,7 +33,6 @@ void ui_dot(float size, Color color) {
 void ui_hbox(float gap) { ui_box((Box){.gap = gap, .align = ALIGN_CENTER}); }
 void ui_hbox_fill(float gap) { ui_box((Box){.gap = gap, .align = ALIGN_CENTER, .grow = true}); }
 void ui_hbox_wrap(float gap) { ui_box((Box){.gap = gap, .align = ALIGN_CENTER, .pack = PACK_END, .wrap = true}); }
-void ui_vbox(float gap) { ui_box((Box){.axis = DOWN, .gap = gap}); }
 void ui_space(float width, float height) { ui_add(NODE_BOX, (Box){.width = width, .height = height, .rigid = true}); }
 
 // Titles of cards and sections are shown in capitals. They are ASCII; anything else stays as it is.
@@ -112,6 +111,11 @@ bool ui_switch_row(const char *id, const char *label, Hint h, bool on, bool disa
     bool toggled = ui_switch(id, on, disabled);
     ui_end();
     return toggled;
+}
+bool ui_flip_row(const char *id, const char *label, Hint h, bool *on, bool disabled) {
+    if (!ui_switch_row(id, label, h, *on, disabled)) return false;
+    *on = !*on;
+    return true;
 }
 bool ui_button_row(const char *id, const char *label, Hint h, const char *button, ButtonKind kind, bool disabled) {
     ui_row(label, h);
@@ -297,8 +301,8 @@ int ui_segmented(const char *id, const Option *o, size_t count, const char *sele
         b.radius = RADIUS_SM;
         b.fill = active ? palette->overlay : 0;
         ui_box(b);
-        ui_text_line(o[i].label, TYPE_NUM, active ? WEIGHT_MEDIUM : WEIGHT_REGULAR, active ||
-                     t.hovered ? palette->text : palette->subtle);
+        ui_text_line(o[i].label, TYPE_NUM, active ? WEIGHT_MEDIUM : WEIGHT_REGULAR,
+                     active || t.hovered ? palette->text : palette->subtle);
         ui_end();
         if (clicked(t)) picked = (int)i;
     }

@@ -5,7 +5,7 @@
 //     expected result at once. The worker answers with what the monitor really did, and that is what stays on screen.
 //   * Everything a page needs is in the structs here. Read it while drawing, do not keep pointers to it: strings and lists
 //     are replaced by the next app_update() or action.
-//   * Every function below that changes something sets `dirty`, so the main loop knows that it has to draw again.
+//   * Whatever changes something visible sets `dirty`, so the main loop knows that it has to draw again.
 //
 // The main loop:
 //   app_start(&app, &options);
@@ -55,6 +55,8 @@ typedef enum {
     LOCK_OTHER,
 } LockKind;
 
+enum { MAX_CHOICES = 128 };          // of one setting
+
 typedef struct {
     Feature def;                 // key, label, group, kind, note, force and the list of all choices
     u16 current, max;
@@ -65,7 +67,7 @@ typedef struct {
     char text[96];               // the value in words: "50 / 100", "Racing", "6500 K"
     LockKind lock;
     char lock_text[160];         // the reason, ready to show
-    u64 offered[2];              // which of def.choices this monitor has; see feature_choices()
+    u64 offered[MAX_CHOICES / 64];  // which of def.choices this monitor has; see feature_choices()
     // A change on its way to the monitor.
     u32 pending_seq;             // 0 = none
     u64 pending_since;
@@ -75,7 +77,7 @@ typedef struct {
 typedef struct { const char *key; Kind kind; u16 number; bool on; const char *choice; } Baseline;
 
 // The choices to offer, in order. Returns how many.
-size_t feature_choices(const FeatureState *f, const Choice *out[128]);
+size_t feature_choices(const FeatureState *f, const Choice *out[MAX_CHOICES]);
 const Choice *feature_choice_named(const FeatureState *f, const char *name);  // NULL if there is none
 // True when `text` is not simply "current / max" (nits, Kelvin, percent): show the text then, not the number.
 bool feature_has_scaled_text(const FeatureState *f);
@@ -265,7 +267,7 @@ void app_compare(App *a, bool show_saved);
 
 void app_support_report(App *a);                 // copies it to the clipboard
 void app_check_firmware(App *a);
-void app_download_firmware(App *a, const char *folder);
+void app_download_firmware(const char *url, const char *folder);
 
 // ---------------------------------------------------------------- profiles, schedule, automatic picture mode
 
@@ -317,7 +319,7 @@ void app_lightbar_slot_remove(App *a, size_t slot);
 // ---------------------------------------------------------------- ProArt, ZenScreen, operating system
 
 void app_fetch_color_report(App *a);
-void app_save_color_report(App *a, const char *path);
+void app_save_color_report(App *a, const char *serial, const char *path);
 void app_refresh_icc(App *a);
 void app_install_icc(App *a, const char *path);
 void app_launch_calibration(App *a);

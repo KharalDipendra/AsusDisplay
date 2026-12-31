@@ -57,7 +57,7 @@ static void add_marked(TrayMark mark, bool checked, const char *label, MenuComma
 }
 
 static void add_choices(const App *a, const char *label, const char *key) {
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     const FeatureState *f = app_feature(a, key);
     size_t offered = f ? feature_choices(f, choices) : 0, count = 0, now = 0;
     bool is_hdr = str_eq(key, "hdr");                       // monitors refuse to switch HDR off

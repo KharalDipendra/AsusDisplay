@@ -36,33 +36,8 @@ const char *tr(Language l, TextKey key) { return TEXTS[l][key]; }
 const char *language_id(Language l) { return IDS[l]; }
 const char *language_label(Language l) { return LABELS[l]; }
 
-// Copies the code in lower case without white space around it, so that it can be compared.
-static void clean_code(const char *s, char out[8]) {
-    if (!s) s = "";
-    while (is_space((u8)*s)) s++;
-    size_t n = strlen(s);
-    while (n && is_space((u8)s[n - 1])) n--;
-    if (n > 7) n = 0;                                       // longer than any code
-    for (size_t i = 0; i < n; i++) out[i] = (char)to_lower((u8)s[i]);
-    out[n] = 0;
-}
-
-bool language_from_osd(const char *choice, Language *out) {
-    char code[8];
-    clean_code(choice, code);
-    if (str_eq(code, "pt-br")) { *out = LANGUAGE_PT; return true; }
-    for (int i = 0; i < LANGUAGE_COUNT; i++) {
-        if (str_eq(code, IDS[i])) { *out = (Language)i; return true; }
-    }
+bool language_from_id(const char *id, Language *out) {
+    for (int i = 0; i < LANGUAGE_COUNT; i++) if (str_eq(id, IDS[i])) return *out = (Language)i, true;
     return false;
 }
-
-Language language_parse(const char *s) {
-    char code[8];
-    Language found;
-    if (language_from_osd(s, &found)) return found;
-    clean_code(s, code);
-    if (str_eq(code, "pt")) return LANGUAGE_PT;
-    if (str_eq(code, "jp")) return LANGUAGE_JA;
-    return LANGUAGE_EN;
-}
+bool language_from_osd(const char *choice, Language *out) { return language_from_id(str_eq(choice, "pt-br") ? "pt-pt" : choice, out); }

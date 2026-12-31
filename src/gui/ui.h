@@ -63,9 +63,8 @@
 bool ui_start(Err *err);                                    // finds the fonts
 void ui_stop(void);
 void ui_event(const Event *e);                              // every event from desktop_next_event(); ignores those it does not need
-int ui_timeout(void);                                       // for desktop_next_event(): 0 = draw a frame now, -1 = nothing to wait for
+int ui_timeout(void);                                       // for desktop_next_event(): 0 = draw a frame now, -1 = nothing to draw
 void ui_refresh(void);                                      // what the pages show has changed: draw a frame
-void ui_wake_after(u32 ms);                                 // draw a frame in a while, e.g. to take a message away. Ask again each frame
 void ui_repaint(void);                                      // the picture was lost (EV_PAINT, EV_RESIZE): paint all of it
 
 void ui_frame_begin(int width, int height, float scale);    // pixels
@@ -92,6 +91,7 @@ void ui_sidebar_heading(const char *title, const char *name);  // name: a line b
 void ui_sidebar_line(void);
 void ui_content(void);                                      // open: the rest of the window; holds a ui_page() and perhaps a ui_footer()
 void ui_page(const char *id, const char *title);            // open: scrolls; keeps one scroll position per id
+#define FOOTER_HEIGHT 84.0f
 void ui_footer(void);                                       // open: docked below the page, for one ui_banner()
 
 // A bar with a dot, two lines of text and buttons on the right.
@@ -100,7 +100,7 @@ void ui_message(const char *title, const char *text);       // open: a card with
 bool ui_message_button(const char *id, const char *label);
 
 // Drawn above everything else, so the place in the code does not matter.
-// Toast: true when the action button was pressed. `action` may be NULL. `lift`: points above the bottom corner, e.g. for the footer (84).
+// Toast: true when the action button was pressed. `action` may be NULL. `lift`: points above the bottom corner, e.g. FOOTER_HEIGHT.
 bool ui_toast(const char *id, const char *text, bool error, const char *action, float lift);
 bool ui_dialog(const char *id, float width, const char *title, const char *text);  // open. true: Escape or a click beside it
 void ui_dialog_buttons(void);                               // open, inside ui_dialog(): a row of buttons on the right
@@ -123,6 +123,7 @@ typedef struct { const char *value, *label; } Option;       // what the program 
 typedef enum { BUTTON_NORMAL, BUTTON_PRIMARY, BUTTON_DANGER } ButtonKind;
 
 bool ui_switch_row(const char *id, const char *label, Hint h, bool on, bool disabled);
+bool ui_flip_row(const char *id, const char *label, Hint h, bool *on, bool disabled);  // changes *on itself. true: it did
 bool ui_button_row(const char *id, const char *label, Hint h, const char *button, ButtonKind kind, bool disabled);
 int ui_slider_row(const char *id, const char *label, Hint h, int value, int max, const char *readout, bool disabled);
 int ui_segmented_row(const char *id, const char *label, Hint h, const Option *o, size_t count, const char *selected, bool disabled);
@@ -150,6 +151,7 @@ typedef struct {
 } TextField;
 bool ui_text_field(const char *id, TextField *f, const char *placeholder, bool disabled);  // true: Enter was pressed. Fills the row
 void text_field_set(TextField *f, const char *text);
+void ui_focus(const char *id);                              // the next frame gives this control the keyboard
 
 void ui_badge(const char *label, Color color);
 void ui_section_header(const char *title);
@@ -161,7 +163,6 @@ void ui_text_line(const char *s, float size, Weight weight, Color color);  // on
 void ui_hbox(float gap);                                    // open: side by side, centred
 void ui_hbox_fill(float gap);                               // open: the same, as wide as the row allows. For a text field with a button
 void ui_hbox_wrap(float gap);                               // open: the same, on several lines when there is no room, aligned right
-void ui_vbox(float gap);                                    // open: below each other
 void ui_space(float width, float height);
 void ui_dim(bool dimmed);                                   // open: everything inside at 45% opacity
 void ui_end(void);                                          // closes whatever was opened last

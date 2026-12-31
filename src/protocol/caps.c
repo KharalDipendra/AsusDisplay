@@ -10,10 +10,9 @@ static bool hex_token(const char *s, size_t n, size_t max, u16 *out) {
     if (!n || n > max) return false;
     u32 v = 0;
     for (; n--; s++) {
-        int c = to_lower((u8)*s);
-        if (is_digit(c)) v = v << 4 | (u32)(c - '0');
-        else if (c >= 'a' && c <= 'f') v = v << 4 | (u32)(c - 'a' + 10);
-        else return false;
+        int digit = hex_digit((u8)*s);
+        if (digit < 0) return false;
+        v = v << 4 | (u32)digit;
     }
     *out = (u16)v;
     return true;
@@ -40,6 +39,19 @@ static const char *vcp_section(const char *raw, const char **end) {
     return start;
 }
 
+// Reads the values behind an opening bracket into `pool`. Returns what follows the closing one.
+static const char *read_values(const char *p, const char *end, u16 *pool, u16 *used) {
+    while ((p = spaces(p, end)) < end) {
+        if (*p == ')') return p + 1;
+        size_t n = token_len(p, end);
+        u16 value;
+        if (hex_token(p, n, 4, &value) && *used < UINT16_MAX) pool[(*used)++] = value;
+        p += n;
+        if (p < end && *p == '(') p++;
+    }
+    return end;
+}
+
 Caps caps_parse(Arena *a, const char *raw) {
     Caps c = {.raw = raw};
     const char *end, *p = vcp_section(raw, &end);
@@ -48,29 +60,12 @@ Caps caps_parse(Arena *a, const char *raw) {
     while (p < end) {
         if (is_space((u8)*p) || *p == '(' || *p == ')') { p++; continue; }
         size_t n = token_len(p, end);
-        u16 code, value;
+        u16 code, start = used;
         bool known = hex_token(p, n, 2, &code);
         p = spaces(p + n, end);
-        u16 start = used;
-        if (p < end && *p == '(') {
-            p++;
-            if (!known) {  // skip the values of something that is not a code
-                while (p < end && *p != ')') p++;
-                if (p < end) p++;
-                continue;
-            }
-            for (;;) {
-                p = spaces(p, end);
-                if (p >= end) break;
-                if (*p == ')') { p++; break; }
-                n = token_len(p, end);
-                if (hex_token(p, n, 4, &value) && used < UINT16_MAX) pool[used++] = value;
-                p += n;
-                if (p < end && *p == '(') p++;
-            }
-        }
-        if (!known) continue;
-        c.present[code >> 6] |= 1ull << (code & 63);
+        if (p < end && *p == '(') p = read_values(p + 1, end, pool, &used);
+        if (!known) { used = start; continue; }  // the values of something that is not a code
+        codes_add(c.present, (u8)code);
         c.range[code].start = start;
         c.range[code].len = (u16)(used - start);
     }
@@ -88,11 +83,7 @@ bool caps_value(const Caps *c, u8 code, u16 value) {
     while (n--) if (*v++ == value) return true;
     return false;
 }
-size_t caps_count(const Caps *c) {
-    size_t n = 0;
-    for (int i = 0; i < 4; i++) n += (size_t)__builtin_popcountll(c->present[i]);
-    return n;
-}
+size_t caps_count(const Caps *c) { return codes_count(c->present); }
 
 bool caps_nits(const Caps *c, u16 *min_nits, u16 *div_nits) {
     size_t n;

@@ -39,13 +39,6 @@ static DWORD finish_call(Ddc *d, BOOL ok) {
     return code;
 }
 
-static bool call_fail(DWORD code, Err *err) {
-    Arena t = {0};
-    fail(err, "%s (os error %d)", win_error_text(&t, code), (int)code);
-    arena_release(&t);
-    return false;
-}
-
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
     DWORD failure = 0;
     for (int attempt = 0; attempt < GET_ATTEMPTS; attempt++) {
@@ -56,14 +49,14 @@ bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
         if (ok) { *out = (Vcp){.current = (u16)current, .max = (u16)max}; return true; }
         if (failure == (DWORD)ERROR_GRAPHICS_DDCCI_VCP_NOT_SUPPORTED) return fail(err, "not supported by the monitor");
     }
-    return call_fail(failure, err);
+    return fail_system(err, NULL, (int)failure);
 }
 
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
     wait_ready(d);
     BOOL ok = SetVCPFeature(d->monitor, code, value);
     DWORD failure = finish_call(d, ok);
-    return ok || call_fail(failure, err);
+    return ok || fail_system(err, NULL, (int)failure);
 }
 
 char *ddc_caps(Ddc *d, Arena *a, Err *err) {
@@ -71,13 +64,13 @@ char *ddc_caps(Ddc *d, Arena *a, Err *err) {
     wait_ready(d);
     BOOL ok = GetCapabilitiesStringLength(d->monitor, &len);
     DWORD failure = finish_call(d, ok);
-    if (!ok) { call_fail(failure, err); return NULL; }
+    if (!ok) { fail_system(err, NULL, (int)failure); return NULL; }
 
     u8 *raw = arena_alloc(a, (size_t)len + 1);
     wait_ready(d);
     ok = CapabilitiesRequestAndCapabilitiesReply(d->monitor, (char *)raw, len);
     failure = finish_call(d, ok);
-    if (!ok) { call_fail(failure, err); return NULL; }
+    if (!ok) { fail_system(err, NULL, (int)failure); return NULL; }
     return caps_text(a, raw, len, false);
 }
 

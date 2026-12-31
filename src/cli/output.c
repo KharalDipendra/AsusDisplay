@@ -24,11 +24,6 @@ const char *on_off(bool on) { return on ? "on" : "off"; }
 
 bool parse_on_off(const char *text, bool *on, Err *err) {
     if (parse_bool(text, on)) return true;
-    Arena t = {0};
-    const char *word = str_trim(&t, text);
-    bool enable = str_eqi(word, "enable") || str_eqi(word, "enabled");
-    bool disable = str_eqi(word, "disable") || str_eqi(word, "disabled");
-    arena_release(&t);
-    *on = enable;
-    return enable || disable || fail(err, "expected on/off, got '%s'", text);
+    *on = str_is(text, "enable") || str_is(text, "enabled");
+    return *on || str_is(text, "disable") || str_is(text, "disabled") || fail(err, "expected on/off, got '%s'", text);
 }

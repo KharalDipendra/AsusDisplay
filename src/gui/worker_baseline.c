@@ -74,7 +74,7 @@ static void emit_comparing(Worker *w, size_t index, bool on) {
 }
 
 // Shows the saved settings while `on`, and puts the edited ones back afterwards.
-void worker_compare(Worker *w, size_t index, bool on) {
+static void worker_compare(Worker *w, size_t index, bool on) {
     Monitor *m = worker_monitor(w, index);
     if (!m || w->monitors[index].has_live == on) return;
     WorkMonitor *work = &w->monitors[index];
@@ -88,7 +88,7 @@ void worker_compare(Worker *w, size_t index, bool on) {
     emit_comparing(w, index, on);
 }
 
-void worker_revert_all(Worker *w, size_t index) {
+static void worker_revert_all(Worker *w, size_t index) {
     Monitor *m = worker_monitor(w, index);
     if (!m || !w->monitors[index].has_base) return;
     w->monitors[index].has_live = false;
@@ -99,7 +99,7 @@ void worker_revert_all(Worker *w, size_t index) {
     emit_comparing(w, index, false);
 }
 
-void worker_revert_and_quit(Worker *w) {
+static void worker_revert_and_quit(Worker *w) {
     worker_undim(w);
     for (size_t i = 0; i < w->monitor_count; i++) {
         if (w->monitors[i].has_base) monitor_apply(w->monitors[i].m, &w->monitors[i].base, true, NULL);

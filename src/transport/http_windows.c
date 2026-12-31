@@ -4,13 +4,6 @@
 
 typedef struct { HINTERNET session, connection, request; } Transfer;
 
-static bool code_fail(const char *what, DWORD code, Err *err) {
-    Arena t = {0};
-    fail(err, "%s: %s (os error %lu)", what, win_error_text(&t, code), code);
-    arena_release(&t);
-    return false;
-}
-
 static void end_transfer(Transfer *t) {
     if (t->request) WinHttpCloseHandle(t->request);
     if (t->connection) WinHttpCloseHandle(t->connection);
@@ -58,11 +51,11 @@ static bool start_transfer(const HttpRequest *r, Transfer *t, int *status, Err *
     arena_release(&a);
     if (!failed) return true;
     end_transfer(t);
-    return code_fail(failed, code, err);
+    return fail_system(err, failed, (int)code);
 }
 
 static bool read_chunk(const Transfer *t, u8 *chunk, DWORD size, DWORD *got, Err *err) {
-    return WinHttpReadData(t->request, chunk, size, got) || code_fail("WinHttpReadData failed", GetLastError(), err);
+    return WinHttpReadData(t->request, chunk, size, got) || fail_system(err, "WinHttpReadData failed", (int)GetLastError());
 }
 
 // ---------------------------------------------------------------- requests
@@ -80,20 +73,19 @@ bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *er
     return ok;
 }
 
-typedef struct { ChunkFn on_chunk; void *ctx; const char *dest; HANDLE file; u64 size; } Sink;
+typedef struct { ChunkFn on_chunk; void *ctx; const char *dest; HANDLE file; } Sink;
 
 static bool copy_stream(const Transfer *t, Sink *s, Err *err) {
     u8 chunk[HTTP_CHUNK];
     for (DWORD n, written;;) {
         if (!read_chunk(t, chunk, sizeof chunk, &n, err)) return false;
         if (!n) return true;
-        if (!WriteFile(s->file, chunk, n, &written, NULL)) return code_fail(s->dest, GetLastError(), err);
+        if (!WriteFile(s->file, chunk, n, &written, NULL)) return fail_system(err, s->dest, (int)GetLastError());
         if (s->on_chunk) s->on_chunk(s->ctx, chunk, n);
-        s->size += n;
     }
 }
 
-bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *ctx, u64 *size, Err *err) {
+bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *ctx, Err *err) {
     Transfer t;
     int status = 0;
     if (!start_transfer(r, &t, &status, err)) return false;
@@ -101,11 +93,10 @@ bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *c
 
     Arena a = {0};
     HANDLE file = CreateFileW(utf16(&a, dest), GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    Sink s = {on_chunk, ctx, dest, file, 0};
-    bool ok = file != INVALID_HANDLE_VALUE ? copy_stream(&t, &s, err) : code_fail(dest, GetLastError(), err);
+    Sink s = {on_chunk, ctx, dest, file};
+    bool ok = file != INVALID_HANDLE_VALUE ? copy_stream(&t, &s, err) : fail_system(err, dest, (int)GetLastError());
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     arena_release(&a);
     end_transfer(&t);
-    *size = s.size;
     return ok;
 }

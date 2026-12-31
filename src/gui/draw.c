@@ -136,8 +136,9 @@ static u32 mix_pair(u32 over, u32 under, u32 alpha) {
 }
 // `color` has to be opaque; `alpha` says how much of it to show.
 static u32 mix(u32 color, u32 under, u32 alpha) {
-    return mix_pair(color & 0x00ff00ff, under & 0x00ff00ff, alpha) | mix_pair(color >> 8 & 0x00ff00ff, under >> 8 & 0x00ff00ff,
-                                                                              alpha) << 8;
+    u32 even = mix_pair(color & 0x00ff00ff, under & 0x00ff00ff, alpha);
+    u32 odd = mix_pair(color >> 8 & 0x00ff00ff, under >> 8 & 0x00ff00ff, alpha);
+    return even | odd << 8;
 }
 static u32 scale255(u32 a, u32 b) {                         // a * b / 255, rounded
     u32 product = a * b + 128;

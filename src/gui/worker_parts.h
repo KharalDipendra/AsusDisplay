@@ -22,7 +22,4 @@ void worker_recover(Worker *w, size_t index);
 typedef struct { const char *written[3], *changed[8]; } Link;
 const Link *link_of(const char *key);
 
-void worker_compare(Worker *w, size_t index, bool on);
-void worker_revert_all(Worker *w, size_t index);
-void worker_revert_and_quit(Worker *w);
 void worker_keep_written(Worker *w, size_t index, const char *key);  // this setting, and what changed with it

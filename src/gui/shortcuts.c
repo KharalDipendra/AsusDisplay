@@ -8,7 +8,7 @@
 enum { FIRST_BINDING_ID = 100, FIRST_MENU_ID = 1000 };
 
 static const struct { int key; u16 op; } MENU_KEYS[] = {
-    {KEY_UP, 2}, {KEY_DOWN, 3}, {KEY_LEFT, 5}, {KEY_RIGHT, 4}, {KEY_ENTER, 6}, {KEY_BACKSPACE, 7},
+    {KEY_UP, OSD_UP}, {KEY_DOWN, OSD_DOWN}, {KEY_LEFT, OSD_LEFT}, {KEY_RIGHT, OSD_RIGHT}, {KEY_ENTER, OSD_SELECT}, {KEY_BACKSPACE, OSD_BACK},
 };
 
 static bool registered[HK_COUNT];

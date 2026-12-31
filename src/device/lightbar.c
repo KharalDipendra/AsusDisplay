@@ -17,15 +17,8 @@ bool effect_parse(const char *s, Effect *out) {
         {"static", EFFECT_STATIC}, {"breath", EFFECT_BREATH}, {"breathing", EFFECT_BREATH}, {"strobe", EFFECT_STROBE},
         {"strobing", EFFECT_STROBE}, {"cycle", EFFECT_CYCLE}, {"color-cycle", EFFECT_CYCLE}, {"rainbow", EFFECT_RAINBOW},
     };
-    Arena t = {0};
-    const char *word = str_trim(&t, s);
-    bool found = false;
-    for (size_t i = 0; i < COUNT(WORDS) && !found; i++) {
-        found = str_eqi(word, WORDS[i].word);
-        if (found) *out = WORDS[i].effect;
-    }
-    arena_release(&t);
-    return found;
+    for (size_t i = 0; i < COUNT(WORDS); i++) if (str_is(s, WORDS[i].word)) return *out = WORDS[i].effect, true;
+    return false;
 }
 
 LightbarZones lightbar_default_zones(void) {
@@ -54,45 +47,21 @@ bool duty_to_white(u8 cool, u8 warm, u8 *brightness, u16 *kelvin) {
 
 // ---------------------------------------------------------------- reports
 
-void rgb_report(Effect e, u8 r, u8 g, u8 b, u8 out[LIGHTBAR_REPORT_LEN]) {
-    memset(out, 0, LIGHTBAR_REPORT_LEN);
-    out[0] = REPORT_ID;
-    out[1] = 0x35;
-    out[5] = (u8)e;
-    out[8] = 0x01;
-    out[9] = r;
-    out[10] = g;
-    out[11] = b;
-}
+typedef enum { LIGHT_RGB = 0x00, LIGHT_FRONT = 0x01 } Light;
 
-void white_report(u8 cool, u8 warm, u8 out[LIGHTBAR_REPORT_LEN]) {
-    memset(out, 0, LIGHTBAR_REPORT_LEN);
-    out[0] = REPORT_ID;
-    out[1] = 0x35;
-    out[2] = 0x01;  // the front light
-    out[5] = 0x01;
-    out[8] = 0x01;
-    out[9] = cool;
-    out[10] = warm;
-}
-
-static bool send_white(Hid *h, u8 cool, u8 warm, Err *err) {
-    u8 report[LIGHTBAR_REPORT_LEN];
-    white_report(cool, warm, report);
+// The levels are red, green and blue, or cool and warm for the front light. What the other bytes mean is not known.
+static bool send_light(Hid *h, Light light, Effect e, u8 level_1, u8 level_2, u8 level_3, Err *err) {
+    enum { SET_LIGHT = 0x35 };
+    u8 report[LIGHTBAR_REPORT_LEN] = {REPORT_ID, SET_LIGHT, light, [5] = (u8)e, [8] = 0x01, [9] = level_1, level_2, level_3};
     return hid_write(h, report, sizeof report, err);
 }
 bool lightbar_set_white(Hid *h, u8 brightness, u16 kelvin, Err *err) {
     u8 cool, warm;
     white_duty(brightness, kelvin, &cool, &warm);
-    return send_white(h, cool, warm, err);
+    return send_light(h, LIGHT_FRONT, EFFECT_STATIC, cool, warm, 0, err);
 }
-bool lightbar_front_off(Hid *h, Err *err) { return send_white(h, 0, 0, err); }
-
-bool lightbar_set_rgb(Hid *h, Effect e, u8 r, u8 g, u8 b, Err *err) {
-    u8 report[LIGHTBAR_REPORT_LEN];
-    rgb_report(e, r, g, b, report);
-    return hid_write(h, report, sizeof report, err);
-}
+bool lightbar_front_off(Hid *h, Err *err) { return send_light(h, LIGHT_FRONT, EFFECT_STATIC, 0, 0, 0, err); }
+bool lightbar_set_rgb(Hid *h, Effect e, u8 r, u8 g, u8 b, Err *err) { return send_light(h, LIGHT_RGB, e, r, g, b, err); }
 bool lightbar_rgb_off(Hid *h, Err *err) { return lightbar_set_rgb(h, EFFECT_STATIC, 0, 0, 0, err); }
 
 bool lightbar_off(Hid *h, Err *err) { return lightbar_front_off(h, err) && lightbar_rgb_off(h, err); }
@@ -134,7 +103,8 @@ void lightbar_state(Hid *h, Arena *a, LightbarState *out) {
     out->model = ask_text(h, a, MODEL);
     out->firmware = ask_text(h, a, FIRMWARE);
     out->overpower = ask(h, OVERPOWER, 0x01, answer) && answer[2];
-    if (ask(h, COLORS, 0x01, answer)) {
+    // Three bytes from 10 on hold the levels, and byte 6 the effect.
+    if (ask(h, COLORS, LIGHT_FRONT, answer)) {
         u8 brightness;
         u16 kelvin;
         z.front_on = duty_to_white(answer[10], answer[11], &brightness, &kelvin);
@@ -144,7 +114,7 @@ void lightbar_state(Hid *h, Arena *a, LightbarState *out) {
         z.rgb_on = answer[6] != 0;
         if (z.rgb_on) z.effect = effect_known(answer[6]) ? (Effect)answer[6] : EFFECT_STATIC;
     }
-    if (ask(h, COLORS, 0x00, answer) && (answer[10] | answer[11] | answer[12])) {
+    if (ask(h, COLORS, LIGHT_RGB, answer) && (answer[10] | answer[11] | answer[12])) {
         z.r = answer[10];
         z.g = answer[11];
         z.b = answer[12];

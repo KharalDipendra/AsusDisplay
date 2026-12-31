@@ -16,8 +16,7 @@ static i64 hex_field(const char *s, size_t len) {
     i64 value = 0;
     if (!len) return -1;
     for (; len--; s++) {
-        int c = to_lower((u8)*s);
-        int digit = is_digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        int digit = hex_digit((u8)*s);
         if (digit < 0 || value > UINT32_MAX >> 4) return -1;
         value = value << 4 | digit;
     }

@@ -2,11 +2,6 @@
 #include "../base/fields.h"
 #include "../platform/platform.h"
 #include <stdlib.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <errno.h>
-#endif
 
 // ---------------------------------------------------------------- names and codes
 
@@ -42,10 +37,9 @@ static int parse_code(const char *key) {
     if (key[0] == '0' && to_lower(key[1]) == 'x') key += 2;
     int code = 0, digits = 0;
     for (; digits < 3; key++, digits++) {
-        int c = to_lower((u8)*key);
-        if (is_digit(c)) code = code * 16 + c - '0';
-        else if (c >= 'a' && c <= 'f') code = code * 16 + c - 'a' + 10;
-        else break;
+        int digit = hex_digit((u8)*key);
+        if (digit < 0) break;
+        code = code << 4 | digit;
     }
     return digits >= 1 && digits <= 2 && is_blank(key) ? code : -1;
 }
@@ -162,20 +156,11 @@ bool profile_load(Arena *a, const char *name, Profile *out, Err *err) {
     return find_profile(a, name, out) || fail(err, "profile '%s' not found", name);
 }
 
-static const char *last_system_error(Arena *a) {
-#ifdef _WIN32
-    DWORD code = GetLastError();
-    return str_fmt(a, "%s (os error %lu)", win_error_text(a, code), code);
-#else
-    return str_fmt(a, "%s (os error %d)", strerror(errno), errno);
-#endif
-}
-
 bool profile_delete(const char *name, Err *err) {
     Arena t = {0};
     Profile ignored;
     const char *path = find_profile(&t, name, &ignored);
-    bool ok = path ? remove_file(path) || fail(err, "%s: %s", path, last_system_error(&t)) : fail(err, "profile '%s' not found", name);
+    bool ok = path ? remove_file(path) || fail_system(err, path, system_error()) : fail(err, "profile '%s' not found", name);
     arena_release(&t);
     return ok;
 }
@@ -235,14 +220,11 @@ bool profile_import(Arena *a, const char *path, Profile *out, Err *err) {
     Bytes file;
     if (!read_bytes(a, path, &file, err)) return fail_context(err, "%s", path);
     if (file.len > TOO_LARGE) return fail(err, "%s: too large for a profile", path);
-    const char *text = (const char *)file.ptr;
-    if (strlen(text) != file.len || !str_eq(utf8_clean(a, file.ptr, file.len), text)) {
-        return fail(err, "%s: stream did not contain valid UTF-8", path);
-    }
+    if (!utf8_valid(&file)) return fail(err, "%s: stream did not contain valid UTF-8", path);
     const char *file_name = path_name(path), *dot = strrchr(file_name, '.');
     size_t stem = dot && dot > file_name ? (size_t)(dot - file_name) : strlen(file_name);
     const char *fallback_name = profile_file_name(a, str_dupn(a, file_name, stem));
-    return profile_parse(a, text, fallback_name, out, err) && profile_save(a, out, err);
+    return profile_parse(a, (const char *)file.ptr, fallback_name, out, err) && profile_save(a, out, err);
 }
 
 // ---------------------------------------------------------------- monitors
@@ -254,8 +236,18 @@ static bool is_core_code(u8 code) {
 
 // 0xFC holds the key locks: a profile must never lock the joystick when applied.
 static bool is_saved(Monitor *m, const Feature *f) {
-    bool is_setting = f->kind != KIND_ACTION && f->kind != KIND_INFO && !f->force;
-    return is_setting && f->code != VCP_SYSTEM_SWITCHES && !monitor_is_blocked(m, f->code);
+    return is_changeable(f) && f->code != VCP_SYSTEM_SWITCHES && !monitor_is_blocked(m, f->code);
+}
+
+// Whether the monitor holds this code back at the moment, so that its value means nothing. `saved` are the settings to look it up in.
+static bool is_held_back(const Feature *const *saved, size_t count, u8 code, Vcp vcp) {
+    bool known = false;
+    for (size_t i = 0; i < count; i++) {
+        if (saved[i]->code != code) continue;
+        if (is_locked(saved[i], vcp)) return true;
+        known = true;
+    }
+    return !known && code != VCP_TOGGLES && vcp.current == VCP_NOT_NOW && vcp.max == VCP_NOT_NOW;
 }
 
 bool profile_capture(Arena *a, Monitor *m, const char *name, Profile *out, Err *err) {
@@ -277,14 +269,7 @@ bool profile_capture(Arena *a, Monitor *m, const char *name, Profile *out, Err *
         Vcp vcp;
         if (!wanted[code]) continue;
         if (!monitor_get(m, (u8)code, &vcp, err)) { failed = true; continue; }
-        bool known = false, locked = false;
-        for (size_t i = 0; i < saved_count; i++) {
-            if (saved[i]->code != code) continue;
-            known = true;
-            locked |= is_locked(saved[i], vcp);
-        }
-        if (!known) locked = code != VCP_TOGGLES && vcp.current == 0xFE && vcp.max == 0xFE;
-        if (locked) continue;
+        if (is_held_back(saved, saved_count, (u8)code, vcp)) continue;
         u16 value = code == VCP_TOGGLES ? vcp.current & ~PIXEL_CLEANING_BIT : vcp.current;
         put_code(&values, (u8)code, value);
         if (is_core_code((u8)code) || code == mode_code) put_code(&asus, (u8)code, value);

@@ -134,6 +134,5 @@ char *firmware_download(Arena *a, const char *url, const char *dir, Err *err) {
     char *name = firmware_filename(a, url, err);
     if (!name) return NULL;
     char *path = path_join(a, dir, name);
-    u64 size;
-    return http_download(url, path, 60, NULL, NULL, &size, err) ? path : NULL;
+    return http_download(url, path, 60, NULL, NULL, err) ? path : NULL;
 }

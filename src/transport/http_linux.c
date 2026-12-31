@@ -14,18 +14,6 @@ extern char **environ;
 
 typedef struct { pid_t pid; int out, messages; } Curl;
 
-static bool errno_fail(const char *what, int code, Err *err) { return fail(err, "%s: %s (os error %d)", what, strerror(code), code); }
-
-static bool write_all(int fd, const u8 *data, size_t len) {
-    while (len) {
-        ssize_t n = write(fd, data, len);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        data += n;
-        len -= (size_t)n;
-    }
-    return true;
-}
 static ssize_t read_some(int fd, u8 *data, size_t len) {
     ssize_t n;
     do n = read(fd, data, len); while (n < 0 && errno == EINTR);
@@ -37,7 +25,7 @@ static ssize_t read_some(int fd, u8 *data, size_t len) {
 static int body_file(const char *body) {
     if (!body) return open("/dev/null", O_RDONLY | O_CLOEXEC);
     int fd = memfd_create("body", MFD_CLOEXEC);
-    if (fd >= 0 && write_all(fd, (const u8 *)body, strlen(body)) && lseek(fd, 0, SEEK_SET) == 0) return fd;
+    if (fd >= 0 && write_fd(fd, body, strlen(body)) && lseek(fd, 0, SEEK_SET) == 0) return fd;
     if (fd >= 0) close(fd);
     return -1;
 }
@@ -65,7 +53,7 @@ static int spawn(pid_t *pid, const StrList *args, int in, int out, int messages)
 
 static bool curl_start(Curl *c, const StrList *args, const char *body, Err *err) {
     int in = body_file(body);
-    if (in < 0) return errno_fail("curl stdin", errno, err);
+    if (in < 0) return fail_system(err, "curl stdin", errno);
     int pipe_fd[2] = {-1, -1}, code = 0;
     c->messages = memfd_create("messages", MFD_CLOEXEC);
     if (c->messages < 0 || pipe2(pipe_fd, O_CLOEXEC)) code = errno;
@@ -76,7 +64,7 @@ static bool curl_start(Curl *c, const StrList *args, const char *body, Err *err)
     if (!code) return true;
     if (c->out >= 0) close(c->out);
     if (c->messages >= 0) close(c->messages);
-    return errno_fail("failed to run curl", code, err);
+    return fail_system(err, "failed to run curl", code);
 }
 
 // Waits for curl to end. Returns whether it succeeded, and what it had to say.
@@ -132,7 +120,8 @@ bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *er
     for (ssize_t n; (n = read_some(c.out, chunk, sizeof chunk)) > 0;) buf_putn(&out, chunk, (size_t)n);
     char *message;
     bool ok = curl_finish(a, &c, &message);
-    if (!ok && !out.len) return fail(err, "%s", message);
+    // A status alone proves nothing: curl prints 000 without a connection, and the body may have been cut short.
+    if (!ok) return *message ? fail(err, "%s", message) : fail(err, "curl failed for %s", r->text);
     if (out.len < STATUS_LEN) return fail(err, "missing status marker from curl");
     char *digits = out.ptr + out.len - STATUS_LEN;
     *status = atoi(digits);
@@ -142,17 +131,16 @@ bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *er
     return true;
 }
 
-typedef struct { ChunkFn on_chunk; void *ctx; const char *dest; int file; u64 size; } Sink;
+typedef struct { ChunkFn on_chunk; void *ctx; const char *dest; int file; } Sink;
 
 static bool copy_stream(int from, Sink *s, Err *err) {
     u8 chunk[HTTP_CHUNK];
     for (;;) {
         ssize_t n = read_some(from, chunk, sizeof chunk);
-        if (n < 0) return errno_fail("curl read", errno, err);
+        if (n < 0) return fail_system(err, "curl read", errno);
         if (n == 0) return true;
-        if (!write_all(s->file, chunk, (size_t)n)) return errno_fail(s->dest, errno, err);
+        if (!write_fd(s->file, chunk, (size_t)n)) return fail_system(err, s->dest, errno);
         if (s->on_chunk) s->on_chunk(s->ctx, chunk, (size_t)n);
-        s->size += (u64)n;
     }
 }
 
@@ -170,13 +158,12 @@ static bool run_download(Arena *a, const HttpRequest *r, Sink *s, Err *err) {
     return *message ? fail(err, "%s", message) : fail(err, "curl failed downloading %s", r->text);
 }
 
-bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *ctx, u64 *size, Err *err) {
-    Sink s = {on_chunk, ctx, dest, open(dest, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666), 0};
-    if (s.file < 0) return errno_fail(dest, errno, err);
+bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *ctx, Err *err) {
+    Sink s = {on_chunk, ctx, dest, open(dest, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)};
+    if (s.file < 0) return fail_system(err, dest, errno);
     Arena a = {0};
     bool ok = run_download(&a, r, &s, err);
     arena_release(&a);
-    if (close(s.file) && ok) ok = errno_fail(dest, errno, err);  // a full disk can show up only now
-    *size = s.size;
+    if (close(s.file) && ok) ok = fail_system(err, dest, errno);  // a full disk can show up only now
     return ok;
 }

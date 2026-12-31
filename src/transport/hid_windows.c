@@ -8,11 +8,9 @@
 
 enum { WRITE_TIMEOUT = 1000 };
 
-static bool win_fail(const Hid *h, const char *step, DWORD code, Err *err) {
-    Arena t = {0};
-    fail(err, "%s: %s: %s (os error %lu)", h->path, step, win_error_text(&t, code), code);
-    arena_release(&t);
-    return false;
+static bool step_fail(const Hid *h, const char *step, DWORD code, Err *err) {
+    fail_system(err, step, (int)code);
+    return fail_context(err, "%s", h->path);
 }
 
 // ---------------------------------------------------------------- finding devices
@@ -41,10 +39,6 @@ static bool identify(Arena *a, Hid *h, const HidFilter *f) {
     if (!HidD_GetAttributes(h->file, &id) || id.VendorID != f->vid || id.ProductID != f->pid) return false;
     if (!read_caps(h->file, &caps)) return false;
     if (!hid_caps_match(f, caps.UsagePage, caps.Usage, caps.OutputReportByteLength, caps.FeatureReportByteLength)) return false;
-    h->usage_page = caps.UsagePage;
-    h->usage = caps.Usage;
-    h->output_len = caps.OutputReportByteLength;
-    h->feature_len = caps.FeatureReportByteLength;
     wchar_t serial[128] = {0};
     if (HidD_GetSerialNumberString(h->file, serial, sizeof serial - sizeof *serial))
         copy_text(h->serial, sizeof h->serial, str_trim(a, utf8_from16(a, serial)));
@@ -96,7 +90,7 @@ static int finish(Hid *h, OVERLAPPED *io, u32 timeout_ms, Err *err) {
     DWORD n = 0, state = WaitForSingleObject(h->event, timeout_ms);
     if (state == WAIT_OBJECT_0) {
         if (GetOverlappedResult(h->file, io, &n, TRUE)) return (int)n;
-        win_fail(h, "overlapped I/O failed", GetLastError(), err);
+        step_fail(h, "overlapped I/O failed", GetLastError(), err);
         return -1;
     }
     // The device may still answer between the timeout and the cancellation; that report counts.
@@ -112,7 +106,7 @@ bool hid_write(Hid *h, const u8 *report, size_t len, Err *err) {
     OVERLAPPED io = {.hEvent = h->event};
     if (WriteFile(h->file, report, (DWORD)len, NULL, &io)) return true;
     DWORD code = GetLastError();
-    if (code != ERROR_IO_PENDING) return win_fail(h, "WriteFile failed", code, err);
+    if (code != ERROR_IO_PENDING) return step_fail(h, "WriteFile failed", code, err);
     int n = finish(h, &io, WRITE_TIMEOUT, err);
     if (n <= 0) return false;
     return (size_t)n >= len || fail(err, "%s: short HID write (%d/%zu bytes)", h->path, n, len);
@@ -122,7 +116,7 @@ int hid_read(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
     OVERLAPPED io = {.hEvent = h->event};
     if (!ReadFile(h->file, buf, (DWORD)len, NULL, &io)) {
         DWORD code = GetLastError();
-        if (code != ERROR_IO_PENDING) { win_fail(h, "ReadFile failed", code, err); return -1; }
+        if (code != ERROR_IO_PENDING) { step_fail(h, "ReadFile failed", code, err); return -1; }
     }
     return finish(h, &io, MIN(timeout_ms, INFINITE - 1), err);
 }

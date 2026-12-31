@@ -7,8 +7,6 @@
 
 #define MAX_DEPTH 6
 
-static bool is_font_file(const char *name) { return str_endsi(name, ".ttf") || str_endsi(name, ".otf") || str_endsi(name, ".ttc"); }
-
 static bool is_folder(DIR *dir, const struct dirent *entry) {
     if (entry->d_type != DT_LNK && entry->d_type != DT_UNKNOWN) return entry->d_type == DT_DIR;
     struct stat info;
@@ -20,7 +18,7 @@ static void collect(Arena *a, const char *folder, int depth, StrList *out) {
     if (!dir) return;
     for (const struct dirent *entry; (entry = readdir(dir));) {
         if (entry->d_name[0] == '.') continue;
-        if (is_font_file(entry->d_name)) list_push(out, path_join(a, folder, entry->d_name));
+        if (font_file_name(entry->d_name)) list_push(out, path_join(a, folder, entry->d_name));
         else if (is_folder(dir, entry)) collect(a, path_join(a, folder, entry->d_name), depth + 1, out);
     }
     closedir(dir);

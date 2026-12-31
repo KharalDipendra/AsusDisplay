@@ -1,8 +1,6 @@
 #include "font.h"
 #include <windows.h>
 
-static bool is_font_file(const char *name) { return str_endsi(name, ".ttf") || str_endsi(name, ".otf") || str_endsi(name, ".ttc"); }
-
 void font_files(Arena *a, StrList *out) {
     const char *windows = env_get(a, "WINDIR");
     const char *folder = path_join(a, windows ? windows : "C:\\Windows", "Fonts");
@@ -11,7 +9,7 @@ void font_files(Arena *a, StrList *out) {
     if (search == INVALID_HANDLE_VALUE) return;
     do {
         const char *name = utf8_from16(a, found.cFileName);
-        if (is_font_file(name)) list_push(out, path_join(a, folder, name));
+        if (font_file_name(name)) list_push(out, path_join(a, folder, name));
     } while (FindNextFileW(search, &found));
     FindClose(search);
 }

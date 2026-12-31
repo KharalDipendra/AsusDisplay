@@ -135,8 +135,6 @@ bool wl_start(Err *err) {
     }
     desktop.settings = (DesktopSettings){.scale = 1, .double_click_ms = 400};
     cursor_settings(&desktop.settings);
-    const char *token = getenv("XDG_ACTIVATION_TOKEN");               // from the menu that started us
-    if (token) copy_text(desktop.activation_token, sizeof desktop.activation_token, token);
     wl_round_trip();                                                  // the outputs' scales, the keyboard
     started = true;
     return true;

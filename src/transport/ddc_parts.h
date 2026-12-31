@@ -9,6 +9,8 @@ typedef struct { const char *name; int aux_bus, ddc_bus; Edid edid; bool has_edi
 typedef struct { int bus; const char *name; } Adapter;          // from /sys/class/i2c-dev
 typedef struct { int bus; const Connector *connector; } Probe;  // connector is NULL when only the adapter's name spoke for it
 
+// The one that leads to the monitor.
+static inline int connector_bus(const Connector *c) { return c->aux_bus != NO_BUS ? c->aux_bus : c->ddc_bus; }
 int bus_number(const char *name);              // 5 for "i2c-5", otherwise NO_BUS
 bool is_internal_panel(const char *connector); // laptop screens do not speak DDC/CI
 bool is_gpu_adapter(const char *name);         // false for the memory and mainboard buses, which must never be written to

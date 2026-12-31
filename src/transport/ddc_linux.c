@@ -188,7 +188,7 @@ static bool sysfs_edid(Arena *a, const char *dir, Edid *out) {
 }
 
 static void report_connector(const char *entry, const Connector *c) {
-    int bus = c->aux_bus != NO_BUS ? c->aux_bus : c->ddc_bus;
+    int bus = connector_bus(c);
     if (is_internal_panel(c->name)) err_fmt("%s: internal panel, skipping\n", entry);
     else if (bus != NO_BUS) err_fmt("%s: i2c-%d\n", entry, bus);
     else err_fmt("%s: connected, but no I2C bus\n", entry);

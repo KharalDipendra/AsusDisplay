@@ -63,9 +63,9 @@ static void load_keymap(void) {
     if (r) keymap_read(&desktop.keymap, r, len);
 }
 
-static bool layout_changed;
-
 // ---------------------------------------------------------------- events
+
+static bool layout_changed;                                           // the new one is not loaded yet
 
 static void settings_changed(void) {
     if (desktop.wayland) return;
@@ -142,10 +142,10 @@ static void watch_displays(X11 *x) {
 }
 
 static void make_helper(X11 *x) {
-    enum { INPUT_ONLY = 2, EVENT_MASK = 1 << 11, PROPERTY_CHANGE = 1 << 22, STRUCTURE_NOTIFY = 1 << 17 };
+    enum { INPUT_ONLY = 2 };
     desktop.helper = x11_new_id(x);
-    x11_call(x, X_CREATE_WINDOW, 0, desktop.helper, x->root, 0, x11_pair(1, 1), x11_pair(0, INPUT_ONLY), 0, EVENT_MASK, PROPERTY_CHANGE);
-    x11_call(x, X_CHANGE_WINDOW, 0, x->root, EVENT_MASK, PROPERTY_CHANGE | STRUCTURE_NOTIFY);
+    x11_call(x, X_CREATE_WINDOW, 0, desktop.helper, x->root, 0, x11_pair(1, 1), x11_pair(0, INPUT_ONLY), 0, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY);
+    x11_call(x, X_CHANGE_WINDOW, 0, x->root, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY | X_WANT_STRUCTURE);
 }
 
 static bool connect_to_server(Err *err) {
@@ -182,8 +182,7 @@ void x_stop(void) {
 }
 
 void ask_manager(AtomIndex message, u32 window, const u32 data[5]) {
-    enum { SUBSTRUCTURE_NOTIFY_AND_REDIRECT = 1 << 19 | 1 << 20 };
     X11 *x = &desktop.x;
-    x11_call(x, X_SEND_EVENT, 0, x->root, SUBSTRUCTURE_NOTIFY_AND_REDIRECT, X_CLIENT_MESSAGE | 32 << 8, window, desktop.atom[message],
+    x11_call(x, X_SEND_EVENT, 0, x->root, X_WANT_MANAGER, X_CLIENT_MESSAGE | 32 << 8, window, desktop.atom[message],
              data[0], data[1], data[2], data[3], data[4]);
 }

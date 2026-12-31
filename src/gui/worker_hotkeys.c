@@ -39,7 +39,7 @@ static void write_number(Worker *w, size_t index, const char *key, int value) {
 static void next_choice(Worker *w, size_t index, const char *key, int step, bool wrap) {
     FeatureState s;
     if (!worker_read_state(w, index, key, &s)) return;
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     int count = (int)feature_choices(&s, choices), at = 0;
     if (!count) return;
     for (int i = 0; i < count; i++) if (str_eq(choices[i]->name, s.selected)) at = i;
@@ -48,7 +48,6 @@ static void next_choice(Worker *w, size_t index, const char *key, int step, bool
 }
 
 static void toggle_osd(Worker *w, size_t index) {
-    enum { OSD_CLOSE = 0, OSD_OPEN = 1 };
     int open_on = w->osd_open_on;
     w->osd_open_on = -1;
     if (open_on >= 0) worker_osd_key(w, (size_t)open_on, OSD_CLOSE);
@@ -59,7 +58,7 @@ static void toggle_crosshair(Worker *w, size_t index) {
     FeatureState s;
     if (!worker_read_state(w, index, "crosshair", &s)) return;
     const char *next = s.current ? "off" : "1";
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t count = s.current ? 0 : feature_choices(&s, choices);
     for (size_t i = 0; i < count; i++) {
         if (!choices[i]->raw) continue;
@@ -78,7 +77,6 @@ static void toggle_pip(Worker *w, size_t index) {
 }
 
 static void switch_kvm(Worker *w, size_t index, HotkeyAction action) {
-    enum { VCP_KVM = 0xF3 };
     Vcp kvm;
     if (!monitor_get(worker_monitor(w, index), VCP_KVM, &kvm, NULL)) return;
     int next = action == HK_TOGGLE_KVM ? (kvm.current == 1 ? 2 : 1) : (kvm.current == 2 ? 3 : 2);

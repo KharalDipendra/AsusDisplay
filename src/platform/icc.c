@@ -1,6 +1,5 @@
 #include "icc.h"
 #include "platform.h"
-#include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <icm.h>
@@ -20,7 +19,6 @@ StrList icc_directories(Arena *a) {
 }
 
 static bool is_profile_name(const char *name) { return (str_endsi(name, ".icc") || str_endsi(name, ".icm")) && strlen(name) > 4; }
-static int by_text(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
 StrList icc_list(Arena *a) {
     StrList found = {.arena = a}, dirs = icc_directories(a);
@@ -31,23 +29,15 @@ StrList icc_list(Arena *a) {
             if (is_profile_name(names.at[i]) && path_is_file(path)) list_push(&found, path);
         }
     }
-    if (found.len) qsort(found.at, found.len, sizeof *found.at, by_text);
+    list_sort(&found);
     return found;
 }
 
 #ifdef _WIN32
 
-static bool last_error(Err *err, const char *what) {
-    Arena t = {0};
-    DWORD code = GetLastError();
-    fail(err, "%s: %s (os error %lu)", what, win_error_text(&t, code), code);
-    arena_release(&t);
-    return false;
-}
-
 char *icc_install(Arena *a, const char *source, Err *err) {
     if (!path_is_file(source)) { fail(err, "ICC profile not found: %s", source); return NULL; }
-    if (!InstallColorProfileW(NULL, utf16(a, source))) { last_error(err, "InstallColorProfileW failed"); return NULL; }
+    if (!InstallColorProfileW(NULL, utf16(a, source))) { fail_system(err, "InstallColorProfileW failed", (int)GetLastError()); return NULL; }
     char *target = path_join(a, icc_directories(a).at[0], path_name(source));
     return path_exists(target) ? target : str_dup(a, source);
 }
@@ -86,7 +76,8 @@ char *icc_install(Arena *a, const char *source, Err *err) {
     char *dest = path_join(a, dir, path_name(source));
     Bytes profile;
     if (!make_dirs(dir, err)) return NULL;
-    if (!read_bytes(a, source, &profile, err) || !write_bytes(dest, profile.ptr, profile.len, err)) { fail_context(err, "%s", dest); return NULL; }
+    if (!read_bytes(a, source, &profile, err)) { fail_context(err, "%s", source); return NULL; }
+    if (!write_bytes(dest, profile.ptr, profile.len, err)) { fail_context(err, "%s", dest); return NULL; }
     run_command(a, (const char *[]){"colormgr", "import-profile", dest, NULL});
     return dest;
 }

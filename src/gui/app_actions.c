@@ -90,7 +90,7 @@ static void write_all_brightness(App *a, i64 value, bool force, bool keep) {
     }
 }
 
-void app_write(App *a, const char *key, const char *input, bool force, bool keep) {
+static void write_setting(App *a, const char *key, const char *input, bool force, bool keep) {
     AppMonitor *m = app_monitor(a);
     i64 number;
     if (!m) return;
@@ -134,7 +134,7 @@ void app_set(App *a, const char *key, const char *input) {
     const FeatureState *f = app_feature(a, key);
     bool turns_off = f && f->def.kind == KIND_TOGGLE && str_eq(input, "off");
     if (f && f->def.force && !turns_off) ask_first(a, f, input);
-    else app_write(a, key, input, false, false);
+    else write_setting(a, key, input, false, false);
 }
 void app_set_number(App *a, const char *key, u16 value) {
     char input[16];
@@ -144,7 +144,7 @@ void app_set_number(App *a, const char *key, u16 value) {
 void app_confirm(App *a) {
     if (!a->confirm.visible) return;
     a->confirm.visible = false;
-    app_write(a, a->confirm.key, a->confirm.input, true, false);
+    write_setting(a, a->confirm.key, a->confirm.input, true, false);
 }
 void app_dismiss(App *a) {
     a->confirm.visible = false;
@@ -153,7 +153,7 @@ void app_dismiss(App *a) {
 
 // ---------------------------------------------------------------- tray, shortcuts and gamepad
 
-void app_set_and_keep(App *a, const char *key, const char *input) { app_write(a, key, input, false, true); }
+void app_set_and_keep(App *a, const char *key, const char *input) { write_setting(a, key, input, false, true); }
 
 void app_step_brightness(App *a, int delta) {
     bool all = a->settings.sync_brightness;
@@ -162,7 +162,7 @@ void app_step_brightness(App *a, int delta) {
     }
 }
 
-void app_standby(App *a) { app_write(a, "power", "standby", true, false); }
+void app_standby(App *a) { write_setting(a, "power", "standby", true, false); }
 void app_osd_key(App *a, u16 op) { commands_push((Command){.kind = CMD_OSD_KEY, .monitor = a->active, .number = op}); }
 
 void app_hotkey(App *a, int id) {
@@ -181,7 +181,7 @@ void app_revert(App *a, const char *key) {
     if (!b) return;
     snprintf(number, sizeof number, "%u", b->number);
     const char *input = b->kind == KIND_TOGGLE ? (b->on ? "on" : "off") : b->kind == KIND_ENUM ? b->choice : number;
-    app_write(a, b->key, input, false, false);
+    write_setting(a, b->key, input, false, false);
 }
 
 static void finish_changes(App *a, CommandKind kind) {
@@ -196,11 +196,9 @@ void app_compare(App *a, bool show_saved) { commands_push((Command){.kind = CMD_
 
 void app_support_report(App *a) { app_send(a, CMD_REPORT); }
 void app_check_firmware(App *a) { app_send(a, CMD_FIRMWARE_CHECK); }
-void app_download_firmware(App *a, const char *folder) {
-    const AppMonitor *m = app_monitor(a);
-    if (!m || !m->firmware || !m->firmware->url) return;
-    Command c = {.kind = CMD_FIRMWARE_DOWNLOAD, .monitor = a->active};
-    c.text = str_dup(&c.arena, m->firmware->url);
+void app_download_firmware(const char *url, const char *folder) {
+    Command c = {.kind = CMD_FIRMWARE_DOWNLOAD};
+    c.text = str_dup(&c.arena, url);
     c.path = str_dup(&c.arena, folder);
     commands_push(c);
 }
@@ -264,22 +262,20 @@ void app_lightbar_preset_reset(App *a, const char *name) { app_send_text(a, CMD_
 
 // ---------------------------------------------------------------- ProArt, ZenScreen, operating system
 
-static void send_path(App *a, CommandKind kind, const char *path) {
-    Command c = {.kind = kind, .monitor = a->active};
-    c.path = str_dup(&c.arena, path);
-    commands_push(c);
-}
-
 void app_fetch_color_report(App *a) { app_send(a, CMD_COLOR_REPORT); }
-void app_save_color_report(App *a, const char *path) {
-    const AppMonitor *m = app_monitor(a);
+void app_save_color_report(App *a, const char *serial, const char *path) {
+    const ColorReport *report = NULL;
     Err err;
-    if (!m || !m->report) return;
-    if (color_report_save(m->report, path, &err)) app_message(a, false, "Saved color report to %s", path);
+    for (size_t i = 0; i < a->monitor_count; i++) {
+        const ColorReport *r = a->monitors[i].report;
+        if (r && str_eq(r->serial, serial)) report = r;
+    }
+    if (!report) app_message(a, true, "Failed to save report: the monitor is not connected any more");
+    else if (color_report_save(report, path, &err)) app_message(a, false, "Saved color report to %s", path);
     else app_message(a, true, "Failed to save report: %s", err.msg);
 }
 void app_refresh_icc(App *a) { app_send(a, CMD_ICC_REFRESH); }
-void app_install_icc(App *a, const char *path) { send_path(a, CMD_ICC_INSTALL, path); }
+void app_install_icc(App *a, const char *path) { app_send_path(a, CMD_ICC_INSTALL, path); }
 void app_launch_calibration(App *a) { app_send(a, CMD_CALIBRATION); }
 void app_refresh_dial(App *a) { app_send(a, CMD_DIAL_REFRESH); }
 void app_dial_mode(App *a, DialMode mode) { commands_push((Command){.kind = CMD_DIAL_MODE, .monitor = a->active, .number = mode}); }
@@ -329,7 +325,7 @@ void app_settings_changed(App *a) {
 void app_set_language(App *a, Language l) {
     a->settings.language = l;
     app_settings_changed(a);
-    if (a->settings.sync_osd_language && app_feature(a, "language")) app_write(a, "language", language_id(l), false, false);
+    if (a->settings.sync_osd_language && app_feature(a, "language")) write_setting(a, "language", language_id(l), false, false);
 }
 
 void app_set_autostart(App *a, bool on) {

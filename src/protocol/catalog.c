@@ -296,12 +296,12 @@ static const Row ROWS[] = {
     SLIDER(ALL, "red", "Red Gain", VCP_RED_GAIN, "Color")
     SLIDER(ALL, "green", "Green Gain", VCP_GREEN_GAIN, "Color")
     SLIDER(ALL, "blue", "Blue Gain", VCP_BLUE_GAIN, "Color")
-    SLIDER(ALL, "sat-red", "Saturation: Red", 0x59, "Color")
-    SLIDER(ALL, "sat-yellow", "Saturation: Yellow", 0x5A, "Color")
-    SLIDER(ALL, "sat-green", "Saturation: Green", 0x5B, "Color")
-    SLIDER(ALL, "sat-cyan", "Saturation: Cyan", 0x5C, "Color")
-    SLIDER(ALL, "sat-blue", "Saturation: Blue", 0x5D, "Color")
-    SLIDER(ALL, "sat-magenta", "Saturation: Magenta", 0x5E, "Color")
+    SLIDER(ALL, "sat-red", "Saturation: Red", VCP_SAT_RED, "Color")
+    SLIDER(ALL, "sat-yellow", "Saturation: Yellow", VCP_SAT_YELLOW, "Color")
+    SLIDER(ALL, "sat-green", "Saturation: Green", VCP_SAT_GREEN, "Color")
+    SLIDER(ALL, "sat-cyan", "Saturation: Cyan", VCP_SAT_CYAN, "Color")
+    SLIDER(ALL, "sat-blue", "Saturation: Blue", VCP_SAT_BLUE, "Color")
+    SLIDER(ALL, "sat-magenta", "Saturation: Magenta", VCP_SAT_MAGENTA, "Color")
     SLIDER(ALL, "volume", "Volume", VCP_VOLUME, "System")
     CHOOSE(ALL, INPUTS_LO, "input", "Input Source", VCP_INPUT, "System", MASK(0x00FF))
     CHOOSE(ALL, GAMMA_CHOICES, "gamma", "Gamma", VCP_GAMMA, "Picture", MASK(0xFF00))
@@ -324,7 +324,7 @@ static const Row ROWS[] = {
     CHOOSE(DOCK, GAMING_MODES_LO, "mode", "GameVisual", VCP_MODE, "Picture", MASK(0x00FF))
     PICK(MAINSTREAM | PORTABLE | OTHER | SHORT_DOCK, PICK_MODES_LO, "mode", "Splendid", VCP_MODE, "Picture", MASK(0x00FF))
 
-    SLIDER(ALL, "od", "Variable OD", 0xE0, "Gaming", NOT_ON_OLED)
+    SLIDER(ALL, "od", "Variable OD", VCP_OVERDRIVE, "Gaming", NOT_ON_OLED)
     CHOOSE(GAMING | DOCK, POWER_SAVING_GAMING, "power-saving", "Power Saving", 0xE1, "System", NEW_ONLY)
     CHOOSE(ALL & ~(GAMING | DOCK), POWER_SAVING_OTHER, "power-saving", "Power Saving", 0xE1, "System", NEW_ONLY)
     CHOOSE(GAMING | DOCK, POWER_SAVING_GAMING, "power-saving", "Power Saving", 0xEE, "System", LEGACY_ONLY)
@@ -338,13 +338,13 @@ static const Row ROWS[] = {
     CHOOSE(NOT_PROART, SHADOW_BOOST, "shadow-boost", "Shadow Boost", 0xE5, "Picture")
     SLIDER(ALL, "blue-light", "Blue Light Filter", VCP_BLUE_LIGHT, "Picture")
     CHOOSE(NOT_PROART, OFF_ON, "display-alignment", "Display Alignment", 0xE7, "GamePlus")
-    ACTION(NOT_PROART, GAMEPLUS_POS, "gameplus-position", "GamePlus Position", 0xE8, "GamePlus", AVOID(0xFE))
+    ACTION(NOT_PROART, GAMEPLUS_POS, "gameplus-position", "GamePlus Position", VCP_GAMEPLUS_POSITION, "GamePlus", AVOID(0xFE))
     CHOOSE(NOT_PROART, FPS_COUNTER, "fps-counter", "FPS Counter", 0xEA, "GamePlus")
     ACTION(PROART, OSD_KEYS_PROART, "osd", "OSD Keys", VCP_OSD_OPERATE, "OSD")
     ACTION(NOT_PROART, OSD_KEYS, "osd", "OSD Keys", VCP_OSD_OPERATE, "OSD")
     ACTION(ALL, RESET_CHOICES, "reset", "Reset Mode", VCP_RESET_MODE, "System", FORCED("Resets every setting of the current picture mode to factory defaults."))
     CHOOSE(ALL, REST_REMINDER, "rest-reminder", "Rest Reminder", 0xED, "System", AVOID(PROXIMITY_VALUES))
-    CHOOSE(ALL, KVM_CHOICES, "kvm", "KVM", 0xF3, "System", NEED(1, 2, 3, 4))
+    CHOOSE(ALL, KVM_CHOICES, "kvm", "KVM", VCP_KVM, "System", NEED(1, 2, 3, 4))
     CHOOSE(ALL, PROXIMITY_DISTANCE, "proximity-distance", "Proximity Sensor Distance", 0xED, "OLED Care", PACKED(0x00FF), NEED(PROXIMITY_VALUES),
            NOTE("Neo Proximity Sensor: the screen goes black when you're away for the screen-off time."))
     CHOOSE(ALL, PROXIMITY_TIMER, "proximity-timer", "Proximity Screen-off Time", 0xED, "OLED Care", PACKED(0xFF00), NEED(PROXIMITY_VALUES),
@@ -391,7 +391,7 @@ static const Row ROWS[] = {
 
     CHOOSE(PROART, INPUT_RANGE, "input-range", "Input Range", 0xE4, "Color")
     CHOOSE(PROART, BACKLIGHT, "backlight", "Backlight", 0x6B, "Picture")
-    SLIDER(PROART, "signal", "Black Level Signal", 0xF2, "Picture")
+    SLIDER(PROART, "signal", "Black Level Signal", VCP_BLACK_SIGNAL, "Picture")
     SLIDER(PROART, "offset-red", "Red Offset", 0x6C, "Color")
     SLIDER(PROART, "offset-green", "Green Offset", 0x6E, "Color")
     SLIDER(PROART, "offset-blue", "Blue Offset", 0x70, "Color")
@@ -424,25 +424,26 @@ static const Row OLD_ROWS[] = {
     CHOOSE(ALL, OFF_ON, "ascr", "ASCR", 0xE4, "Picture")
     SLIDER(ALL, "od", "Variable OD", 0xE2, "Gaming")
     CHOOSE(ALL, OLD_CROSSHAIRS, "crosshair", "Crosshair", VCP_OLD_CROSSHAIR, "GamePlus", NEED(6))
-    SLIDER(ALL, "crosshair-x", "Crosshair Position (Left / Right)", 0x95, "GamePlus")
-    SLIDER(ALL, "crosshair-y", "Crosshair Position (Up / Down)", 0x96, "GamePlus")
-    CHOOSE(ALL, OLD_TIMER, "timer", "Timer", 0xEE, "GamePlus", NEED(0x1E))
-    CHOOSE(ALL, FPS_COUNTER, "fps-counter", "FPS Counter", 0xF6, "GamePlus", NEED(2))
-    SLIDER(ALL, "timer-x", "Timer / FPS Position (Left / Right)", 0x97, "GamePlus")
-    SLIDER(ALL, "timer-y", "Timer / FPS Position (Up / Down)", 0x98, "GamePlus")
+    SLIDER(ALL, "crosshair-x", "Crosshair Position (Left / Right)", VCP_OLD_CROSSHAIR_X, "GamePlus")
+    SLIDER(ALL, "crosshair-y", "Crosshair Position (Up / Down)", VCP_OLD_CROSSHAIR_Y, "GamePlus")
+    CHOOSE(ALL, OLD_TIMER, "timer", "Timer", VCP_OLD_TIMER, "GamePlus", NEED(0x1E))
+    CHOOSE(ALL, FPS_COUNTER, "fps-counter", "FPS Counter", VCP_OLD_FPS_COUNTER, "GamePlus", NEED(2))
+    SLIDER(ALL, "timer-x", "Timer / FPS Position (Left / Right)", VCP_OLD_TIMER_X, "GamePlus")
+    SLIDER(ALL, "timer-y", "Timer / FPS Position (Up / Down)", VCP_OLD_TIMER_Y, "GamePlus")
 };
 
 // ---------------------------------------------------------------- building
 
 static void set_choices(Feature *f, const Choice *c, size_t n) { f->choices = c; f->choice_count = (u16)n; }
 #define SET(f, table) set_choices(f, table, COUNT(table))
+#define SET_BYTE(f, high, list) set_choices(f, (high) ? list##_HI : list##_LO, COUNT(list##_LO))
 
 static bool warm_color_temps(const char *model) {
     int p = model_prefix(model);
     return (p >> 8 == 'v' && p & 0xFF && strchr("xpyzuatg", p & 0xFF)) || p == PREFIX('b', 'e') || p == PREFIX('m', 'b');
 }
 static void pick_choices(Feature *f, int pick, const char *model, ProductLine line) {
-    bool hi = pick == PICK_MODES_HI || pick == PICK_SHORTCUTS_HI;
+    bool high = pick == PICK_MODES_HI || pick == PICK_SHORTCUTS_HI;
     switch (pick) {
     case PICK_COLOR_TEMPS:
         if (line == LINE_PROART) SET(f, CT_PROART);
@@ -450,15 +451,15 @@ static void pick_choices(Feature *f, int pick, const char *model, ProductLine li
         else SET(f, CT_GAMING);
         break;
     case PICK_MODES_LO: case PICK_MODES_HI:
-        if (line == LINE_GAMING) set_choices(f, hi ? GAMING_MODES_HI : GAMING_MODES_LO, COUNT(GAMING_MODES_LO));
-        else if (line == LINE_PORTABLE) set_choices(f, hi ? PORTABLE_MODES_HI : PORTABLE_MODES_LO, COUNT(PORTABLE_MODES_LO));
-        else set_choices(f, hi ? SPLENDID_MODES_HI : SPLENDID_MODES_LO, COUNT(SPLENDID_MODES_LO));
+        if (line == LINE_GAMING) SET_BYTE(f, high, GAMING_MODES);
+        else if (line == LINE_PORTABLE) SET_BYTE(f, high, PORTABLE_MODES);
+        else SET_BYTE(f, high, SPLENDID_MODES);
         break;
     case PICK_SHORTCUTS_LO: case PICK_SHORTCUTS_HI:
-        if (line == LINE_PROART) set_choices(f, hi ? SHORTCUTS_PROART_HI : SHORTCUTS_PROART_LO, COUNT(SHORTCUTS_PROART_LO));
-        else if (line == LINE_MAINSTREAM) set_choices(f, hi ? SHORTCUTS_MAINSTREAM_HI : SHORTCUTS_MAINSTREAM_LO, COUNT(SHORTCUTS_MAINSTREAM_LO));
-        else if (line == LINE_PORTABLE) set_choices(f, hi ? SHORTCUTS_PORTABLE_HI : SHORTCUTS_PORTABLE_LO, COUNT(SHORTCUTS_PORTABLE_LO));
-        else set_choices(f, hi ? SHORTCUTS_GAMING_HI : SHORTCUTS_GAMING_LO, COUNT(SHORTCUTS_GAMING_LO));
+        if (line == LINE_PROART) SET_BYTE(f, high, SHORTCUTS_PROART);
+        else if (line == LINE_MAINSTREAM) SET_BYTE(f, high, SHORTCUTS_MAINSTREAM);
+        else if (line == LINE_PORTABLE) SET_BYTE(f, high, SHORTCUTS_PORTABLE);
+        else SET_BYTE(f, high, SHORTCUTS_GAMING);
         break;
     }
 }
@@ -516,10 +517,22 @@ const Choice *feature_choice(const Feature *f, u16 value) {
     return NULL;
 }
 u16 display_scale(const Feature *f, ProductLine line, bool new_table, u16 max) {
-    u8 c = f->code;
     bool proart = line == LINE_PROART, mainstream = line == LINE_MAINSTREAM;
-    if (max <= 10 && ((mainstream && (c == 0x59 || c == 0x5A || c == 0x5B || c == 0x5D)) || (proart && c == VCP_SHARPNESS))) return 10;
-    if (max <= 5 && c == 0xE0 && (proart || mainstream || !new_table)) return 20;
-    if (proart && c == 0xF2 && max > 0 && max < 100) return 10;
-    return 1;
+    switch (f->code) {
+    case VCP_SAT_RED: case VCP_SAT_YELLOW: case VCP_SAT_GREEN: case VCP_SAT_BLUE: return mainstream && max <= 10 ? 10 : 1;
+    case VCP_SHARPNESS: return proart && max <= 10 ? 10 : 1;
+    case VCP_OVERDRIVE: return (proart || mainstream || !new_table) && max <= 5 ? 20 : 1;
+    case VCP_BLACK_SIGNAL: return proart && max > 0 && max < 100 ? 10 : 1;
+    default: return 1;
+    }
+}
+// Monitors use both the standard numbers and ASUS's own.
+int orientation_degrees(u16 vcp_value) {
+    switch (vcp_value & 0xFF) {
+    case 1: case 0xF1: return 0;
+    case 2: case 0xF3: return 90;
+    case 3: case 0xF2: return 180;
+    case 4: case 0xF0: return 270;
+    default: return -1;
+    }
 }

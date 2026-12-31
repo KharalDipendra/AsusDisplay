@@ -1,15 +1,9 @@
 // Several settings at once: applying a profile, undo, and the snapshots that undo and compare are made of.
 #include "monitor_parts.h"
 
-size_t set_count(const VcpSet *s) {
-    size_t count = 0;
-    for (size_t i = 0; i < COUNT(s->has); i++) count += (size_t)__builtin_popcountll(s->has[i]);
-    return count;
-}
-
 // ---------------------------------------------------------------- applying
 
-typedef struct { Monitor *m; bool skip_unchanged; int written; Err *err; } Batch;
+typedef struct { Monitor *m; bool skip_unchanged, wrote_blue_light; int written; Err *err; } Batch;
 
 static bool put(Batch *b, u8 code, u16 value) {
     if (!monitor_set(b->m, code, value, b->err)) return false;
@@ -48,32 +42,27 @@ static bool put_toggles(Batch *b, u16 value) {
     return (b->skip_unchanged && value == now.current) || put(b, VCP_TOGGLES, value);
 }
 
-static bool put_all(Batch *b, VcpSet *s) {
-    Monitor *m = b->m;
-    u8 mode = m->line == LINE_PROART ? VCP_PROART_PRESET : VCP_MODE;
-    if (set_has(s, mode) && !put_mode(b, mode, s->value[mode])) return false;
-    set_drop(s, mode);
+static bool put_one(Batch *b, u8 code, u16 value) {
+    if (code == VCP_TOGGLES) return put_toggles(b, value);
+    if (b->skip_unchanged && monitor_known_as(b->m, code, value)) return true;
+    b->wrote_blue_light |= code == VCP_BLUE_LIGHT || code == VCP_OLD_BLUE_LIGHT;
+    return put(b, code, value);
+}
 
-    bool blue_light = false;
+static bool put_all(Batch *b, const VcpSet *s) {
+    u8 mode = b->m->line == LINE_PROART ? VCP_PROART_PRESET : VCP_MODE;
+    if (set_has(s, mode) && !put_mode(b, mode, s->value[mode])) return false;
     // Colour temperature before the gains it resets, then the rest by code.
-    static const u8 FIRST = VCP_COLOR_TEMP;
-    for (int i = -1; i < 256; i++) {
-        u8 code = i < 0 ? FIRST : (u8)i;
-        if (!set_has(s, code) || (i >= 0 && code == FIRST)) continue;
-        u16 value = s->value[code];
-        if (code == VCP_TOGGLES) {
-            if (!put_toggles(b, value)) return false;
-            continue;
-        }
-        if (b->skip_unchanged && monitor_known_as(m, code, value)) continue;
-        if (!put(b, code, value)) return false;
-        blue_light |= code == VCP_BLUE_LIGHT || code == VCP_OLD_BLUE_LIGHT;
+    if (set_has(s, VCP_COLOR_TEMP) && !put_one(b, VCP_COLOR_TEMP, s->value[VCP_COLOR_TEMP])) return false;
+    for (int code = 0; code < 256; code++) {
+        if (code == mode || code == VCP_COLOR_TEMP || !set_has(s, (u8)code)) continue;
+        if (!put_one(b, (u8)code, s->value[code])) return false;
     }
 
     // The blue light filter moves brightness and the blue gain by itself, so those are written again.
     bool brightness = set_has(s, VCP_BRIGHTNESS), blue = set_has(s, VCP_BLUE_GAIN);
-    if (!blue_light || (!brightness && !blue)) return true;
-    monitor_pause(m, 150);
+    if (!b->wrote_blue_light || (!brightness && !blue)) return true;
+    monitor_pause(b->m, 150);
     return (!brightness || put(b, VCP_BRIGHTNESS, s->value[VCP_BRIGHTNESS])) && (!blue || put(b, VCP_BLUE_GAIN, s->value[VCP_BLUE_GAIN]));
 }
 
@@ -82,7 +71,7 @@ int monitor_apply(Monitor *m, const VcpSet *values, bool skip_unchanged, Err *er
     for (int code = 0; code < 256; code++) {
         if (set_has(&s, (u8)code) && monitor_is_blocked(m, (u8)code)) set_drop(&s, (u8)code);
     }
-    Batch b = {m, skip_unchanged, 0, err};
+    Batch b = {.m = m, .skip_unchanged = skip_unchanged, .err = err};
     return put_all(&b, &s) ? b.written : -1;
 }
 
@@ -108,7 +97,7 @@ bool monitor_is_undoable(Monitor *m, const Feature *f) {
     return is_changeable(f) && !monitor_is_blocked(m, f->code);
 }
 static bool is_comparable(Monitor *m, const Feature *f) {
-    bool about_the_picture = f->code != VCP_INPUT && f->code != 0xF3 && f->code != VCP_TOGGLES && f->code != 0xFC;
+    bool about_the_picture = f->code != VCP_INPUT && f->code != VCP_KVM && f->code != VCP_TOGGLES && f->code != VCP_SYSTEM_SWITCHES;
     return about_the_picture && is_changeable(f) && !monitor_is_blocked(m, f->code);
 }
 

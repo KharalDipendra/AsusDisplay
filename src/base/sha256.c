@@ -1,6 +1,7 @@
 #include "sha256.h"
 #include <stdio.h>
 #if defined __x86_64__
+#include <cpuid.h>
 #include <immintrin.h>
 #define HAVE_SHA_NI 1
 #endif
@@ -63,9 +64,8 @@ static void blocks_sha_ni(u32 s[8], const u8 *p, size_t count) {
     _mm_storeu_si128((__m128i *)(s + 4), _mm_alignr_epi8(s1, t, 8));
 }
 static bool has_sha_ni(void) {
-    u32 a = 7, b, c = 0, d;
-    __asm__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
-    return b >> 29 & 1 && __builtin_cpu_supports("sse4.1");
+    u32 a, b, c, d;
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && b & bit_SHA && __builtin_cpu_supports("sse4.1");
 }
 #endif
 

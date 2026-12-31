@@ -52,9 +52,8 @@ static void settings_page(void) {
     Option themes[THEME_COUNT], languages[LANGUAGE_COUNT];
     for (int i = 0; i < THEME_COUNT; i++) themes[i] = (Option){theme_id((Theme)i), theme_label((Theme)i)};
     for (int i = 0; i < LANGUAGE_COUNT; i++) languages[i] = (Option){language_id((Language)i), language_label((Language)i)};
-    ui_segmented_row("app-theme", "App Theme", hint("Auto matches ROG, ProArt, or Standard to the active monitor."), themes,
-                     THEME_COUNT,
-                     "rose-pine", false);
+    ui_segmented_row("app-theme", "App Theme", hint("Auto matches ROG, ProArt, or Standard to the active monitor."),
+                     themes, THEME_COUNT, "rose-pine", false);
     static const Option rendering[] = {{"grayscale", "Smooth"}, {"subpixel", "ClearType"}, {"auto", "System"}};
     ui_segmented_row("text-rendering", "Text Rendering",
                      hint("Smooth avoids color fringing on OLED and dark themes; ClearType uses LCD subpixels."),

@@ -22,7 +22,7 @@ typedef enum {
     CMD_WRITE,                // key, input, force; keep: becomes the baseline
     CMD_STEP_BRIGHTNESS,      // number
     CMD_HOTKEY,               // number: HotkeyAction; on: the monitor under the mouse
-    CMD_OSD_KEY,              // number
+    CMD_OSD_KEY,              // number: OsdKey
     CMD_COMPARE,              // on
     CMD_KEEP_ALL,
     CMD_REVERT_ALL,
@@ -70,6 +70,9 @@ typedef enum {
     CMD_UPDATE_APPLY,         // data: UpdateInfo
     CMD_CLI,                  // call
 } CommandKind;
+
+// The remote of the monitor's own menu, numbered as the monitor wants it.
+typedef enum { OSD_CLOSE, OSD_OPEN, OSD_UP, OSD_DOWN, OSD_RIGHT, OSD_LEFT, OSD_SELECT, OSD_BACK } OsdKey;
 
 typedef struct DaemonCall DaemonCall;
 
@@ -133,7 +136,7 @@ typedef enum {
     WE_UPDATE_RESTART,        // text
     WE_MESSAGE,               // text; on: error
     WE_SHOW,                  // from a second start of the app. number: monitor or -1; text: page or NULL
-    WE_OSD_KEY,               // from a gamepad. number: action
+    WE_OSD_KEY,               // from a gamepad. number: OsdKey
 } WorkerEventKind;
 
 typedef struct {
@@ -169,7 +172,6 @@ LightbarConfig lightbar_config_copy(Arena *a, const LightbarConfig *c);
 LightbarPresets lightbar_presets_copy(Arena *a, const LightbarPresets *p);
 LightbarState lightbar_state_copy(Arena *a, const LightbarState *s);
 UpdateInfo update_copy(Arena *a, const UpdateInfo *u);
-ColorReport color_report_copy(Arena *a, const ColorReport *r);
 
 // ---------------------------------------------------------------- the thread
 
@@ -247,16 +249,12 @@ typedef struct {
     bool has_dial;
 } Worker;
 
-void worker_init(Worker *w, const Settings *s, bool all_vcp);
-void worker_free(Worker *w);
-void worker_handle(Worker *w, Command *c);                    // does not release it
 void worker_emit(Worker *w, WorkerEvent e);                   // events_push with the number of the current command
 void worker_message(Worker *w, bool is_error, const char *fmt, ...) PRINTF(3, 4);
 
 // worker_monitor.c, worker_write.c, worker_baseline.c
 // Pointers to a monitor or its features are good until the monitors are looked for again. Any write that fails may do that.
 Monitor *worker_monitor(Worker *w, size_t index);             // NULL when there is no such monitor
-void worker_use_monitors(Worker *w, Arena *arena, Monitor *found, size_t count);  // replaces the list; takes over the arena
 void worker_discover(Worker *w, bool fresh);
 void worker_check_displays(Worker *w);
 void worker_load(Worker *w, size_t index);

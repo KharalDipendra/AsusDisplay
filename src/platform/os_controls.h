@@ -22,4 +22,3 @@ OsThemes os_themes(void);
 bool os_set_system_theme(bool light, Err *err);
 bool os_set_app_theme(bool light, Err *err);
 char *os_monitor_under_cursor(Arena *a);                     // display id, or NULL
-int orientation_degrees(u16 vcp_value);                      // VCP 0xAA to degrees, -1 if unknown

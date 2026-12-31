@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include "../version.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -26,7 +27,6 @@ typedef int64_t i64;
 #define CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))
 #define PRINTF(fmt, args) __attribute__((format(gnu_printf, fmt, args)))
 #define UNUSED __attribute__((unused))
-#include "../version.h"
 
 // ---------------------------------------------------------------- errors
 
@@ -35,6 +35,9 @@ typedef struct { char msg[512]; } Err;
 bool fail(Err *err, const char *fmt, ...) PRINTF(2, 3);
 // Puts "context: " in front of the message already in `err`.
 bool fail_context(Err *err, const char *fmt, ...) PRINTF(2, 3);
+// "what: No such file or directory (os error 2)". `code` is errno on Linux, GetLastError() on Windows; `what` may be NULL.
+bool fail_system(Err *err, const char *what, int code);
+int system_error(void);                                      // that code, for the call that has just failed
 
 // ---------------------------------------------------------------- arena
 
@@ -69,9 +72,13 @@ const char *str_findi(const char *haystack, const char *needle);  // ASCII case-
 static inline bool str_empty(const char *s) { return !s || !*s; }
 static inline bool is_space(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 static inline bool is_digit(int c) { return c >= '0' && c <= '9'; }
+static inline int hex_digit(int c) {                        // -1 for anything else
+    return is_digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
 static inline int to_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static inline int to_upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 bool is_blank(const char *s);                               // NULL, empty or only white space
+bool str_is(const char *s, const char *word);               // the same text, apart from ASCII case and white space around `s`
 void copy_text(char *dst, size_t cap, const char *src);     // strncpy that always terminates and never splits a UTF-8 character
 u32 utf8_next(const char **p);                              // decodes one character and advances; U+FFFD on bad input, 0 at the end
 int utf8_put(char out[4], u32 cp);                          // returns the number of bytes written
@@ -92,6 +99,7 @@ typedef struct { Arena *arena; const char **at; size_t len, cap; } StrList;
 void list_push(StrList *l, const char *s);
 char *list_join(Arena *a, const StrList *l, const char *sep);
 bool list_has(const StrList *l, const char *s);
+void list_sort(StrList *l);                                 // by bytes
 StrList str_split(Arena *a, const char *s, char sep);       // always at least one element, like Rust's split
 
 // Strict numbers: decimal with an optional minus, or unsigned 0x hex. No plus sign, no trailing text.
@@ -112,8 +120,9 @@ LocalTime local_time(void);
 // ---------------------------------------------------------------- files
 
 typedef struct { u8 *ptr; size_t len; } Bytes;
+bool utf8_valid(const Bytes *text);                         // well-formed UTF-8 with no NUL in it
 char *read_text(Arena *a, const char *path);                // NULL when the file cannot be read
-bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err);
+bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err);  // a NUL that `len` does not count follows the last byte
 bool write_bytes(const char *path, const void *data, size_t len, Err *err);
 bool write_text(const char *path, const char *text, Err *err);
 bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err);  // temp file + rename, 0600 if private
@@ -126,6 +135,7 @@ bool remove_file(const char *path);
 bool rename_file(const char *from, const char *to);         // replaces `to`
 char *path_join(Arena *a, const char *dir, const char *name);
 const char *path_name(const char *path);                    // text after the last separator
+char *path_folder(Arena *a, const char *path);              // text before the last separator, "/" for the root; empty without one
 StrList list_dir(Arena *a, const char *path);               // names only, sorted, without . and ..
 const char *env_get(Arena *a, const char *name);            // NULL when unset or empty
 const char *const *program_arguments(Arena *a, int *count, char **argv);  // what main() got, in UTF-8 on Windows too
@@ -136,7 +146,8 @@ bool random_bytes(void *out, size_t n);                     // from the operatin
 // ---------------------------------------------------------------- child processes
 
 typedef struct { int code; char *out; } ProcResult;         // code -1: could not start or was killed
-// Runs a program directly (no shell), closed stdin, stderr discarded. Kills it after timeout_ms (0 = no limit).
+// Runs a program directly (no shell), closed stdin, stderr discarded, until it and whatever it started have closed stdout. After
+// timeout_ms (0 = no limit) all of them are killed.
 ProcResult proc_run(Arena *a, const char *const *argv, u32 timeout_ms);
 bool proc_spawn(const char *const *argv, Err *err);         // detached, not waited for
 bool program_exists(const char *name);                      // on PATH
@@ -147,6 +158,11 @@ void out_puts(const char *s);                               // stdout, buffered;
 void out_fmt(const char *fmt, ...) PRINTF(1, 2);
 bool out_flush(void);                                       // false once stdout is closed
 void err_fmt(const char *fmt, ...) PRINTF(1, 2);            // stderr, unbuffered
+typedef enum { STREAM_OUT = 1, STREAM_ERR = 2 } Stream;     // the numbers of these files on Linux
+bool stream_write(Stream s, const char *bytes, size_t len);  // what the functions above end in
+#ifndef _WIN32
+bool write_fd(int fd, const void *bytes, size_t len);       // all of it, or false with the reason in errno
+#endif
 
 // ---------------------------------------------------------------- threads
 
@@ -177,7 +193,7 @@ void thread_detach(Thread t);
 #ifdef _WIN32
 #include <wchar.h>
 wchar_t *utf16(Arena *a, const char *s);
+const wchar_t *wide_path(const char *path);                 // for a Win32 call: also works for long ones. Valid until the next call
 char *utf8_from16(Arena *a, const wchar_t *w);
 char *utf8_from16n(Arena *a, const wchar_t *w, size_t n);
-char *win_error_text(Arena *a, u32 code);                   // system text for a Win32 error, without the line break
 #endif

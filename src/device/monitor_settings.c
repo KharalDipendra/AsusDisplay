@@ -2,8 +2,6 @@
 #include "monitor_parts.h"
 #include <stdio.h>
 
-enum { NOT_NOW = 0xFE };  // what ASUS firmware answers for a setting that the current mode locks
-
 static bool one_of(const char *key, const char *const *list, size_t count) {
     for (size_t i = 0; i < count; i++) if (str_eq(key, list[i])) return true;
     return false;
@@ -24,23 +22,23 @@ static u16 real_max(const Feature *f, u16 max) {
     return f->code == VCP_HUE && !max ? 100 : max;
 }
 static bool says_locked(const Feature *f, u16 value) {
-    return (f->mask & 0x00FF && (value & 0xFF) == NOT_NOW) || (f->mask & 0xFF00 && value >> 8 == NOT_NOW);
+    return (f->mask & 0x00FF && (value & 0xFF) == VCP_NOT_NOW) || (f->mask & 0xFF00 && value >> 8 == VCP_NOT_NOW);
 }
 
 bool is_locked(const Feature *f, Vcp v) {
-    if (f->kind == KIND_TOGGLE || f->kind == KIND_INFO || f->kind == KIND_ACTION || str_eq(f->key, "mcu-firmware")) return false;
+    if (f->kind == KIND_TOGGLE || f->kind == KIND_INFO || f->kind == KIND_ACTION) return false;
     if (f->packed) {
         u16 max = own_part(f, v).max;
-        if (f->kind == KIND_CONTINUOUS && (!max || max == NOT_NOW)) return true;
-        return says_locked(f, v.current) || (v.current == NOT_NOW && v.max == NOT_NOW && !feature_choice(f, v.current));
+        if (f->kind == KIND_CONTINUOUS && (!max || max == VCP_NOT_NOW)) return true;
+        return says_locked(f, v.current) || (v.current == VCP_NOT_NOW && v.max == VCP_NOT_NOW && !feature_choice(f, v.current));
     }
     if (f->kind == KIND_CONTINUOUS) {
-        return v.max <= NOT_NOW && (says_locked(f, v.current) || says_locked(f, v.max) || (f->code != VCP_HUE && !v.max));
+        return v.max <= VCP_NOT_NOW && (says_locked(f, v.current) || says_locked(f, v.max) || (f->code != VCP_HUE && !v.max));
     }
     if (str_eq(f->key, "hdr")) return says_locked(f, v.current) || !v.max || (says_locked(f, v.max) && !v.current);
     if (f->code == VCP_GAMMA) {
         int high = v.current >> 8, low = v.current & 0xFF, max_high = v.max >> 8, max_low = v.max & 0xFF;
-        return !v.max || high == NOT_NOW || max_high == NOT_NOW || (!high && !max_high && (low == NOT_NOW || max_low == NOT_NOW));
+        return !v.max || high == VCP_NOT_NOW || max_high == VCP_NOT_NOW || (!high && !max_high && (low == VCP_NOT_NOW || max_low == VCP_NOT_NOW));
     }
     // For these the maximum says nothing.
     if (ONE_OF(f->key, "mode", "input", "language", "power", "rest-reminder", "pixel-clean-reminder", "screen-move")) return says_locked(f, v.current);
@@ -57,16 +55,11 @@ static void describe_info(const Feature *f, Vcp v, Reading *r) {
     } else if (f->code == VCP_FIRMWARE) {
         firmware_label(v.max, text);
         SAY(r, "%u (%s, panel %u)", v.max, text, low);
-    } else if (str_eq(f->key, "mcu-firmware")) {
-        if (v.current == NOT_NOW) SAY(r, "none"); else SAY(r, "%u", v.current);
+    } else if (f->code == VCP_MCU_FIRMWARE) {
+        if (v.current == VCP_NOT_NOW) SAY(r, "none"); else SAY(r, "%u", v.current);
     } else if (f->code == VCP_ORIENTATION) {
-        switch (low) {
-        case 1: case 0xF1: SAY(r, "0°"); break;
-        case 2: case 0xF3: SAY(r, "90°"); break;
-        case 3: case 0xF2: SAY(r, "180°"); break;
-        case 4: case 0xF0: SAY(r, "270°"); break;
-        default: SAY(r, "0x%02X", low);
-        }
+        int degrees = orientation_degrees(v.current);
+        if (degrees >= 0) SAY(r, "%d°", degrees); else SAY(r, "0x%02X", low);
     } else if (f->code == VCP_USAGE_HOURS) {
         format_usage_time(v.current, false, text);
         SAY(r, "%s", text);
@@ -112,7 +105,7 @@ static u16 crosshair_max(const Monitor *m, Vcp position, const Vcp *crosshair) {
 }
 
 static void describe_brightness(Monitor *m, Vcp v, Reading *r) {
-    const Caps *caps = m->line == LINE_PROART ? monitor_caps_if_any(m) : NULL;
+    const Caps *caps = m->line == LINE_PROART ? monitor_caps(m, NULL) : NULL;
     u16 lowest, divisor;
     char nits[24];
     if (caps && caps_nits(caps, &lowest, &divisor)) {
@@ -188,18 +181,17 @@ static bool packed_slider_value(Monitor *m, const Feature *f, const char *input,
     return true;
 }
 static bool slider_value(Monitor *m, const Feature *f, const char *input, u16 *out, Err *err) {
-    Vcp v, crosshair;
+    Vcp v;
     Amount amount;
-    bool has_crosshair = false;
-    if (is_crosshair_position(f)) {
-        has_crosshair = monitor_known(m, VCP_OLD_CROSSHAIR) || monitor_get(m, VCP_OLD_CROSSHAIR, &crosshair, NULL);
-        if (has_crosshair) crosshair = m->shadow[VCP_OLD_CROSSHAIR];
+    const Vcp *crosshair = NULL;
+    if (is_crosshair_position(f) && (monitor_known(m, VCP_OLD_CROSSHAIR) || monitor_get(m, VCP_OLD_CROSSHAIR, &v, NULL))) {
+        crosshair = &m->shadow[VCP_OLD_CROSSHAIR];
     }
     if (!parse_amount(f, input, &amount, err)) return false;
     // A plain number only needs the maximum, which does not have to be read again. This is what keeps dragging a slider quick.
     if (!amount.step && monitor_known(m, f->code) && m->shadow[f->code].max) v = m->shadow[f->code];
     else if (!monitor_get(m, f->code, &v, err)) return false;
-    u16 max = is_crosshair_position(f) ? crosshair_max(m, v, has_crosshair ? &crosshair : NULL) : real_max(f, v.max);
+    u16 max = is_crosshair_position(f) ? crosshair_max(m, v, crosshair) : real_max(f, v.max);
     return resolve_amount(f, amount, v.current, max, out, err);
 }
 
@@ -250,7 +242,7 @@ static bool choice_value(Monitor *m, const Feature *f, const char *input, bool f
     if (!find_choice(f, input, out, err)) return false;
     if (force) return true;
     if (str_eq(f->key, "hdr") && !*out) return fail(err, "can't switch HDR off over DDC/CI; turn off HDR in your display settings");
-    const Caps *caps = monitor_caps_if_any(m);
+    const Caps *caps = monitor_caps(m, NULL);
     if (!caps) return true;
     if (!caps_has(caps, f->code)) return fail(err, "%s does not support %s", m->model, f->key);
     size_t count;
@@ -261,15 +253,13 @@ static bool choice_value(Monitor *m, const Feature *f, const char *input, bool f
     return fail(err, "%s doesn't list %s as a value for %s. Use --force to send it anyway.", m->model, input, f->key);
 }
 static bool write_choice(Monitor *m, const Feature *f, u16 value, Err *err) {
-    Vcp v;
     if (f->packed) {
-        if (!monitor_get(m, f->code, &v, err) || !monitor_set(m, f->code, (u16)((v.current & ~f->mask) | (value & f->mask)), err)) return false;
-    } else if (is_proart_mode(f)) {
-        if (!monitor_set_mode(m, f->code, value, err)) return false;
-    } else if (!monitor_set(m, f->code, value, err)) {
-        return false;
+        Vcp whole;
+        if (!monitor_get(m, f->code, &whole, err)) return false;
+        value = (u16)((whole.current & ~f->mask) | (value & f->mask));
     }
-    if (f->code == VCP_MODE || (is_proart_mode(f) && !f->packed)) monitor_pause(m, 150);
+    if (!monitor_set_mode(m, f->code, value, err)) return false;
+    if (f->code == VCP_MODE || is_proart_mode(f)) monitor_pause(m, 150);
     return true;
 }
 

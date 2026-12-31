@@ -18,15 +18,8 @@ bool dial_mode_parse(const char *s, DialMode *out) {
         {"asus-radial", DIAL_ASUS}, {"osd", DIAL_OSD}, {"calicontrol", DIAL_OSD}, {"calicontro", DIAL_OSD},
         {"cal", DIAL_CALIBRATION}, {"calibration", DIAL_CALIBRATION},
     };
-    Arena t = {0};
-    const char *word = str_trim(&t, s);
-    bool found = false;
-    for (size_t i = 0; i < COUNT(WORDS) && !found; i++) {
-        found = str_eqi(word, WORDS[i].word);
-        if (found) *out = WORDS[i].mode;
-    }
-    arena_release(&t);
-    return found;
+    for (size_t i = 0; i < COUNT(WORDS); i++) if (str_is(s, WORDS[i].word)) return *out = WORDS[i].mode, true;
+    return false;
 }
 
 // ---------------------------------------------------------------- feature reports
@@ -133,14 +126,14 @@ static size_t add_pressed(const ButtonBit *map, size_t n, u8 bits, u8 *actions, 
 }
 
 size_t dial_parse_report(const u8 *report, size_t len, u8 actions[DIAL_MAX_ACTIONS]) {
-    static const ButtonBit CENTER[] = {{0x01, 6}, {0x02, 2}, {0x04, 4}, {0x08, 3}, {0x10, 5}};
-    static const ButtonBit KEYS[] = {{0x02, 8}, {0x04, 11}, {0x08, 10}, {0x10, 0}};
-    enum { INPUT_REPORT = 0x0B, RIGHT = 4, LEFT = 5 };
+    static const ButtonBit CENTER[] = {{0x01, DIAL_ENTER}, {0x02, DIAL_UP}, {0x04, DIAL_RIGHT}, {0x08, DIAL_DOWN}, {0x10, DIAL_LEFT}};
+    static const ButtonBit KEYS[] = {{0x02, DIAL_INPUT}, {0x04, DIAL_SHORTCUT_2}, {0x08, DIAL_SHORTCUT_1}, {0x10, DIAL_CLOSE}};
+    enum { INPUT_REPORT = 0x0B };
     if (len >= 5 && report[0] == INPUT_REPORT) { report++; len--; }  // some systems leave out the report number
     if (len < 4) return 0;
     size_t count = add_pressed(CENTER, COUNT(CENTER), report[0], actions, 0);
     i16 turned = (i16)(report[1] | report[2] << 8);
-    if (turned) actions[count++] = turned > 0 ? RIGHT : LEFT;
+    if (turned) actions[count++] = turned > 0 ? DIAL_RIGHT : DIAL_LEFT;
     return add_pressed(KEYS, COUNT(KEYS), report[3], actions, count);
 }
 

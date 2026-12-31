@@ -20,8 +20,8 @@ extern Desktop desktop;
 // desktop_windows.c
 void push_event(Event e);                                             // from the window thread
 void run_on_window_thread(void (*run)(void *), void *arg);            // returns when it has run
-void run_with_com(void (*run)(void *), void *arg);                    // the same, for the shell's dialogs and links: COM refuses to
-                                                                      // call other programs while a thread answers a sent message
+void run_with_com(void (*run)(void *), void *arg);                    // the same, for the shell's links: COM refuses to call other
+                                                                      // programs while a thread answers a sent message
 bool main_thread_waits(void);                                         // whether that is what the window thread is doing now
 void wait_for_main_thread(HANDLE done, DWORD timeout_ms);             // still answers run_on_window_thread() meanwhile
 
@@ -36,6 +36,9 @@ struct Window {
     int client_width, client_height, dpi;                             // what the system says
     Rect maximize_button;
     HICON icon, small_icon;
+    Arena picture;                                                    // what they are made from, again for each DPI
+    const u32 *argb;                                                  // NULL: no icon was set
+    int picture_width, picture_height;
 };
 extern struct Window the_window;                                      // there is one at a time
 bool window_register_class(Err *err);
@@ -52,4 +55,6 @@ HICON icon_from_picture(const u32 *argb, int width, int height, int size);  // N
 bool tray_message(UINT message, WPARAM w, LPARAM l);                  // true when it was about the tray icon
 
 // dialog_windows.c
-void dialog_stop(void);
+void dialog_closed(void);                                             // when EV_DIALOG is handed out
+void dialog_cancel(void);                                             // the window that it belongs to goes
+void links_stop(void);

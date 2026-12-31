@@ -1,16 +1,5 @@
 #include "os_controls.h"
 
-// Monitors use both the standard numbers and ASUS's own.
-int orientation_degrees(u16 vcp_value) {
-    switch (vcp_value & 0xFF) {
-    case 1: case 0xF1: return 0;
-    case 2: case 0xF3: return 90;
-    case 3: case 0xF2: return 180;
-    case 4: case 0xF0: return 270;
-    default: return -1;
-    }
-}
-
 static Json *rect_json(Arena *a, ScreenRect r) {
     Json *j = json_object(a);
     json_set(j, "x", json_new_int(a, r.x));

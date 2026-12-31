@@ -77,7 +77,7 @@ typedef struct {
 BusReader dbus_body(const DBusMessage *m);
 // Each fails, and returns 0 or "", unless the next value has that type.
 u32 read_u32(BusReader *r);                                           // u, i or b
-u8 read_byte(BusReader *r);
+u64 read_u64(BusReader *r);                                           // t
 const char *read_text_value(BusReader *r);                            // s, o or g
 BusReader read_array(BusReader *r);                                   // steps over the array; read it through the result
 bool read_item(BusReader *items);                                     // steps to the next element; false after the last. Skips what was left unread

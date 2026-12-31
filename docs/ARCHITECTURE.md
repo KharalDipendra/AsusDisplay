@@ -60,9 +60,9 @@ both must do. The version is written once, in `src/version.h`.
 | gamepad | the controller, while that feature is on | events, like the worker |
 | window (Windows only) | the native window, which Windows blocks while it is dragged | the event queue in `desktop_windows.c` |
 
-Updates, and file dialogs shown by another program, get a short-lived thread each. Messages are structs that are copied into a queue and carry
-their own memory, so no two threads work on the same data. The main thread never waits for a monitor: it shows the expected result
-at once, and the worker's answer corrects it.
+Updates, a file dialog on Windows, and one shown by another program on Linux, get a short-lived thread each.
+Messages are structs that are copied into a queue and carry their own memory, so no two threads work on the same data. The main
+thread never waits for a monitor: it shows the expected result at once, and the worker's answer corrects it.
 
 The command-line tool has no threads of its own except for firmware checks. When the app is running, the tool asks it to do the
 work, because two programs must not talk to one monitor at the same time.

@@ -2,15 +2,23 @@
 #pragma once
 #include "protocol.h"
 
+// Most codes below 0xE0 are those of the VESA MCCS standard. The others are ASUS's own; docs/PROTOCOL.md has the ones not used here.
 enum {
+    // Factory resets: everything, brightness and contrast, geometry, colour, TV.
+    VCP_RESET_ALL = 0x04, VCP_RESET_LUMINANCE = 0x05, VCP_RESET_GEOMETRY = 0x06, VCP_RESET_COLOR = 0x08, VCP_RESET_TV = 0x0A,
     VCP_BRIGHTNESS = 0x10, VCP_CONTRAST = 0x12, VCP_COLOR_TEMP = 0x14, VCP_RED_GAIN = 0x16, VCP_GREEN_GAIN = 0x18, VCP_BLUE_GAIN = 0x1A,
+    VCP_SAT_RED = 0x59, VCP_SAT_YELLOW = 0x5A, VCP_SAT_GREEN = 0x5B, VCP_SAT_CYAN = 0x5C, VCP_SAT_BLUE = 0x5D, VCP_SAT_MAGENTA = 0x5E,
     VCP_INPUT = 0x60, VCP_VOLUME = 0x62, VCP_GAMMA = 0x72, VCP_MCU_FIRMWARE = 0x79, VCP_SHARPNESS = 0x87, VCP_SATURATION = 0x8A,
     VCP_HUE = 0x90, VCP_ORIENTATION = 0xAA, VCP_USAGE_HOURS = 0xC0, VCP_OSD_LANGUAGE = 0xCC, VCP_BATTERY = 0xD5, VCP_POWER = 0xD6,
-    VCP_PD_IN = 0xD8, VCP_PD_OUT = 0xD9, VCP_MODE = 0xDC, VCP_HDR = 0xE2, VCP_PROART_PRESET = 0xE3, VCP_BLUE_LIGHT = 0xE6,
-    VCP_OSD_OPERATE = 0xEB, VCP_RESET_MODE = 0xEC, VCP_VERSION = 0xEF, VCP_HDR_LEGACY = 0xF8, VCP_SYSTEM_SWITCHES = 0xFC,
+    VCP_PD_IN = 0xD8, VCP_PD_OUT = 0xD9, VCP_MODE = 0xDC, VCP_OVERDRIVE = 0xE0, VCP_HDR = 0xE2, VCP_PROART_PRESET = 0xE3, VCP_BLUE_LIGHT = 0xE6,
+    VCP_GAMEPLUS_POSITION = 0xE8, VCP_OSD_OPERATE = 0xEB, VCP_RESET_MODE = 0xEC, VCP_VERSION = 0xEF, VCP_BLACK_SIGNAL = 0xF2, VCP_KVM = 0xF3,
+    VCP_HDR_LEGACY = 0xF8, VCP_CUSTOMIZED = 0xFA, VCP_SYSTEM_SWITCHES = 0xFC,
     VCP_TOGGLES = 0xFD, VCP_FIRMWARE = 0xFF,
-    VCP_OLD_BLUE_LIGHT = 0xF0, VCP_OLD_CROSSHAIR = 0xEC,  // what these codes mean on monitors with the old layout
+    // What these codes mean on monitors with the old layout.
+    VCP_OLD_CROSSHAIR_X = 0x95, VCP_OLD_CROSSHAIR_Y = 0x96, VCP_OLD_TIMER_X = 0x97, VCP_OLD_TIMER_Y = 0x98,  // the FPS counter's place too
+    VCP_OLD_CROSSHAIR = 0xEC, VCP_OLD_TIMER = 0xEE, VCP_OLD_BLUE_LIGHT = 0xF0, VCP_OLD_FPS_COUNTER = 0xF6,
 };
+enum { VCP_NOT_NOW = 0xFE };  // the value ASUS firmware gives for a setting that the current mode locks
 
 // ---------------------------------------------------------------- models
 
@@ -50,6 +58,8 @@ typedef struct {
     bool force;                      // needs an explicit go-ahead
 } Feature;
 
+static inline bool is_changeable(const Feature *f) { return f->kind != KIND_ACTION && f->kind != KIND_INFO && !f->force; }
+
 enum { MAX_FEATURES = 128 };
 
 // Fills `out` in display order and returns the count. TABLE_ANY keeps both layouts.
@@ -65,3 +75,4 @@ const char *kind_name(Kind kind);
 const Choice *feature_choice(const Feature *f, u16 value);
 // Some sliders count 0 to 5 or 0 to 10 inside the monitor but are shown as 0 to 100 on screen.
 u16 display_scale(const Feature *f, ProductLine line, bool new_table, u16 max);
+int orientation_degrees(u16 vcp_value);           // of VCP_ORIENTATION; -1 if unknown

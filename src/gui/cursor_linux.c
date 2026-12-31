@@ -27,7 +27,8 @@ void cursor_settings(DesktopSettings *s) {
 
 // ---------------------------------------------------------------- files
 
-bool cursor_parse(Arena *a, Bytes file, int size, CursorImage *out) {
+// An Xcursor file: takes the picture nearest to `size`.
+static bool cursor_parse(Arena *a, Bytes file, int size, CursorImage *out) {
     enum { MAGIC = 0x72756358, IMAGE = 0xFFFD0002, FILE_HEADER = 16, ENTRY = 12, IMAGE_HEADER = 36, MAX_SIDE = 1024 };
     if (file.len < FILE_HEADER || get32(file.ptr) != MAGIC) return false;
     size_t entries = get32(file.ptr + 12), table = get32(file.ptr + 4), best = 0;

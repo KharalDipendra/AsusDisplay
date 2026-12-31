@@ -39,14 +39,6 @@ static const char UNZIP_COMMAND[] =
     "try { Expand-Archive -LiteralPath $env:ASUS_UPD_ZIP -DestinationPath $env:ASUS_UPD_DIR -Force -ErrorAction Stop } "
     "catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
 
-static bool win_fail(Err *err, DWORD code) {
-    Arena t = {0};
-    fail(err, "%s (os error %lu)", win_error_text(&t, code), code);
-    arena_release(&t);
-    return false;
-}
-static char *folder_of(Arena *a, const char *path) { return str_dupn(a, path, MAX((size_t)(path_name(path) - path), (size_t)1) - 1); }
-
 static bool create_folder(const char *path, Err *err) {
     Err reason;
     return make_dirs(path, &reason) || fail(err, "cannot create %s", reason.msg);
@@ -55,12 +47,10 @@ static bool create_folder(const char *path, Err *err) {
 // ---------------------------------------------------------------- staging folder
 
 bool stage_make(const char *dir, bool *exists, Err *err) {
-    Arena t = {0};
-    bool ok = CreateDirectoryW(utf16(&t, dir), NULL);
+    bool ok = CreateDirectoryW(wide_path(dir), NULL);
     DWORD code = GetLastError();
-    arena_release(&t);
     *exists = !ok && code == ERROR_ALREADY_EXISTS;
-    return ok || win_fail(err, code);
+    return ok || fail_system(err, NULL, (int)code);
 }
 char *stage_base(Arena *a, Err *err) {
     char *base = path_join(a, temp_dir(a), "asusdisplay-upd");
@@ -71,7 +61,7 @@ void stage_remove(const char *dir) {
     Arena t = {0};
     StrList names = list_dir(&t, dir);
     for (size_t i = 0; i < names.len; i++) remove_file(path_join(&t, dir, names.at[i]));
-    RemoveDirectoryW(utf16(&t, dir));
+    RemoveDirectoryW(wide_path(dir));
     arena_release(&t);
 }
 
@@ -93,8 +83,7 @@ static bool start_script(Arena *a, const char *script, const char *body, Err *er
     STARTUPINFOW startup = {.cb = sizeof startup};
     PROCESS_INFORMATION process;
     if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, NULL, NULL, &startup, &process)) {
-        win_fail(err, GetLastError());
-        return fail_context(err, "failed to launch updater helper");
+        return fail_system(err, "failed to launch updater helper", (int)GetLastError());
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
@@ -106,7 +95,7 @@ static bool start_script(Arena *a, const char *script, const char *body, Err *er
 static bool apply_installer(Arena *a, const UpdateInfo *u, const char *stage, const char *asset, bool relaunch_gui, UpdateOutcome *out, Err *err) {
     const char *exe = exe_path(a);
     set_variable(a, L"ASUS_UPD_EXE", asset);
-    set_variable(a, L"ASUS_UPD_DIR", relaunch_gui && exe ? folder_of(a, exe) : NULL);
+    set_variable(a, L"ASUS_UPD_DIR", relaunch_gui && exe ? path_folder(a, exe) : NULL);
     return start_script(a, path_join(a, stage, "run-installer.cmd"), INSTALLER_SCRIPT, err)
         && updated(out, str_fmt(a, "Launched installer for AsusDisplay %s.", u->tag));
 }
@@ -142,7 +131,7 @@ static bool apply_portable(Arena *a, const UpdateInfo *u, const char *stage, con
     if (!source) return fail(err, "extracted archive does not contain AsusDisplay executables");
     const char *exe = exe_path(a);
     if (!exe) return fail(err, "cannot locate current executable");
-    const char *installed = folder_of(a, exe);
+    const char *installed = path_folder(a, exe);
     set_variable(a, L"ASUS_UPD_ZIP", zip);
     set_variable(a, L"ASUS_UPD_DIR", installed);
     set_variable(a, L"ASUS_UPD_SRC", source);

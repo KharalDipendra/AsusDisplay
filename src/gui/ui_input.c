@@ -7,6 +7,7 @@
 #define MAX_HITS 1024
 #define MAX_SCROLL_AREAS 32
 #define WHEEL_LINE 26.0f                                    // points per line of the wheel
+#define BAR_MARGIN 3                                        // points between the scroll bar and the edges
 
 Input input = {.mouse_x = -1, .mouse_y = -1};
 
@@ -61,13 +62,13 @@ ScrollArea *scroll_area(u32 id) {
     return oldest;
 }
 static float furthest(const ScrollArea *s) { return (float)MAX(s->content - s->view, 0); }
-static void scroll_to(ScrollArea *s, float offset) { s->offset = CLAMP(offset, 0, furthest(s)); }
+void scroll_to(ScrollArea *s, float offset) { s->offset = CLAMP(offset, 0, furthest(s)); }
 
 u32 scroll_bar_id(u32 scroll) { return scroll ^ 0x5bd1e995; }
 
 Rect scroll_thumb(Rect area, const ScrollArea *s) {
     if (s->content <= s->view || s->view <= 0) return (Rect){0, 0, 0, 0};
-    int width = ui_px(6), margin = ui_px(3), track = area.h - 2 * margin;
+    int width = ui_px(6), margin = ui_px(BAR_MARGIN), track = area.h - 2 * margin;
     int height = MIN(MAX((int)((i64)track * s->view / s->content), ui_px(28)), track);
     int top = (int)((float)(track - height) * s->offset / furthest(s) + 0.5f);
     return (Rect){area.x + area.w - width - margin, area.y + margin + top, width, height};
@@ -85,9 +86,9 @@ static void drag_scroll_bar(void) {
     const Hit *area;
     ScrollArea *s = grabbed_scroll(&area);
     if (!s) return;
-    Rect thumb = scroll_thumb(area->at, s);
-    float track = (float)(area->at.h - 2 * ui_px(3) - thumb.h), top = (float)(input.mouse_y - area->at.y - ui_px(3)) - bar_grip;
-    if (track > 0) scroll_to(s, top / track * furthest(s));
+    int margin = ui_px(BAR_MARGIN), track = area->at.h - 2 * margin - scroll_thumb(area->at, s).h;
+    float top = (float)(input.mouse_y - area->at.y - margin) - bar_grip;
+    if (track > 0) scroll_to(s, top / (float)track * furthest(s));
 }
 static void grab_scroll_bar(void) {
     const Hit *area;
@@ -133,8 +134,9 @@ static void turn_wheel(const Event *e) {
 // The widest area is the page itself.
 static ScrollArea *page_scroll(void) {
     const Hit *widest = NULL;
+    int layer = lowest_layer();
     for (size_t i = 0; i < hit_count; i++) {
-        if (!hits[i].is_scroll || hits[i].layer < lowest_layer()) continue;
+        if (!hits[i].is_scroll || hits[i].layer < layer) continue;
         if (!widest || hits[i].at.w > widest->at.w) widest = &hits[i];
     }
     return widest ? scroll_area(widest->id) : NULL;
@@ -160,6 +162,11 @@ void input_unused_key(void) {
 void input_focus(u32 id) {
     input.focus = id;
     input.focus_visible = false;
+}
+
+void ui_focus(const char *id) {
+    input_focus(ui_id(id));
+    ui_repaint();
 }
 
 static void move_focus(bool backwards) {
@@ -246,6 +253,7 @@ static bool handle(const Event *e) {
     }
 }
 
+// Whether handle() has a use for it. Others must not reach the queue, because everything in it costs a frame.
 static bool matters(EventKind kind) {
     switch (kind) {
     case EV_MOUSE_MOVE: case EV_MOUSE_LEAVE: case EV_MOUSE_DOWN: case EV_MOUSE_UP: case EV_WHEEL:

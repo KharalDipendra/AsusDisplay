@@ -232,11 +232,6 @@ bool x11_extension(X11 *x, const char *name, X11Extension *out) {
     *out = (X11Extension){r[9], r[10], r[11]};
     return true;
 }
-u32 x11_atom(X11 *x, const char *name) {
-    size_t len = strlen(name);
-    const u8 *r = x11_reply(x, x11_send(x, X_INTERN_ATOM, 0, X11_WORDS((u32)len), name, len), NULL);
-    return r ? get32(r + 8) : 0;
-}
 X11Property x11_get_property(X11 *x, u32 window, u32 property, bool remove) {
     size_t len;
     const u8 *r = x11_reply(x, x11_call(x, X_GET_PROPERTY, remove, window, property, 0, 0, MAX_PACKET / 8), &len);

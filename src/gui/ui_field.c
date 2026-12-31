@@ -3,13 +3,15 @@
 
 // ---------------------------------------------------------------- places in the text
 
-static int before(const char *s, int at) {
-    while (at > 0 && ((u8)s[--at] & 0xc0) == 0x80) {}
+static bool inside_character(const char *s, int at) { return ((u8)s[at] & 0xc0) == 0x80; }
+static int character_start(const char *s, int at) {
+    while (at > 0 && inside_character(s, at)) at--;
     return at;
 }
+static int before(const char *s, int at) { return at > 0 ? character_start(s, at - 1) : 0; }
 static int after(const char *s, int at) {
     if (!s[at]) return at;
-    do at++; while (((u8)s[at] & 0xc0) == 0x80);
+    do at++; while (inside_character(s, at));
     return at;
 }
 static int word_before(const char *s, int at) {
@@ -154,10 +156,8 @@ static const TextLine *shaped(const char *s) { return text_shape(s, WEIGHT_REGUL
 static void check_field(TextField *f) {
     f->text[sizeof f->text - 1] = 0;
     int length = (int)strlen(f->text);
-    f->cursor = CLAMP(f->cursor, 0, length);
-    f->anchor = CLAMP(f->anchor, 0, length);
-    while (f->cursor > 0 && ((u8)f->text[f->cursor] & 0xc0) == 0x80) f->cursor--;
-    while (f->anchor > 0 && ((u8)f->text[f->anchor] & 0xc0) == 0x80) f->anchor--;
+    f->cursor = character_start(f->text, CLAMP(f->cursor, 0, length));
+    f->anchor = character_start(f->text, CLAMP(f->anchor, 0, length));
 }
 
 static void keep_caret_visible(TextField *f, const TextLine *line, float width) {

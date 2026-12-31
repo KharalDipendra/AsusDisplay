@@ -42,7 +42,7 @@ Probe *choose_buses(Arena *a, const Connector *connectors, size_t connector_coun
     Probe *out = NEW_ARRAY(a, Probe, connector_count + adapter_count);
     size_t n = 0;
     for (const Connector *c = connectors; c < connectors + connector_count; c++) {
-        int bus = c->aux_bus != NO_BUS ? c->aux_bus : c->ddc_bus;
+        int bus = connector_bus(c);
         if (bus == NO_BUS || is_internal_panel(c->name)) continue;
         Probe *same = find_probe(out, n, bus);
         *(same ? same : &out[n++]) = (Probe){bus, c};

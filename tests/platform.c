@@ -3,6 +3,7 @@
 #include "../src/platform/icc.h"
 #include "../src/platform/os_controls.h"
 #include "../src/platform/platform.h"
+#include "../src/protocol/catalog.h"
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -37,7 +38,7 @@ static void remove_tree(const char *path) {
         if (path_is_dir(entry)) remove_tree(entry);
         else remove_file(entry);
     }
-    RemoveDirectoryW(utf16(&g_arena, path));
+    RemoveDirectoryW(wide_path(path));
 }
 #else
 static const char *const CONFIG_BASE = "XDG_CONFIG_HOME", *const CONFIG_HOME = "HOME";
@@ -167,6 +168,50 @@ static void test_long_path(void) {
     check(make_dirs(folder, &err) && write_text(file, "one", &err) && rename_file(file, deep), "long path", err.msg);
     check_text(read_text(&g_arena, deep), "one", "file with a long path");
     check(path_is_file(deep) && remove_file(deep) && !path_exists(deep), "long path", "not removed");
+
+    char *inner = path_join(&g_arena, path_join(&g_arena, folder, name), name);
+    check(make_dirs(inner, &err) && make_dirs(inner, &err) && path_is_dir(inner), "folder with a long path", err.msg);
+    check(write_text(path_join(&g_arena, inner, "file"), "two", &err), "file in a folder with a long path", err.msg);
+    StrList names = list_dir(&g_arena, inner);
+    check(names.len == 1 && str_eq(names.at[0], "file"), "folder with a long path", "its file is not listed");
+}
+
+static void test_make_dirs(void) {
+    Err err = {0};
+    check(make_dirs(in_box("a/b/c/"), &err) && path_is_dir(in_box("a/b/c")), "folders with a slash at the end", err.msg);
+    check(write_text(in_box("file"), "", &err), "file", err.msg);
+    check(!make_dirs(in_box("file"), NULL) && !make_dirs(in_box("file/a/b"), &err), "folders", "made below a file");
+    check(str_starts(err.msg, in_box("file/a/b: ")), "folders below a file", err.msg);
+}
+
+// ---------------------------------------------------------------- child processes
+
+#ifdef _WIN32
+static const char *const HELLO[] = {"cmd", "/c", "echo hello&exit 3", NULL}, *const LASTING[] = {"cmd", "/c", "ping -n 6 127.0.0.1", NULL};
+static const char *const HELLO_OUT = "hello\r\n";
+#else
+static const char *const HELLO[] = {"sh", "-c", "echo hello; exit 3", NULL}, *const LASTING[] = {"sh", "-c", "sleep 5; true", NULL};
+static const char *const HELLO_OUT = "hello\n";
+#endif
+
+static void test_programs(void) {
+    ProcResult r = proc_run(&g_arena, HELLO, 20000);
+    check(r.code == 3, "program", "its exit code is lost");
+    check_text(r.out, HELLO_OUT, "output of a program");
+    check(proc_run(&g_arena, (const char *[]){"no-such-program", NULL}, 1000).code == -1, "program", "one that does not exist was run");
+    // Here the program waits for another one, which must not go on holding the pipe.
+    u64 start = now_ms();
+    r = proc_run(&g_arena, LASTING, 400);
+    check(r.code == -1 && now_ms() - start < 3000, "program that takes too long", str_fmt(&g_arena, "%d after %d ms", r.code, (int)(now_ms() - start)));
+#ifndef _WIN32
+    char *late = in_box("late");
+    proc_run(&g_arena, (const char *[]){"sh", "-c", "(sleep 1; echo x > \"$0\") & sleep 5", late, NULL}, 200);
+    start = now_ms();
+    r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 5", NULL}, 400);
+    check(r.code == -1 && now_ms() - start < 3000, "program that closes its output", "it was waited for beyond the limit");
+    sleep_ms(900);
+    check(!path_exists(late), "program that takes too long", "what it had started went on");
+#endif
 }
 
 // ---------------------------------------------------------------- daemon.addr and the token
@@ -365,6 +410,13 @@ static void test_commands(void) {
     check(!run_command(&g_arena, (const char *[]){"no-such-program-here", NULL}), "missing command", "gave a result");
 }
 
+// A program that closes its output and stays must not hold us longer than one that keeps it open.
+static void test_time_limit(void) {
+    u64 start = now_ms();
+    ProcResult r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 10", NULL}, 200);
+    check(r.code == -1 && now_ms() - start < 5000, "time limit", "a silent program was waited for");
+}
+
 #endif
 
 int main(void) {
@@ -375,6 +427,8 @@ int main(void) {
     test_json_errors();
     test_numbers();
     test_long_path();
+    test_make_dirs();
+    test_programs();
     test_endpoint();
     test_token();
     test_connection();
@@ -386,6 +440,7 @@ int main(void) {
     test_desktop_tools();
     test_icc();
     test_commands();
+    test_time_limit();
 #endif
     remove_tree(g_box);
     arena_release(&g_arena);

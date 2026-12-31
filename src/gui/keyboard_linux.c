@@ -2,7 +2,7 @@
 // rest is below.
 #include "keyboard.h"
 
-enum { SYM_MULTI_KEY = 0xFF20, SYM_NUM_LOCK = 0xFF7F, SYM_KEYPAD_FIRST = 0xFF80, SYM_KEYPAD_LAST = 0xFFBD, SYM_UNICODE = 0x01000000 };
+enum { SYM_MULTI_KEY = 0xFF20, SYM_KEYPAD_FIRST = 0xFF80, SYM_KEYPAD_LAST = 0xFFBD, SYM_UNICODE = 0x01000000 };
 
 // ---------------------------------------------------------------- the layout
 
@@ -261,7 +261,7 @@ bool symbol_is_modifier(u32 symbol) {
 
 void compose_feed(Compose *c, u32 symbol, char out[32]) {
     out[0] = 0;
-    if (symbol_is_modifier(symbol)) return;                                  // Shift for the second letter does not end a sequence
+    if (symbol_is_modifier(symbol)) return;                           // Shift for the second letter does not end a sequence
     u32 letter = symbol_char(symbol);
     int dead = c->first ? find_dead(c->first) : -1;
     if (dead >= 0) {

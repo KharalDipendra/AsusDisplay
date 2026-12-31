@@ -14,7 +14,7 @@ static int limit(int size, float least, float most) {
 
 static void read_insets(Node *n) {
     const Box *b = &n->box;
-    int border = b->border_width > 0 ? MAX(ui_px(b->border_width), 1) : 0;
+    int border = ui_border_px(b);
     n->left = ui_px(b->pad.left) + border + ui_px(b->line.left);
     n->right = ui_px(b->pad.right) + border + ui_px(b->line.right);
     n->top = ui_px(b->pad.top) + border + ui_px(b->line.top);
@@ -104,7 +104,7 @@ static void give_widths(Node *n) {
             bool fills = n->box.axis == DOWN && (stretches(n, child) || child->box.grow) && child->box.width <= 0;
             bool column = n->box.axis == DOWN && child->box.center && child->box.max_width > 0;
             int width = fills || column ? limit(inner, child->box.min_width, child->box.max_width) : child->want;
-            child->at.w = child->box.rigid ? width : MIN(width, MAX(inner, 0));
+            child->at.w = child->box.rigid ? width : MIN(width, inner);
         }
     }
     for EACH_CHILD(child, n) if (in_flow(child)) give_widths(child);
@@ -223,7 +223,7 @@ static void place(Node *n, int x, int y) {
         ScrollArea *s = scroll_area(n->box.id);
         s->content = n->content_height;
         s->view = inner_height;
-        s->offset = CLAMP(s->offset, 0, (float)MAX(s->content - s->view, 0));
+        scroll_to(s, s->offset);                            // the content may have become shorter
         y -= (int)(s->offset + 0.5f);
         inner_height = MAX(inner_height, n->content_height);
     }

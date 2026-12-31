@@ -75,9 +75,7 @@ void theme_apply(Theme t, ProductLine line) {
 
 // ---------------------------------------------------------------- names
 
-typedef struct { const char *id, *label, *other_ids[2]; } Name;
-
-static const Name THEMES[THEME_COUNT] = {
+static const struct { const char *id, *label, *older_ids[2]; } THEMES[THEME_COUNT] = {
     [THEME_ROSE_PINE] = {"rose-pine", "Rosé Pine", {NULL}},
     [THEME_ROSE_PINE_LIGHT] = {"rose-pine-light", "Rosé Light", {"rose-pine-dawn", "dawn"}},
     [THEME_ROG] = {"rog", "ROG", {NULL}},
@@ -85,43 +83,25 @@ static const Name THEMES[THEME_COUNT] = {
     [THEME_PROART] = {"proart", "ProArt", {"pro-art"}},
     [THEME_AUTO] = {"auto", "Auto", {NULL}},
 };
-static const Name TEXT_RENDERINGS[TEXT_RENDERING_COUNT] = {
-    [TEXT_GRAYSCALE] = {"grayscale", "Smooth", {NULL}},
-    [TEXT_SUBPIXEL] = {"subpixel", "ClearType", {"cleartype"}},
-    [TEXT_AUTO] = {"auto", "System", {"default"}},
+static const struct { const char *id, *label; } TEXT_RENDERINGS[TEXT_RENDERING_COUNT] = {
+    [TEXT_GRAYSCALE] = {"grayscale", "Smooth"}, [TEXT_SUBPIXEL] = {"subpixel", "ClearType"}, [TEXT_AUTO] = {"auto", "System"},
 };
-
-static bool same_word(const char *s, size_t n, const char *word) {
-    if (!word || strlen(word) != n) return false;
-    for (size_t i = 0; i < n; i++) if (to_lower((u8)s[i]) != word[i]) return false;
-    return true;
-}
-
-// Index of the name in the table, or -1. Ignores case and white space around it.
-static int find_name(const Name *names, int count, const char *s) {
-    if (!s) return -1;
-    while (is_space((u8)*s)) s++;
-    size_t n = strlen(s);
-    while (n && is_space((u8)s[n - 1])) n--;
-    for (int i = 0; i < count; i++) {
-        const Name *name = &names[i];
-        if (same_word(s, n, name->id) || same_word(s, n, name->other_ids[0]) || same_word(s, n, name->other_ids[1])) return i;
-    }
-    return -1;
-}
 
 const char *theme_id(Theme t) { return THEMES[t].id; }
 const char *theme_label(Theme t) { return THEMES[t].label; }
-bool theme_parse(const char *s, Theme *out) {
-    int found = find_name(THEMES, THEME_COUNT, s);
-    *out = found < 0 ? THEME_ROSE_PINE : (Theme)found;
-    return found >= 0;
+bool theme_from_id(const char *id, Theme *out) {
+    for (int i = 0; id && i < THEME_COUNT; i++) {
+        const char *const *older = THEMES[i].older_ids;
+        if (!str_eq(id, THEMES[i].id) && !str_eq(id, older[0]) && !str_eq(id, older[1])) continue;
+        *out = (Theme)i;
+        return true;
+    }
+    return false;
 }
 
 const char *text_rendering_id(TextRendering r) { return TEXT_RENDERINGS[r].id; }
 const char *text_rendering_label(TextRendering r) { return TEXT_RENDERINGS[r].label; }
-bool text_rendering_parse(const char *s, TextRendering *out) {
-    int found = find_name(TEXT_RENDERINGS, TEXT_RENDERING_COUNT, s);
-    *out = found < 0 ? TEXT_GRAYSCALE : (TextRendering)found;
-    return found >= 0;
+bool text_rendering_from_id(const char *id, TextRendering *out) {
+    for (int i = 0; i < TEXT_RENDERING_COUNT; i++) if (str_eq(id, TEXT_RENDERINGS[i].id)) return *out = (TextRendering)i, true;
+    return false;
 }

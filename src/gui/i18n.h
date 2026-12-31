@@ -16,5 +16,5 @@ typedef enum {
 const char *tr(Language l, TextKey key);
 const char *language_id(Language l);                        // "en", "pt-pt", "zh-cn", ...
 const char *language_label(Language l);                     // its own name, such as "Deutsch"
-Language language_parse(const char *s);                     // English for anything unknown
+bool language_from_id(const char *id, Language *out);
 bool language_from_osd(const char *choice, Language *out);  // the name of a choice of the monitor's language setting

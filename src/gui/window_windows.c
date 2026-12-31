@@ -194,6 +194,17 @@ static void size_changed(HWND hwnd) {
     if (IsWindowVisible(hwnd) && !main_thread_waits()) wait_for_main_thread(size_drawn, PATIENCE_MS);
 }
 
+// In the sizes that the taskbar and the title bar use on this monitor.
+static void make_icons(Window *w, UINT dpi) {
+    if (!w->argb) return;
+    HICON old[] = {w->icon, w->small_icon};
+    w->icon = icon_from_picture(w->argb, w->picture_width, w->picture_height, GetSystemMetricsForDpi(SM_CXICON, dpi));
+    w->small_icon = icon_from_picture(w->argb, w->picture_width, w->picture_height, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, (LPARAM)w->icon);
+    SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)w->small_icon);
+    for (size_t i = 0; i < COUNT(old); i++) if (old[i]) DestroyIcon(old[i]);
+}
+
 static void update_state(HWND hwnd) {
     mutex_lock(&state_lock);
     WindowState before = state;
@@ -239,6 +250,7 @@ static LRESULT CALLBACK window_procedure(HWND hwnd, UINT message, WPARAM w, LPAR
         const RECT *r = (const RECT *)l;                              // the same size in points, as the system suggests
         SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         size_changed(hwnd);
+        make_icons(&the_window, LOWORD(w));
         return 0;
     }
     case WM_SETFOCUS: focus_changed(true); return 0;
@@ -322,9 +334,11 @@ static void close_job(void *arg) {
     DestroyWindow(w->hwnd);
     if (w->icon) DestroyIcon(w->icon);
     if (w->small_icon) DestroyIcon(w->small_icon);
+    arena_release(&w->picture);
 }
 void window_close(Window *w) {
     if (!w || !w->hwnd) return;
+    dialog_cancel();
     run_on_window_thread(close_job, w);
     free_picture();
     *w = (Window){0};
@@ -388,16 +402,18 @@ void window_set_maximize_button(Window *w, Rect r) {
     mutex_unlock(&state_lock);
 }
 
-typedef struct { Window *window; const u32 *argb; int width, height; } IconJob;
+typedef struct { const u32 *argb; int width, height; } IconJob;
 static void icon_job(void *arg) {
     IconJob *j = arg;
-    Window *w = j->window;
-    UINT dpi = (UINT)w->dpi;
-    HICON old[] = {w->icon, w->small_icon};
-    w->icon = icon_from_picture(j->argb, j->width, j->height, GetSystemMetricsForDpi(SM_CXICON, dpi));
-    w->small_icon = icon_from_picture(j->argb, j->width, j->height, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
-    SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, (LPARAM)w->icon);
-    SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)w->small_icon);
-    for (size_t i = 0; i < COUNT(old); i++) if (old[i]) DestroyIcon(old[i]);
+    Window *w = &the_window;
+    size_t pixels = (size_t)j->width * (size_t)j->height;
+    arena_reset(&w->picture);
+    w->argb = memcpy(NEW_ARRAY(&w->picture, u32, pixels), j->argb, pixels * sizeof *j->argb);
+    w->picture_width = j->width;
+    w->picture_height = j->height;
+    make_icons(w, (UINT)w->dpi);
 }
-void window_set_icon(Window *w, const u32 *argb, int width, int height) { run_on_window_thread(icon_job, &(IconJob){w, argb, width, height}); }
+void window_set_icon(Window *w, const u32 *argb, int width, int height) {
+    (void)w;
+    run_on_window_thread(icon_job, &(IconJob){argb, width, height});
+}

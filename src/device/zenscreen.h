@@ -17,7 +17,7 @@ typedef struct { bool ok; u16 v; } OptU16;
 // What was changed on a monitor's behalf, so it can be put back.
 typedef struct {
     bool battery_mode_active, charging_paused, pd_out_stopped, dimmed;
-    OptU16 saved_brightness, saved_pd_in, saved_dim_brightness;
+    OptU16 saved_brightness, saved_pd_in;
 } ZenState;
 typedef enum { ZEN_BRIGHTNESS, ZEN_PD_IN, ZEN_PD_OUT } ZenWhat;
 typedef struct { ZenWhat what; u16 value; } ZenAction;

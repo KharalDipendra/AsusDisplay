@@ -4,7 +4,6 @@
 #include <stdatomic.h>
 
 enum { REPEAT_MS = 200 };
-enum { OP_CLOSE = 0, OP_OPEN = 1, OP_UP = 2, OP_DOWN = 3, OP_RIGHT = 4, OP_LEFT = 5, OP_SELECT = 6, OP_BACK = 7 };
 
 static bool any_direction(const Pad *p) { return p->up || p->down || p->left || p->right; }
 
@@ -19,13 +18,13 @@ size_t pad_step(PadRemote *r, const Pad *now, u64 time_ms, u16 ops[PAD_MAX_OPS])
     if (!r->active) return 0;
     if (now->start && !before.start) {
         r->menu_open = !r->menu_open;
-        ops[n++] = r->menu_open ? OP_OPEN : OP_CLOSE;
+        ops[n++] = r->menu_open ? OSD_OPEN : OSD_CLOSE;
     }
-    if (now->a && !before.a) ops[n++] = OP_SELECT;
-    if ((now->b && !before.b) || (now->back && !before.back)) ops[n++] = OP_BACK;
+    if (now->a && !before.a) ops[n++] = OSD_SELECT;
+    if ((now->b && !before.b) || (now->back && !before.back)) ops[n++] = OSD_BACK;
     if (any_direction(now) && (!any_direction(&before) || time_ms - r->moved_at >= REPEAT_MS)) {
         r->moved_at = time_ms;
-        ops[n++] = now->up ? OP_UP : now->down ? OP_DOWN : now->left ? OP_LEFT : OP_RIGHT;
+        ops[n++] = now->up ? OSD_UP : now->down ? OSD_DOWN : now->left ? OSD_LEFT : OSD_RIGHT;
     }
     return n;
 }

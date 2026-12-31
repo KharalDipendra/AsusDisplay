@@ -43,6 +43,7 @@ bool desktop_next_event(Event *out, int timeout_ms) {
     if (out->kind == EV_NONE) woken = false;
     mutex_unlock(&lock);
     if (out->kind == EV_RESIZE) window_apply_size(out);
+    if (out->kind == EV_DIALOG) dialog_closed();
     return true;
 }
 
@@ -151,7 +152,7 @@ static DWORD WINAPI window_thread_main(void *unused) {
         DispatchMessageW(&m);
     }
     if (power) UnregisterSuspendResumeNotification(power);
-    dialog_stop();
+    links_stop();
     return 0;
 }
 

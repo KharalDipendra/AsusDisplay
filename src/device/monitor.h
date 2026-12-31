@@ -16,10 +16,10 @@ typedef struct {
 
 // Values for several codes at once: profiles, undo and compare.
 typedef struct { u64 has[4]; u16 value[256]; } VcpSet;
-static inline bool set_has(const VcpSet *s, u8 code) { return s->has[code >> 6] >> (code & 63) & 1; }
-static inline void set_put(VcpSet *s, u8 code, u16 value) { s->has[code >> 6] |= 1ull << (code & 63); s->value[code] = value; }
-static inline void set_drop(VcpSet *s, u8 code) { s->has[code >> 6] &= ~(1ull << (code & 63)); }
-size_t set_count(const VcpSet *s);
+static inline bool set_has(const VcpSet *s, u8 code) { return codes_have(s->has, code); }
+static inline void set_put(VcpSet *s, u8 code, u16 value) { codes_add(s->has, code); s->value[code] = value; }
+static inline void set_drop(VcpSet *s, u8 code) { codes_drop(s->has, code); }
+static inline size_t set_count(const VcpSet *s) { return codes_count(s->has); }
 
 // Replies collected during one refresh, so a code shared by several settings is read once.
 typedef struct { u8 state[256]; Vcp vcp[256]; const char *error[256]; Arena *arena; } ReadCache;
@@ -41,7 +41,7 @@ typedef struct {
     Err caps_err;
     u8 caps_state, version_state, catalog_state, supported_state, old_layout_state;
     Vcp version, shadow[256];
-    u64 known[4];
+    u64 known[4];               // the codes whose `shadow` is still true
     Feature features[MAX_FEATURES];
     bool supported[MAX_FEATURES];
     size_t feature_count;

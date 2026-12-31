@@ -1,7 +1,7 @@
 // Tries out the desktop layer. Without arguments it opens a window, checks what can be checked without a person, prints how long
 // things take and leaves. With --stay it keeps running and prints every event:
 //   drag the top bar, double-click it, use its three squares (minimise, maximise, close) and the window's edges
-//   the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste; Ctrl+O and Ctrl+S open dialogs; Ctrl+N notifies;
+//   the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste; Ctrl+O, Ctrl+S and Ctrl+F open dialogs; Ctrl+N notifies;
 //   Ctrl+H hides the window (click the tray icon to get it back); Ctrl+U opens a link; Ctrl+Q quits; Ctrl+Alt+K is system-wide
 #include "../src/gui/window.h"
 #include <stdio.h>
@@ -79,8 +79,8 @@ static void show_tray(int chosen) {
 
 static void print_event(const Event *e) {
     static const char *const names[] = {"NONE", "CLOSE", "RESIZE", "PAINT", "MOUSE_MOVE", "MOUSE_LEAVE", "MOUSE_DOWN", "MOUSE_UP", "WHEEL", "KEY_DOWN", "KEY_UP",
-                                        "TEXT", "FOCUS", "BLUR", "STATE", "THEME", "HOTKEY", "TRAY_CLICK", "TRAY_MENU", "TRAY_SCROLL", "DISPLAYS", "SLEEP",
-                                        "RESUME", "QUIT"};
+                                        "TEXT", "FOCUS", "BLUR", "STATE", "THEME", "HOTKEY", "TRAY_CLICK", "TRAY_MENU", "TRAY_SCROLL", "DISPLAYS", "DIALOG",
+                                        "SLEEP", "RESUME", "QUIT"};
     printf("%-11s", names[e->kind]);
     if (e->kind == EV_RESIZE) printf(" %dx%d scale %.2f", e->w, e->h, (double)e->scale);
     if (e->kind >= EV_MOUSE_MOVE && e->kind <= EV_WHEEL) printf(" at %d,%d mods %d", e->x, e->y, e->mods);
@@ -140,8 +140,9 @@ static bool shortcut(int key) {
     char *text = NULL;
     if (key == 'C') clipboard_set("from the demo: \xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
     if (key == 'V') printf("clipboard: %s\n", (text = clipboard_get(&a)) ? text : "(no text)");
-    if (key == 'O') printf("open: %s\n", (text = dialog_open_file(&a, window, "Open a profile", "json")) ? text : "(cancelled)");
-    if (key == 'S') printf("save: %s\n", (text = dialog_save_file(&a, window, "Save the profile", "profile.json", "json")) ? text : "(cancelled)");
+    if (key == 'O') dialog_open(&(DialogOptions){DIALOG_OPEN_FILE, .title = "Open a profile", .filter = "json"});
+    if (key == 'S') dialog_open(&(DialogOptions){DIALOG_SAVE_FILE, .title = "Save the profile", .name = "profile.json", .filter = "json"});
+    if (key == 'F') dialog_open(&(DialogOptions){DIALOG_OPEN_FOLDER, .title = "A folder"});
     if (key == 'N') printf("notification: %d\n", notify("Window demo", "A notification"));
     if (key == 'U') printf("link: %d\n", open_url("https://example.com/"));
     if (key == 'H') window_hide(window);
@@ -161,6 +162,7 @@ static void stay(void) {
         if (e.kind == EV_MOUSE_MOVE) mouse_moved(e.x, e.y);
         if (e.kind == EV_MOUSE_UP) may_move = false;
         if (e.kind == EV_TRAY_CLICK) window_show(window);
+        if (e.kind == EV_DIALOG) printf("file: %s\n", dialog_path() ? dialog_path() : "(cancelled)");
         if (e.kind == EV_TRAY_MENU && e.id >= 10) show_tray(e.id);
         bool leave = e.kind == EV_CLOSE || e.kind == EV_QUIT || (e.kind == EV_TRAY_MENU && e.id == 3) || (e.kind == EV_MOUSE_DOWN && !mouse_pressed(&e)) ||
                      (e.kind == EV_KEY_DOWN && e.mods == MOD_CTRL && !shortcut(e.key));

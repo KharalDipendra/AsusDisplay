@@ -79,7 +79,7 @@ void raster_line(Raster *r, float x, float y) {
     r->x = x;
     r->y = y;
 }
-void raster_close(Raster *r) { raster_line(r, r->start_x, r->start_y); }
+static void raster_close(Raster *r) { raster_line(r, r->start_x, r->start_y); }
 void raster_move(Raster *r, float x, float y) {
     raster_close(r);
     r->x = r->start_x = x;

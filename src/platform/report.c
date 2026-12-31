@@ -23,8 +23,8 @@ static const char *code_fence(const char *body) {
 
 static char *firmware_text(Arena *a, Monitor *m, ReadCache *cache) {
     Vcp v;
-    if (monitor_get_cached(m, 0xFF, cache, &v, NULL)) return str_fmt(a, "%u (panel 0x%02X)", v.max, v.current & 0xFF);
-    if (monitor_get_cached(m, 0xFA, cache, &v, NULL)) return str_fmt(a, "0xFA=%u (max %u)", v.current, v.max);
+    if (monitor_get_cached(m, VCP_FIRMWARE, cache, &v, NULL)) return str_fmt(a, "%u (panel 0x%02X)", v.max, v.current & 0xFF);
+    if (monitor_get_cached(m, VCP_CUSTOMIZED, cache, &v, NULL)) return str_fmt(a, "0xFA=%u (max %u)", v.current, v.max);
     return str_dup(a, "unavailable");
 }
 

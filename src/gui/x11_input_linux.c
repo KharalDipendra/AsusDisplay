@@ -75,33 +75,46 @@ enum { XI_SELECT_EVENTS = 46, XI_QUERY_VERSION = 47, XI_QUERY_DEVICE = 48 };
 enum { XI_DEVICE_CHANGED = 1, XI_BUTTON_PRESS = 4, XI_BUTTON_RELEASE = 5, XI_MOTION = 6 };
 
 // A scroll axis counts up for ever; what matters is how far it went since last time.
-typedef struct { u16 device, axis; bool horizontal, known; double step, last; } ScrollAxis;
+typedef struct { u16 device, axis; bool horizontal; double step, last; } ScrollAxis;
 static ScrollAxis axes[32];
 static size_t axis_count;
+static u16 axes_asked;                                                // number of the request that told where they stand
 
 static double fixed32(const u8 *p) { return (i32)get32(p) + get32(p + 4) / 4294967296.0; }
 
+// A class that a device has: an axis and where it stands, or that an axis scrolls. The server may send them in any order.
+static void read_class(const u8 *c, size_t size, u16 device, double value[static UINT8_MAX + 1]) {
+    enum { AXIS = 2, SCROLL = 3, AXIS_SIZE = 44, SCROLL_SIZE = 24, HORIZONTAL = 2 };
+    int kind = get16(c);
+    if (kind == AXIS && size >= AXIS_SIZE) value[get16(c + 6) & UINT8_MAX] = fixed32(c + 28);
+    if (kind != SCROLL || size < SCROLL_SIZE || axis_count == COUNT(axes)) return;
+    double step = fixed32(c + 16);
+    bool horizontal = get16(c + 8) == HORIZONTAL;
+    if (step != 0) axes[axis_count++] = (ScrollAxis){.device = device, .axis = get16(c + 6), .horizontal = horizontal, .step = step};
+}
+
 static void find_axes(void) {
-    enum { ALL_DEVICES = 0, HEADER = 32, DEVICE = 12, SCROLL_CLASS = 3, SCROLL_SIZE = 24, HORIZONTAL = 2 };
+    enum { ALL_DEVICES = 0, HEADER = 32, DEVICE = 12 };
     X11 *x = &desktop.x;
     size_t len;
     const u8 *r = x11_reply(x, x11_call(x, desktop.xinput.major, XI_QUERY_DEVICE, ALL_DEVICES), &len);
     axis_count = 0;
+    axes_asked = (u16)x->sent;
     if (!r) return;
     size_t at = HEADER;
     for (int devices = get16(r + 8); devices && at + DEVICE <= len; devices--) {
         u16 id = get16(r + at), classes = get16(r + at + 6);
         at += DEVICE + ((size_t)get16(r + at + 8) + 3) / 4 * 4;
+        double value[UINT8_MAX + 1] = {0};
+        size_t first = axis_count;
         for (; classes && at + 4 <= len; classes--) {
-            const u8 *c = r + at;
-            size_t size = (size_t)get16(c + 2) * 4;
-            if (size < 4 || size > len - at) return;
+            size_t size = (size_t)get16(r + at + 2) * 4;
+            if (size < 4 || size > len - at) break;
+            read_class(r + at, size, id, value);
             at += size;
-            if (get16(c) != SCROLL_CLASS || size < SCROLL_SIZE || axis_count == COUNT(axes)) continue;
-            double step = fixed32(c + 16);
-            bool horizontal = get16(c + 8) == HORIZONTAL;
-            if (step != 0) axes[axis_count++] = (ScrollAxis){.device = id, .axis = get16(c + 6), .horizontal = horizontal, .step = step};
         }
+        for (size_t i = first; i < axis_count; i++) axes[i].last = value[axes[i].axis & UINT8_MAX];
+        if (classes) return;
     }
 }
 
@@ -109,9 +122,8 @@ static void axis_moved(u16 device, int number, double value, Event *e) {
     for (size_t i = 0; i < axis_count; i++) {
         ScrollAxis *a = &axes[i];
         if (a->device != device || a->axis != number) continue;
-        float lines = a->known ? (float)((value - a->last) / a->step * LINES_PER_STEP) : 0;
+        float lines = (float)((value - a->last) / a->step * LINES_PER_STEP);
         a->last = value;
-        a->known = true;
         if (a->horizontal) e->dx += lines;
         else e->dy -= lines;                                          // the axis counts down the page
     }
@@ -149,6 +161,7 @@ static void smooth_event(const u8 *p, size_t len) {
         return;
     }
     pointer_at(e);
+    if ((i16)(get16(p + 2) - axes_asked) < 0) return;                 // from before we asked: the answer had it in already
     e.kind = EV_WHEEL;
     const u8 *bits = p + FIXED + buttons, *value = bits + mask, *end = p + len;
     for (int i = 0; i < (int)mask * 8; i++) {
@@ -179,7 +192,7 @@ bool x_input_event(const u8 *p, size_t len) {
     case X_KEY_PRESS: case X_KEY_RELEASE: key_event(p); return true;
     case X_BUTTON_PRESS: case X_BUTTON_RELEASE: case X_MOTION: mouse_event(p); return true;
     case X_ENTER:                                                     // it may have scrolled elsewhere in the meantime
-        for (size_t i = 0; i < axis_count; i++) axes[i].known = false;
+        if (axis_count) find_axes();
         pointer.known = false;
         return true;
     case X_LEAVE:

@@ -26,6 +26,7 @@ typedef struct {
 // Picks font number `index` out of a collection; a plain font is number 0. The Font keeps pointing into `data`.
 bool font_open(Font *f, FontData data, int index, Err *err);
 int font_collection_size(FontData data);                    // 1 for a plain font
+bool font_file_name(const char *name);                      // whether a file of this name can be a font
 void font_set_weight(Font *f, int weight);                  // variable fonts only
 
 u32 font_glyph(const Font *f, u32 codepoint);               // 0: not in this font

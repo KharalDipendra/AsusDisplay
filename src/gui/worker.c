@@ -29,7 +29,7 @@ static void emit_profiles(Worker *w) {
 
 // ---------------------------------------------------------------- state
 
-void worker_init(Worker *w, const Settings *s, bool all_vcp) {
+static void worker_init(Worker *w, const Settings *s, bool all_vcp) {
     *w = (Worker){.settings = *s, .all_vcp = all_vcp, .last_pip_mode = 1, .osd_open_on = -1};
     w->settings.sleep_multiplier = sane_sleep_multiplier(s->sleep_multiplier);
     w->appsync = appsync_load(&w->appsync_arena);
@@ -40,7 +40,7 @@ void worker_init(Worker *w, const Settings *s, bool all_vcp) {
     w->bar_auto = lightbar_config_load(&w->bar_auto_arena);
 }
 
-void worker_free(Worker *w) {
+static void worker_free(Worker *w) {
     if (w->monitor_count) monitors_close(w->found, w->monitor_count);
     for (size_t i = 0; i < w->bar_count; i++) hid_close(&w->bars[i]);
     if (w->has_dial) hid_close(&w->dial);
@@ -128,7 +128,7 @@ static void run_cli(Worker *w, Command *c) {
     daemon_call_answer(call, worker_cli(w, daemon_call_arena(call), daemon_call_request(call)));
 }
 
-void worker_handle(Worker *w, Command *c) {
+static void handle_command(Worker *w, Command *c) {
     w->seq = c->seq;
     switch (c->kind) {
     case CMD_SHUTDOWN: worker_undim(w); break;
@@ -255,7 +255,7 @@ static void worker_loop(void *arg) {
         Command c;
         if (commands_pop(&c)) {
             stop = c.kind == CMD_SHUTDOWN;
-            worker_handle(w, &c);
+            handle_command(w, &c);
             command_release(&c);
         } else if (worker_load_next(w)) {
             // One monitor at a time, so that commands get their turn.

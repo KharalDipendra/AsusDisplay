@@ -2,7 +2,6 @@
 #include "pages.h"
 #include "tray.h"
 #include "worker.h"
-#include "../version.h"
 #ifdef _WIN32
 #include <windows.h>
 #undef MOD_ALT
@@ -97,6 +96,10 @@ static void close_window(void) {
     app_window_shown(&app, false);
 }
 
+static void toggle_window(void) {
+    if (window) close_window(); else show_window();
+}
+
 static void obey_title_bar(void) {
     Edge edge = EDGE_NONE;
     switch (ui_window_ask(&edge)) {
@@ -122,7 +125,6 @@ static void draw_window(void) {
     window_set_cursor(window, ui_cursor());
     window_set_maximize_button(window, ui_maximize_button());
     obey_title_bar();
-    if (window && files_asked()) files_run(&app, window);
 }
 
 // ---------------------------------------------------------------- the main loop
@@ -133,13 +135,9 @@ static void handle(const Event *e) {
     case EV_HOTKEY: app_hotkey(&app, e->id); break;
     case EV_DISPLAYS: case EV_RESUME: app_displays_changed(&app); break;
     case EV_TRAY_SCROLL: tray_scrolled(&app, e->dy > 0 ? 1 : -1); break;
-    case EV_TRAY_CLICK:
-        if (window) close_window(); else show_window();
-        break;
-    case EV_TRAY_MENU:
-        if (tray_menu_chosen(&app, e->id) != TRAY_TOGGLE_WINDOW) break;
-        if (window) close_window(); else show_window();
-        break;
+    case EV_DIALOG: files_chosen(&app); break;
+    case EV_TRAY_CLICK: toggle_window(); break;
+    case EV_TRAY_MENU: if (tray_menu_chosen(&app, e->id) == TRAY_TOGGLE_WINDOW) toggle_window(); break;
     case EV_QUIT: app.quit = true; break;                   // the session ends: no time for questions
     case EV_THEME: app.dirty = true; break;                 // the smoothing of text may have changed too
     default: if (window) ui_event(e);
@@ -203,7 +201,6 @@ int main(int argc, char **argv) {
         return 1;
     }
     app_start(&app, &options);
-    app.tray_changed = true;
     bool started = options.hidden || show_window();
     if (started) run();
     app_stop(&app);

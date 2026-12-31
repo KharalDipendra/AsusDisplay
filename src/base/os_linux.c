@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -36,7 +37,11 @@ LocalTime local_time(void) {
 
 // ---------------------------------------------------------------- files
 
-static bool errno_fail(Err *err) { return fail(err, "%s (os error %d)", strerror(errno), errno); }
+bool fail_system(Err *err, const char *what, int code) {
+    return fail(err, "%s%s%s (os error %d)", what ? what : "", what ? ": " : "", strerror(code), code);
+}
+int system_error(void) { return errno; }
+static bool errno_fail(Err *err) { return fail_system(err, NULL, errno); }
 
 bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -62,15 +67,13 @@ bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err) {
     *out = (Bytes){buf, len};
     return true;
 }
-char *read_text(Arena *a, const char *path) {
-    Bytes b;
-    return read_bytes(a, path, &b, NULL) ? (char *)b.ptr : NULL;
-}
 
-static bool write_fd(int fd, const u8 *p, size_t len) {
+bool write_fd(int fd, const void *bytes, size_t len) {
+    const u8 *p = bytes;
     while (len) {
         ssize_t n = write(fd, p, len);
         if (n < 0 && errno == EINTR) continue;
+        if (n == 0) errno = EIO;
         if (n <= 0) return false;
         p += n;
         len -= (size_t)n;
@@ -85,7 +88,6 @@ static bool write_file(const char *path, const void *data, size_t len, int flags
     return (close(fd) == 0 || errno_fail(err)) && ok;
 }
 bool write_bytes(const char *path, const void *data, size_t len, Err *err) { return write_file(path, data, len, O_TRUNC, 0644, err); }
-bool write_text(const char *path, const char *text, Err *err) { return write_bytes(path, text, strlen(text), err); }
 static bool replace_file(const char *path, const void *data, size_t len, mode_t mode, Err *err) {
     char temp[4096];
     if (snprintf(temp, sizeof temp, "%s.%d.tmp", path, (int)getpid()) >= (int)sizeof temp) return fail(err, "path too long");
@@ -124,7 +126,7 @@ static bool make_dir(const char *path, bool last, Err *err) {
 bool make_dirs(const char *path, Err *err) {
     char p[4096];
     size_t n = strlen(path);
-    if (n >= sizeof p) return fail(err, "%s: %s (os error %d)", path, strerror(ENAMETOOLONG), ENAMETOOLONG);
+    if (n >= sizeof p) return fail_system(err, path, ENAMETOOLONG);
     memcpy(p, path, n + 1);
     bool ok = true;
     for (char *c = p + 1; ok && n && *c; c++) if (*c == '/') { *c = 0; ok = make_dir(p, false, err); *c = '/'; }
@@ -135,14 +137,13 @@ bool rename_file(const char *from, const char *to) { return rename(from, to) == 
 char *path_join(Arena *a, const char *dir, const char *name) { return str_fmt(a, "%s%s%s", dir, str_ends(dir, "/") ? "" : "/", name); }
 const char *path_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
 
-static int by_text(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 StrList list_dir(Arena *a, const char *path) {
     StrList l = {.arena = a};
     DIR *d = opendir(path);
     if (!d) return l;
     for (struct dirent *e; (e = readdir(d));) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) list_push(&l, str_dup(a, e->d_name));
     closedir(d);
-    if (l.len) qsort(l.at, l.len, sizeof *l.at, by_text);
+    list_sort(&l);
     return l;
 }
 const char *env_get(Arena *a, const char *name) { const char *v = getenv(name); return str_empty(v) ? NULL : str_dup(a, v); }
@@ -191,22 +192,48 @@ static void child_exec(const char *const *argv, int out_fd) {
     _exit(127);
 }
 
+// Waits for a child to end, or kills it and all it started at `deadline`; 0 is no limit. Returns its exit code, or -1 if it did not
+// end by itself.
+static int child_end(pid_t pid, u64 deadline) {
+    int status = 0;
+    pid_t ended = 0;
+    while (deadline && !ended && now_ms() < deadline) {
+        ended = waitpid(pid, &status, WNOHANG);
+        if (!ended) sleep_ms(1);
+    }
+    bool late = deadline && !ended;
+    if (late) kill(-pid, SIGKILL);
+    while (ended <= 0 && (ended = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {}
+    return !late && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// The program gets a process group, so that it can be killed together with the programs it starts. The terminal's Ctrl+C then no longer
+// reaches it, so it has to end with us.
+static void lead_own_group(pid_t parent) {
+    setpgid(0, 0);
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (getppid() != parent) _exit(127);                    // we were killed before the line above
+}
+
 ProcResult proc_run(Arena *a, const char *const *argv, u32 timeout_ms) {
     ProcResult r = {-1, ""};
     int pipe_fd[2];
     if (!program_exists(argv[0]) || pipe2(pipe_fd, O_CLOEXEC)) return r;
-    pid_t pid = fork();
-    if (pid == 0) child_exec(argv, pipe_fd[1]);
+    pid_t parent = getpid(), pid = fork();
+    if (pid == 0) {
+        lead_own_group(parent);
+        child_exec(argv, pipe_fd[1]);
+    }
     close(pipe_fd[1]);
     if (pid < 0) { close(pipe_fd[0]); return r; }
+    setpgid(pid, pid);  // both do it, because either may be first
     Buf out = {.arena = a};
-    u64 deadline = now_ms() + timeout_ms;
-    bool timed_out = false;
+    u64 deadline = timeout_ms ? now_ms() + timeout_ms : 0;
     for (char chunk[4096];;) {
         u64 now = now_ms();
         struct pollfd p = {pipe_fd[0], POLLIN, 0};
-        if (timeout_ms && now >= deadline) { timed_out = true; break; }
-        int ready = poll(&p, 1, timeout_ms ? (int)(deadline - now) : -1);
+        if (deadline && now >= deadline) break;
+        int ready = poll(&p, 1, deadline ? (int)(deadline - now) : -1);
         if (ready < 0 && errno != EINTR) break;
         if (ready <= 0) continue;
         ssize_t n = read(pipe_fd[0], chunk, sizeof chunk);
@@ -214,16 +241,13 @@ ProcResult proc_run(Arena *a, const char *const *argv, u32 timeout_ms) {
         buf_putn(&out, chunk, (size_t)n);
     }
     close(pipe_fd[0]);
-    int status = 0;
-    if (timed_out) kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    r.code = !timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    r.code = child_end(pid, deadline);
     r.out = buf_str(&out);
     return r;
 }
 
 bool proc_spawn(const char *const *argv, Err *err) {
-    if (!program_exists(argv[0])) return fail(err, "%s: No such file or directory (os error 2)", argv[0]);
+    if (!program_exists(argv[0])) return fail_system(err, argv[0], ENOENT);
     pid_t pid = fork();
     if (pid == 0) {  // fork twice so that init collects the grandchild
         setsid();
@@ -237,47 +261,7 @@ bool proc_spawn(const char *const *argv, Err *err) {
 
 // ---------------------------------------------------------------- output
 
-static struct { char data[1 << 16]; size_t len; bool closed; } g_out;
-
-bool out_flush(void) {
-    if (g_out.len && !g_out.closed && !write_fd(1, (const u8 *)g_out.data, g_out.len)) g_out.closed = true;
-    g_out.len = 0;
-    return !g_out.closed;
-}
-void out_puts(const char *s) {
-    for (size_t n = strlen(s); n;) {
-        size_t part = MIN(n, sizeof g_out.data - g_out.len);
-        memcpy(g_out.data + g_out.len, s, part);
-        g_out.len += part;
-        s += part;
-        n -= part;
-        if (g_out.len == sizeof g_out.data) out_flush();
-    }
-}
-void out_fmt(const char *fmt, ...) {
-    char line[4096];
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(line, sizeof line, fmt, args);
-    va_end(args);
-    if (n < (int)sizeof line) { out_puts(line); return; }
-    char *big = malloc((size_t)n + 1);
-    if (!big) return;
-    va_start(args, fmt);
-    vsnprintf(big, (size_t)n + 1, fmt, args);
-    va_end(args);
-    out_puts(big);
-    free(big);
-}
-void err_fmt(const char *fmt, ...) {
-    char line[4096];
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(line, sizeof line, fmt, args);
-    va_end(args);
-    out_flush();
-    if (n > 0) write_fd(2, (const u8 *)line, MIN((size_t)n, sizeof line - 1));
-}
+bool stream_write(Stream s, const char *bytes, size_t len) { return write_fd((int)s, bytes, len); }
 
 // ---------------------------------------------------------------- threads
 

@@ -3,11 +3,11 @@
 #include <stdlib.h>
 
 void x_settings_watch(void) {
-    enum { EVENT_MASK = 1 << 11, PROPERTY_CHANGE = 1 << 22, STRUCTURE_NOTIFY = 1 << 17 };
     X11 *x = &desktop.x;
     const u8 *r = x11_reply(x, x11_call(x, X_GET_SELECTION_OWNER, 0, desktop.atom[A_XSETTINGS_SELECTION]), NULL);
     desktop.settings_manager = r ? get32(r + 8) : 0;
-    if (desktop.settings_manager) x11_call(x, X_CHANGE_WINDOW, 0, desktop.settings_manager, EVENT_MASK, PROPERTY_CHANGE | STRUCTURE_NOTIFY);
+    if (!desktop.settings_manager) return;
+    x11_call(x, X_CHANGE_WINDOW, 0, desktop.settings_manager, X_ATTRIBUTE_EVENTS, X_WANT_PROPERTY | X_WANT_STRUCTURE);
 }
 
 static int whole_number(const char *text) {

@@ -1,4 +1,4 @@
-// Portable half of base.h: arena, text, numbers. The operating-system half is in os_linux.c and os_windows.c.
+// Portable half of base.h: arena, text, numbers, buffered output. The operating-system half is in os_linux.c and os_windows.c.
 #include "base.h"
 #include <math.h>
 #include <stdio.h>
@@ -144,9 +144,21 @@ bool is_blank(const char *s) {
     return true;
 }
 
+bool str_is(const char *s, const char *word) {
+    while (is_space((u8)*s)) s++;
+    return str_startsi(s, word) && is_blank(s + strlen(word));
+}
+
+static bool is_inside_char(char c) { return ((u8)c & 0xC0) == 0x80; }  // any byte of a UTF-8 character but its first
+// The longest beginning of `s`, `max` bytes at most, that does not end inside a character.
+static size_t whole_chars(const char *s, size_t max) {
+    size_t n = max;
+    while (n && max - n < 3 && is_inside_char(s[n])) n--;
+    return is_inside_char(s[n]) ? max : n;  // it was not UTF-8 to begin with
+}
 void copy_text(char *dst, size_t cap, const char *src) {
     size_t n = strlen(src);
-    if (n >= cap) for (n = cap - 1; n && ((u8)src[n] & 0xC0) == 0x80;) n--;
+    if (n >= cap) n = whole_chars(src, cap - 1);
     memmove(dst, src, n);
     dst[n] = 0;
 }
@@ -178,8 +190,17 @@ int utf8_put(char out[4], u32 cp) {
 
 size_t utf8_len(const char *s) {
     size_t n = 0;
-    for (; *s; s++) n += ((u8)*s & 0xC0) != 0x80;
+    for (; *s; s++) n += !is_inside_char(*s);
     return n;
+}
+
+bool utf8_valid(const Bytes *text) {
+    const char *s = (const char *)text->ptr;
+    while (*s) {
+        const char *start = s;
+        if (utf8_next(&s) == 0xFFFD && s - start == 1) return false;  // a real U+FFFD is three bytes long
+    }
+    return s == (const char *)text->ptr + text->len;
 }
 
 char *utf8_clean(Arena *a, const u8 *bytes, size_t n) {
@@ -250,6 +271,8 @@ bool list_has(const StrList *l, const char *s) {
     for (size_t i = 0; i < l->len; i++) if (str_eq(l->at[i], s)) return true;
     return false;
 }
+static int by_text(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+void list_sort(StrList *l) { if (l->len) qsort(l->at, l->len, sizeof *l->at, by_text); }
 StrList str_split(Arena *a, const char *s, char sep) {
     StrList l = {.arena = a};
     for (const char *hit; (hit = strchr(s, sep)); s = hit + 1) list_push(&l, str_dupn(a, s, (size_t)(hit - s)));
@@ -258,8 +281,6 @@ StrList str_split(Arena *a, const char *s, char sep) {
 }
 
 // ---------------------------------------------------------------- numbers
-
-static int hex_digit(int c) { return is_digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 
 bool parse_number(const char *s, i64 *out) {
     while (is_space((u8)*s)) s++;
@@ -281,16 +302,9 @@ bool parse_number(const char *s, i64 *out) {
 
 bool parse_bool(const char *s, bool *out) {
     static const char *const on[] = {"on", "1", "true", "yes"}, *const off[] = {"off", "0", "false", "no"};
-    char word[8];
-    while (is_space((u8)*s)) s++;
-    size_t n = strlen(s);
-    while (n && is_space((u8)s[n - 1])) n--;
-    if (n >= sizeof word) return false;
-    memcpy(word, s, n);
-    word[n] = 0;
-    for (size_t i = 0; i < 4; i++) {
-        if (str_eqi(word, on[i])) return *out = true, true;
-        if (str_eqi(word, off[i])) return *out = false, true;
+    for (size_t i = 0; i < COUNT(on); i++) {
+        if (str_is(s, on[i])) return *out = true, true;
+        if (str_is(s, off[i])) return *out = false, true;
     }
     return false;
 }
@@ -319,4 +333,63 @@ bool parse_double(const char *s, double *out) {
     if (*end) return false;
     *out = v;
     return true;
+}
+
+// ---------------------------------------------------------------- files
+
+char *read_text(Arena *a, const char *path) {
+    Bytes b;
+    return read_bytes(a, path, &b, NULL) ? (char *)b.ptr : NULL;
+}
+bool write_text(const char *path, const char *text, Err *err) { return write_bytes(path, text, strlen(text), err); }
+char *path_folder(Arena *a, const char *path) {
+    size_t len = (size_t)(path_name(path) - path);
+    return str_dupn(a, path, len > 1 ? len - 1 : len);
+}
+
+// ---------------------------------------------------------------- output
+
+static struct { char data[1 << 16]; size_t len; bool closed; } g_out;
+
+bool out_flush(void) {
+    if (g_out.len && !g_out.closed) g_out.closed = !stream_write(STREAM_OUT, g_out.data, g_out.len);
+    g_out.len = 0;
+    return !g_out.closed;
+}
+void out_puts(const char *s) {
+    for (size_t n = strlen(s); n;) {
+        size_t part = MIN(n, sizeof g_out.data - g_out.len);
+        if (part < n) part = whole_chars(s, part);  // a Windows console gets each piece converted on its own
+        memcpy(g_out.data + g_out.len, s, part);
+        g_out.len += part;
+        s += part;
+        n -= part;
+        if (n) out_flush();
+    }
+}
+void out_fmt(const char *fmt, ...) {
+    va_list args;
+    size_t room = sizeof g_out.data - g_out.len;
+    va_start(args, fmt);
+    int n = vsnprintf(g_out.data + g_out.len, room, fmt, args);
+    va_end(args);
+    if (n >= 0 && (size_t)n < room) { g_out.len += (size_t)n; return; }
+    Arena t = {0};
+    Buf b = {.arena = &t};
+    va_start(args, fmt);
+    buf_vfmt(&b, fmt, args);
+    va_end(args);
+    out_puts(buf_str(&b));
+    arena_release(&t);
+}
+void err_fmt(const char *fmt, ...) {
+    Arena t = {0};
+    Buf b = {.arena = &t};
+    va_list args;
+    va_start(args, fmt);
+    buf_vfmt(&b, fmt, args);
+    va_end(args);
+    out_flush();
+    stream_write(STREAM_ERR, buf_str(&b), b.len);
+    arena_release(&t);
 }

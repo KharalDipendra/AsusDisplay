@@ -27,9 +27,9 @@ static bool hex4(Parser *p, const char *s, u32 *out) {
     if (strnlen(s, 4) < 4) return wrong(p, s + strlen(s), IN_STRING);
     *out = 0;
     for (int i = 0; i < 4; i++) {
-        int c = to_lower((u8)s[i]);
-        if (!is_digit(c) && !(c >= 'a' && c <= 'f')) return wrong(p, s + 3, "invalid escape");
-        *out = *out << 4 | (u32)(is_digit(c) ? c - '0' : c - 'a' + 10);
+        int digit = hex_digit((u8)s[i]);
+        if (digit < 0) return wrong(p, s + 3, "invalid escape");
+        *out = *out << 4 | (u32)digit;
     }
     return true;
 }
@@ -241,19 +241,6 @@ void json_set(Json *object, const char *key, Json *value) {
     }
     json_add(object, value);
 }
-bool json_remove(Json *object, const char *key) {
-    Json *before = NULL;
-    JSON_EACH(item, object) {
-        if (strcmp(item->key, key) == 0) {
-            if (before) before->next = item->next; else object->child = item->next;
-            if (object->last == item) object->last = before;
-            object->count--;
-            return true;
-        }
-        before = item;
-    }
-    return false;
-}
 void json_sort(Json *object) {
     Json *sorted = NULL, *next;
     for (Json *item = object->child; item; item = next) {
@@ -267,16 +254,14 @@ void json_sort(Json *object) {
     while (object->last && object->last->next) object->last = object->last->next;
 }
 Json *json_copy(Arena *a, const Json *j) {
-    Json *c = node(a, j->kind);
-    if (j->kind == JSON_STRING) c->s = str_dup(a, j->s);
-    else if (j->kind == JSON_ARRAY || j->kind == JSON_OBJECT) JSON_EACH(item, j) {
-        Json *copy = json_copy(a, item);
-        copy->key = str_dup(a, item->key);
-        json_add(c, copy);
-    } else c->i = j->i;
-    if (j->kind == JSON_BOOL) c->b = j->b;
-    if (j->kind == JSON_DOUBLE) c->d = j->d;
-    return c;
+    Json *copy = NEW(a, Json);
+    *copy = *j;
+    copy->key = str_dup(a, j->key);
+    copy->child = copy->last = copy->next = NULL;
+    copy->count = 0;
+    if (j->kind == JSON_STRING) copy->s = str_dup(a, j->s);
+    JSON_EACH(item, j) json_add(copy, json_copy(a, item));
+    return copy;
 }
 
 // ---------------------------------------------------------------- printing

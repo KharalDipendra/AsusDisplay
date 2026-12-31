@@ -347,7 +347,7 @@ char *color_report_html(Arena *a, const ColorReport *r) {
 
 bool color_report_save(const ColorReport *r, const char *path, Err *err) {
     Arena t = {0};
-    char *folder = str_dupn(&t, path, (size_t)(path_name(path) - path));
+    const char *folder = path_folder(&t, path);
     if (*folder) make_dirs(folder, NULL);  // when this fails, so does writing the file, and that error names the path
     bool ok = write_text(path, color_report_html(&t, r), err) || fail_context(err, "%s", path);
     arena_release(&t);

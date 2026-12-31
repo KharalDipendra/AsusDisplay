@@ -36,15 +36,6 @@ char *config_path(Arena *a, const char *file) { return path_join(a, config_dir(a
 
 // ---------------------------------------------------------------- JSON files
 
-bool utf8_valid(const Bytes *text) {
-    const char *s = (const char *)text->ptr;
-    while (*s) {
-        const char *start = s;
-        if (utf8_next(&s) == 0xFFFD && s - start == 1) return false;
-    }
-    return s == (const char *)text->ptr + text->len;
-}
-
 Json *load_json(Arena *a, const char *file) {
     Bytes text;
     if (!read_bytes(a, config_path(a, file), &text, NULL) || !utf8_valid(&text)) return NULL;
@@ -53,10 +44,8 @@ Json *load_json(Arena *a, const char *file) {
 
 bool write_json(const char *path, const Json *value, Err *err) {
     Arena t = {0};
-    char *parent = str_dupn(&t, path, (size_t)(path_name(path) - path));
-    size_t len = strlen(parent);
-    if (len > 1) parent[len - 1] = 0;
-    bool ok = (!*parent || make_dirs(parent, err))
+    const char *folder = path_folder(&t, path);
+    bool ok = (!*folder || make_dirs(folder, err))
         && (save_text(path, json_text(&t, value, true), err) || fail_context(err, "%s", path));
     arena_release(&t);
     return ok;

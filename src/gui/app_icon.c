@@ -2,7 +2,7 @@
 #include "path.h"
 #include "tray.h"
 
-enum { GRID = 512, SMOOTHNESS = 255 };
+enum { GRID = 512, FULL = 255 };                            // the paths' own size; coverage of a pixel that is all inside
 
 typedef struct { u32 color; FillRule rule; const char *path; } Layer;
 
@@ -18,7 +18,7 @@ static const Layer layers[] = {
 // `over` on top of `under`, for colours that are not premultiplied.
 static u32 blend(u32 under, u32 over, u32 cover) {
     if (!cover) return under;
-    u32 old = (under >> 24) * (SMOOTHNESS - cover) / SMOOTHNESS, alpha = cover + old, out = alpha << 24;
+    u32 old = (under >> 24) * (FULL - cover) / FULL, alpha = cover + old, out = alpha << 24;
     for (int shift = 0; shift < 24; shift += 8) {
         u32 a = over >> shift & 0xFF, b = under >> shift & 0xFF;
         out |= (a * cover + b * old + alpha / 2) / alpha << shift;

@@ -82,9 +82,10 @@ static bool is_barrier(const Command *c) {
     switch (c->kind) {
     case CMD_WRITE: return c->keep || is_relative(c) || changes_everything(c->key);
     case CMD_SHUTDOWN: case CMD_CLI: case CMD_DISCOVER: case CMD_LOAD: case CMD_KEEP_ALL: case CMD_REVERT_ALL:
-    case CMD_REVERT_AND_QUIT: case CMD_COMPARE: case CMD_HOTKEY: case CMD_OSD_KEY: case CMD_STEP_BRIGHTNESS: case CMD_PROFILE_SAVE: case CMD_PROFILE_APPLY:
-    case CMD_PROFILE_RESTORE: case CMD_BAR_REFRESH: case CMD_BAR_POWER: case CMD_BAR_PRESET_APPLY: case CMD_BAR_PRESET_SAVE:
-    case CMD_BAR_PRESET_RESET: return true;
+    case CMD_REVERT_AND_QUIT: case CMD_COMPARE: case CMD_HOTKEY: case CMD_OSD_KEY: case CMD_STEP_BRIGHTNESS:
+    case CMD_PROFILE_SAVE: case CMD_PROFILE_APPLY: case CMD_PROFILE_RESTORE:
+    case CMD_BAR_REFRESH: case CMD_BAR_POWER: case CMD_BAR_PRESET_APPLY: case CMD_BAR_PRESET_SAVE: case CMD_BAR_PRESET_RESET:
+        return true;
     default: return false;
     }
 }
@@ -320,16 +321,5 @@ UpdateInfo update_copy(Arena *a, const UpdateInfo *u) {
     const char **strings[] = {&copy.current, &copy.latest, &copy.tag, &copy.release_url, &copy.notes,
                               &copy.asset_name, &copy.asset_url, &copy.sums_url};
     for (size_t i = 0; i < COUNT(strings); i++) *strings[i] = str_dup(a, *strings[i]);
-    return copy;
-}
-
-ColorReport color_report_copy(Arena *a, const ColorReport *r) {
-    ColorReport copy = *r;
-    copy.model = str_dup(a, r->model);
-    copy.serial = str_dup(a, r->serial);
-    copy.date = str_dup(a, r->date);
-    copy.color_meter = str_dup(a, r->color_meter);
-    copy.delta_e = COPY_ARRAY(a, r->delta_e, r->delta_e_count, double);
-    copy.gray_cct = COPY_ARRAY(a, r->gray_cct, r->gray_cct_count, u32);
     return copy;
 }

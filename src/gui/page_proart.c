@@ -1,6 +1,6 @@
 // ProArt: factory report, colour profiles, the CaliContrO dial. ZenScreen: battery and power over USB-C.
-#include <stdlib.h>
 #include "pages.h"
+#include <stdlib.h>
 
 enum { MOST_ICC_NAMES = 8 };
 
@@ -15,7 +15,8 @@ static void report_card(App *a) {
                       BUTTON_PRIMARY, !m || !m->serial)) app_fetch_color_report(a);
     if (r) {
         if (ui_button_row("cr-export", ui_fmt("%s (%s)", r->model, r->serial), hint(ui_fmt("Date: %s · Meter: %s", r->date, r->color_meter)),
-                          "Save HTML Report…", BUTTON_NORMAL, false)) files_ask(FILES_SAVE_REPORT, ui_fmt("%s_%s_report.html", r->model, r->serial));
+                          "Save HTML Report…", BUTTON_NORMAL, false))
+            files_ask(FILES_SAVE_REPORT, r->serial, ui_fmt("%s_%s_report.html", r->model, r->serial));
         ui_value_row("sRGB Gamut Coverage", hint(r->gamut_pass ? "Passed (>99%)" : "Below 99%"), ui_fmt("%.2f%%", r->srgb_coverage), palette->foam);
         ui_value_row("Delta-E Color Accuracy", hint(ui_fmt("%zu patches measured", r->delta_e_count)),
                      ui_fmt("Avg %.2f / Max %.2f", r->delta_e_avg, r->delta_e_max), palette->text);
@@ -27,17 +28,11 @@ static void report_card(App *a) {
 
 // ---------------------------------------------------------------- colour profiles
 
-static const char *file_name(const char *path) {
-    const char *name = path;
-    for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
-    return name;
-}
-
 static const char *icc_text(const App *a) {
     const char *names = "";
     size_t count = 0;
     for (size_t i = 0; i < a->icc_count && count < MOST_ICC_NAMES; i++) {
-        const char *name = file_name(a->icc_profiles[i]);
+        const char *name = path_name(a->icc_profiles[i]);
         if (!str_findi(name, "ASUS")) continue;
         names = ui_fmt("%s%s%s", names, count++ ? ", " : "", name);
     }
@@ -56,7 +51,7 @@ static void icc_card(App *a) {
     ui_row("Install Color Profile (.icc / .icm)", hint(icc_text(a)));
     ui_hbox(6);
     bool refresh = ui_button("icc-refresh", "Refresh", BUTTON_NORMAL, false);
-    if (ui_button("icc-install", "Install Profile…", BUTTON_NORMAL, false)) files_ask(FILES_INSTALL_ICC, NULL);
+    if (ui_button("icc-install", "Install Profile…", BUTTON_NORMAL, false)) files_ask(FILES_INSTALL_ICC, NULL, NULL);
     ui_end();
     ui_end();
     if (ui_button_row("proart-cal", "Hardware Calibration Tool", hint(about), "Launch Calibration", BUTTON_NORMAL, !available)) app_launch_calibration(a);
@@ -110,12 +105,6 @@ static void power_card(App *a) {
     ui_end();
 }
 
-static bool flip_row(const char *id, const char *label, const char *about, bool *on) {
-    if (!ui_switch_row(id, label, hint(about), *on, false)) return false;
-    *on = !*on;
-    return true;
-}
-
 static bool threshold_row(const char *id, const char *label, u8 *percent, bool disabled) {
     static const Option options[] = {{"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"60", "60%"}};
     int pick = ui_segmented_row(id, label, NO_HINT, options, COUNT(options), ui_fmt("%u", *percent), disabled);
@@ -128,14 +117,16 @@ static void battery_card(App *a) {
     ZenConfig *c = &a->zenscreen;
     bool changed = false;
     ui_card("Portable Power Automation");
-    changed |= flip_row("zs-batt-mode", "Battery Saving Mode", "Caps monitor brightness at 50% while discharging below the threshold.", &c->battery_mode);
+    changed |= ui_flip_row("zs-batt-mode", "Battery Saving Mode", hint("Caps monitor brightness at 50% while discharging below the threshold."),
+                           &c->battery_mode, false);
     changed |= threshold_row("zs-batt-thresh", "Battery Saving Threshold", &c->battery_threshold, !c->battery_mode);
-    changed |= flip_row("zs-opt-charge", "Optimized Battery Charging", "Automatically pauses USB-PD charging at >= 81% and resumes at <= 70%.",
-                        &c->optimized_charging);
-    changed |= flip_row("zs-balanced", "Balanced Laptop Battery",
-                        "Scales monitor USB-PD power draw automatically based on host laptop battery state.", &c->balanced_laptop_battery);
-    changed |= flip_row("zs-stop-pd", "Stop Power Delivery Output",
-                        "Turns off reverse USB-PD charging when monitor battery drops below the threshold.", &c->stop_pd_out);
+    changed |= ui_flip_row("zs-opt-charge", "Optimized Battery Charging",
+                           hint("Automatically pauses USB-PD charging at >= 81% and resumes at <= 70%."), &c->optimized_charging, false);
+    changed |= ui_flip_row("zs-balanced", "Balanced Laptop Battery",
+                           hint("Scales monitor USB-PD power draw automatically based on host laptop battery state."),
+                           &c->balanced_laptop_battery, false);
+    changed |= ui_flip_row("zs-stop-pd", "Stop Power Delivery Output",
+                           hint("Turns off reverse USB-PD charging when monitor battery drops below the threshold."), &c->stop_pd_out, false);
     changed |= threshold_row("zs-pd-thresh", "Stop PD-Out Threshold", &c->stop_pd_out_threshold, !c->stop_pd_out);
     ui_end();
     if (changed) app_zenscreen_changed(a);

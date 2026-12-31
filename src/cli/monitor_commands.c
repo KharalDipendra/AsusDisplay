@@ -9,7 +9,7 @@
 
 // ---------------------------------------------------------------- JSON pieces
 
-static void set_monitor(Arena *a, Json *o, const Monitor *m) {
+static void put_monitor(Arena *a, Json *o, const Monitor *m) {
     json_set(o, "model", json_new_str(a, m->model));
     json_set(o, "id", json_new_str(a, m->id));
 }
@@ -17,7 +17,7 @@ static void set_monitor(Arena *a, Json *o, const Monitor *m) {
 // How most results start.
 static Json *about_monitor(Arena *a, const Monitor *m) {
     Json *o = json_object(a);
-    set_monitor(a, o, m);
+    put_monitor(a, o, m);
     return o;
 }
 
@@ -25,7 +25,7 @@ static Json *about_monitor(Arena *a, const Monitor *m) {
 static Json *changed(Arena *a, const Monitor *m) {
     Json *o = json_object(a);
     json_set(o, "ok", json_new_bool(a, true));
-    set_monitor(a, o, m);
+    put_monitor(a, o, m);
     return o;
 }
 
@@ -89,7 +89,7 @@ void list_monitors(Arena *a, const Monitor *monitors, size_t count, bool json) {
         }
         Json *o = json_object(a);
         json_set(o, "index", json_new_int(a, (i64)i));
-        set_monitor(a, o, m);
+        put_monitor(a, o, m);
         json_set(o, "connector", json_new_str(a, m->connector));
         json_set(o, "manufacturer", json_new_str(a, m->has_edid ? m->edid.manufacturer : NULL));
         json_set(o, "serial", json_new_str(a, serial_of(m)));
@@ -181,7 +181,7 @@ static bool get(Arena *a, Monitor *m, const Args *args, Json **result, Err *err)
         return true;
     }
     *result = reading_json(a, f, &reading);
-    set_monitor(a, *result, m);
+    put_monitor(a, *result, m);
     return true;
 }
 

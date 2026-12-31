@@ -96,11 +96,7 @@ void app_export_profile(App *a, const char *name, const char *path, bool display
     commands_push(c);
 }
 
-void app_import_profile(App *a, const char *path) {
-    Command c = {.kind = CMD_PROFILE_IMPORT, .monitor = a->active};
-    c.path = str_dup(&c.arena, path);
-    commands_push(c);
-}
+void app_import_profile(App *a, const char *path) { app_send_path(a, CMD_PROFILE_IMPORT, path); }
 
 // ---------------------------------------------------------------- schedule
 

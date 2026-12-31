@@ -13,7 +13,6 @@ typedef struct {
 typedef struct {
     char path[512];
     char serial[128];          // empty when the device has none
-    u16 usage_page, usage, output_len, feature_len;  // 0 on Linux
 #ifdef _WIN32
     void *file, *event;
 #else

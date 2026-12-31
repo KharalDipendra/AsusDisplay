@@ -22,18 +22,18 @@ char *utf8_from16n(Arena *a, const wchar_t *w, size_t n) {
 }
 char *utf8_from16(Arena *a, const wchar_t *w) { return utf8_from16n(a, w, wcslen(w)); }
 
-char *win_error_text(Arena *a, u32 code) {
+bool fail_system(Err *err, const char *what, int code) {
+    Arena t = {0};
     wchar_t text[512];
     DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, text, COUNT(text), NULL);
-    while (n && (text[n - 1] <= ' ')) n--;
-    return n ? utf8_from16n(a, text, n) : str_fmt(a, "error 0x%08X", code);
-}
-static bool win_fail(Err *err, DWORD code) {
-    Arena t = {0};
-    fail(err, "%s (os error %lu)", win_error_text(&t, code), code);
+    while (n && text[n - 1] <= ' ') n--;  // it ends in a line break
+    const char *reason = n ? utf8_from16n(&t, text, n) : str_fmt(&t, "error 0x%08X", code);
+    fail(err, "%s%s%s (os error %d)", what ? what : "", what ? ": " : "", reason, code);
     arena_release(&t);
     return false;
 }
+int system_error(void) { return (int)GetLastError(); }
+static bool win_fail(Err *err, DWORD code) { return fail_system(err, NULL, (int)code); }
 
 // Win32 calls take a path converted on the stack-like scratch arena of the calling thread.
 static _Thread_local Arena t_scratch;
@@ -50,7 +50,7 @@ static const wchar_t *long_path(const char *path) {
     wcscpy(all, on_server ? SERVER : DISK);
     return wcscat(all, on_server ? full + 2 : full);
 }
-static const wchar_t *wide_path(const char *path) {
+const wchar_t *wide_path(const char *path) {
     arena_reset(&t_scratch);
     return long_path(path);
 }
@@ -83,7 +83,8 @@ bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err) {
     HANDLE f = CreateFileW(wide_path(path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return win_fail(err, GetLastError());
     LARGE_INTEGER size;
-    bool ok = GetFileSizeEx(f, &size) && size.QuadPart < 1 << 30;
+    bool ok = GetFileSizeEx(f, &size);
+    if (ok && size.QuadPart >= 1 << 30) { ok = false; SetLastError(ERROR_FILE_TOO_LARGE); }
     u8 *buf = arena_alloc(a, ok ? (size_t)size.QuadPart + 1 : 1);
     size_t len = 0;
     while (ok && len < (size_t)size.QuadPart) {
@@ -98,10 +99,6 @@ bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err) {
     *out = (Bytes){buf, len};
     return true;
 }
-char *read_text(Arena *a, const char *path) {
-    Bytes b;
-    return read_bytes(a, path, &b, NULL) ? (char *)b.ptr : NULL;
-}
 bool write_bytes(const char *path, const void *data, size_t len, Err *err) {
     HANDLE f = CreateFileW(wide_path(path), GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return win_fail(err, GetLastError());
@@ -111,7 +108,6 @@ bool write_bytes(const char *path, const void *data, size_t len, Err *err) {
     CloseHandle(f);
     return ok || win_fail(err, code);
 }
-bool write_text(const char *path, const char *text, Err *err) { return write_bytes(path, text, strlen(text), err); }
 bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err) {
     (void)private_file;  // files under %APPDATA% are already readable by this user only
     Arena t = {0};
@@ -135,19 +131,25 @@ bool path_is_dir(const char *path) {
     return at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY;
 }
 bool path_is_file(const char *path) { return path_exists(path) && !path_is_dir(path); }
-// The first folder on the way that cannot be created has the real reason.
-static bool make_dir(const wchar_t *path, bool last, Err *err) {
+// Starts at the end, because on the way there may be a server or a drive that nobody can create.
+static bool make_dir(wchar_t *path, Err *err) {
     if (CreateDirectoryW(path, NULL)) return true;
     DWORD code = GetLastError(), at = GetFileAttributesW(path);
-    return (at != INVALID_FILE_ATTRIBUTES && (!last || at & FILE_ATTRIBUTE_DIRECTORY)) || win_fail(err, code);
+    if (at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY) return true;
+    wchar_t *cut = path + wcslen(path);
+    while (cut > path && *cut != '\\' && *cut != '/') cut--;
+    if (code != ERROR_PATH_NOT_FOUND || cut == path) return win_fail(err, code);
+    wchar_t separator = *cut;
+    *cut = 0;
+    bool ok = make_dir(path, err);
+    *cut = separator;
+    return ok && (CreateDirectoryW(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS || win_fail(err, GetLastError()));
 }
 bool make_dirs(const char *path, Err *err) {
     Arena t = {0};
-    wchar_t *w = utf16(&t, path);
-    bool ok = true;
-    for (wchar_t *c = w; ok && *c; c++)
-        if ((*c == '\\' || *c == '/') && c > w && c[-1] != ':') { wchar_t sep = *c; *c = 0; ok = make_dir(w, false, err); *c = sep; }
-    ok = ok && make_dir(w, true, err);
+    const wchar_t *full = wide_path(path);
+    wchar_t *copy = NEW_ARRAY(&t, wchar_t, wcslen(full) + 1);
+    bool ok = make_dir(wcscpy(copy, full), err);
     arena_release(&t);
     return ok || fail_context(err, "%s", path);
 }
@@ -162,15 +164,14 @@ const char *path_name(const char *path) {
     for (; *path; path++) if (*path == '\\' || *path == '/') name = path + 1;
     return name;
 }
-static int by_text(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 StrList list_dir(Arena *a, const char *path) {
     StrList l = {.arena = a};
     WIN32_FIND_DATAW d;
-    HANDLE h = FindFirstFileW(utf16(a, path_join(a, path, "*")), &d);
+    HANDLE h = FindFirstFileW(wide_path(path_join(a, path, "*")), &d);
     if (h == INVALID_HANDLE_VALUE) return l;
     do if (wcscmp(d.cFileName, L".") && wcscmp(d.cFileName, L"..")) list_push(&l, utf8_from16(a, d.cFileName)); while (FindNextFileW(h, &d));
     FindClose(h);
-    if (l.len) qsort(l.at, l.len, sizeof *l.at, by_text);
+    list_sort(&l);
     return l;
 }
 const char *env_get(Arena *a, const char *name) {
@@ -242,28 +243,40 @@ static void read_pipe(void *arg) {
     for (DWORD n; ReadFile(r->pipe, chunk, sizeof chunk, &n, NULL) && n;) buf_putn(&r->out, chunk, n);
 }
 
+// False when time is up.
+static bool wait_until(HANDLE h, u32 timeout_ms, u64 deadline) {
+    u64 now = now_ms();
+    DWORD left = !timeout_ms ? INFINITE : now < deadline ? (DWORD)(deadline - now) : 0;
+    return WaitForSingleObject(h, left) == WAIT_OBJECT_0;
+}
+
 ProcResult proc_run(Arena *a, const char *const *argv, u32 timeout_ms) {
     ProcResult r = {-1, ""};
     SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
     HANDLE rd, wr;
     if (!CreatePipe(&rd, &wr, &inherit, 0)) return r;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE job = CreateJobObjectW(NULL, NULL);  // holds the program and everything it starts, so it must be in before its first step
     PROCESS_INFORMATION p;
-    bool started = create_process(a, argv, wr, 0, &p);
+    bool started = create_process(a, argv, wr, CREATE_SUSPENDED, &p);
     CloseHandle(wr);
-    if (!started) { CloseHandle(rd); return r; }
+    if (!started) { CloseHandle(job); CloseHandle(rd); return r; }
+    AssignProcessToJobObject(job, p.hProcess);
+    ResumeThread(p.hThread);
     Arena own = {0};  // the reader thread must not share the caller's arena
     PipeReader reader = {rd, {.arena = &own}};
     Thread t;
+    u64 deadline = now_ms() + timeout_ms;
     bool reading = thread_start(&t, read_pipe, &reader);
-    bool done = WaitForSingleObject(p.hProcess, timeout_ms ? timeout_ms : INFINITE) == WAIT_OBJECT_0;
-    if (!done) TerminateProcess(p.hProcess, 1);
+    bool done = (!reading || wait_until(t, timeout_ms, deadline)) && wait_until(p.hProcess, timeout_ms, deadline);
+    if (!done) TerminateJobObject(job, 1);
     if (reading) thread_join(t);
     DWORD code = 1;
     if (done && GetExitCodeProcess(p.hProcess, &code)) r.code = (int)code;
     r.out = str_dup(a, buf_str(&reader.out));
     arena_release(&own);
     CloseHandle(rd);
+    CloseHandle(job);
     CloseHandle(p.hThread);
     CloseHandle(p.hProcess);
     return r;
@@ -280,10 +293,8 @@ bool proc_spawn(const char *const *argv, Err *err) {
 
 // ---------------------------------------------------------------- output
 
-static struct { char data[1 << 16]; size_t len; bool closed; } g_out;
-
-static bool write_handle(DWORD which, const char *p, size_t len) {
-    HANDLE h = GetStdHandle(which);
+bool stream_write(Stream s, const char *p, size_t len) {
+    HANDLE h = GetStdHandle(s == STREAM_OUT ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
     DWORD mode, n;
     if (GetConsoleMode(h, &mode)) {
         Arena t = {0};
@@ -300,44 +311,6 @@ static bool write_handle(DWORD which, const char *p, size_t len) {
         len -= n;
     }
     return true;
-}
-bool out_flush(void) {
-    if (g_out.len && !g_out.closed && !write_handle(STD_OUTPUT_HANDLE, g_out.data, g_out.len)) g_out.closed = true;
-    g_out.len = 0;
-    return !g_out.closed;
-}
-void out_puts(const char *s) {
-    for (size_t n = strlen(s); n;) {
-        size_t part = MIN(n, sizeof g_out.data - g_out.len);
-        // Never flush in the middle of a UTF-8 character: the console conversion would break it.
-        if (part < n) while (part && ((u8)s[part] & 0xC0) == 0x80) part--;
-        memcpy(g_out.data + g_out.len, s, part);
-        g_out.len += part;
-        s += part;
-        n -= part;
-        if (n) out_flush();
-    }
-}
-void out_fmt(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    Arena t = {0};
-    Buf b = {.arena = &t};
-    buf_vfmt(&b, fmt, args);
-    out_puts(buf_str(&b));
-    arena_release(&t);
-    va_end(args);
-}
-void err_fmt(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    Arena t = {0};
-    Buf b = {.arena = &t};
-    buf_vfmt(&b, fmt, args);
-    out_flush();
-    write_handle(STD_ERROR_HANDLE, buf_str(&b), b.len);
-    arena_release(&t);
-    va_end(args);
 }
 
 // ---------------------------------------------------------------- threads

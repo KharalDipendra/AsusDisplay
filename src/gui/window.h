@@ -29,6 +29,7 @@ typedef enum {
     EV_TRAY_MENU,       // id: item chosen in the tray menu
     EV_TRAY_SCROLL,     // the wheel over the tray icon: dy is 1 or -1 (Linux only)
     EV_DISPLAYS,        // a monitor was plugged in or removed
+    EV_DIALOG,          // the file dialog is closed: see dialog_path()
     EV_SLEEP, EV_RESUME,
     EV_QUIT,            // the session is ending
 } EventKind;
@@ -107,8 +108,14 @@ bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, 
 void tray_hide(void);
 bool notify(const char *title, const char *text);            // desktop notification
 
-// Blocks until the person is done. NULL when they cancel. `filter` is an extension without the dot, or NULL.
-char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter);
-char *dialog_save_file(Arena *a, Window *w, const char *title, const char *name, const char *filter);
-char *dialog_open_folder(Arena *a, Window *w, const char *title);
+// The app goes on while the system's file dialog is open. EV_DIALOG tells that the person is done with it.
+typedef enum { DIALOG_OPEN_FILE, DIALOG_SAVE_FILE, DIALOG_OPEN_FOLDER } DialogKind;
+typedef struct {
+    DialogKind kind;
+    const char *title;
+    const char *name;                                        // to suggest for a new file, or NULL
+    const char *filter;                                      // the only extension to show, without the dot, or NULL
+} DialogOptions;
+bool dialog_open(const DialogOptions *o);                    // false, and nothing happens, while another one is open
+const char *dialog_path(void);                               // what was chosen, until the next dialog_open(). NULL when it was cancelled
 bool open_url(const char *url);

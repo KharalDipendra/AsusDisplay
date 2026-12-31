@@ -40,6 +40,7 @@ Node *ui_open(Box b);                                       // a box, open until
 Node *ui_current(void);
 void ui_reopen(Node *n);                                    // goes on inside a box that was left
 int ui_px(float points);                                    // whole pixels
+int ui_border_px(const Box *b);                             // how thick its border is; one that is there never vanishes
 float ui_scale(void);
 
 void layout_tree(Node *root, int width, int height);
@@ -97,10 +98,10 @@ bool input_acted(void);                                     // marks the frame; 
 
 ScrollArea *scroll_area(u32 id);                            // made when needed
 u32 scroll_bar_id(u32 scroll);
+void scroll_to(ScrollArea *s, float offset);                // or as far as the content goes
 Rect scroll_thumb(Rect area, const ScrollArea *s);          // where the bar's handle is; empty when all fits
 
 extern u32 open_menu;                                       // id of the open dropdown, or 0
-extern int menu_cursor;                                     // its highlighted option
 
 // ---------------------------------------------------------------- the window itself
 

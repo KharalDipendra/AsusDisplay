@@ -479,8 +479,6 @@ static void test_idle(void) {
     ui_repaint();
     run();
     CHECK(painted == 1);
-    ui_wake_after(1000);
-    CHECK(ui_timeout() > 900 && ui_timeout() <= 1000);
 }
 
 // Anything may happen in any order.

@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 enum { SHM_QUERY_VERSION = 0, SHM_ATTACH = 1, SHM_DETACH = 2, SHM_PUT_IMAGE = 3, SHM_ATTACH_FD = 6 };
-enum { Z_PIXMAP = 2, GRAIN = 64 };
+enum { GRAIN = 64 };
 
 static bool share_file(Picture *p) {
     X11 *x = &desktop.x;
@@ -99,7 +99,7 @@ static void put_rect(const Picture *p, u32 window, u32 gc, int depth, Rect r) {
         rows = MIN(most, r.y + r.h - y);
         const u32 *from = p->pixels + (size_t)y * (size_t)p->stride + r.x;
         for (int i = 0; copy && i < rows; i++) memcpy(copy + (size_t)i * row, from + (size_t)i * (size_t)p->stride, row);
-        x11_send(x, X_PUT_IMAGE, Z_PIXMAP, X11_WORDS(window, gc, x11_pair(r.w, rows), x11_pair(r.x, y), (u32)depth << 8),
+        x11_send(x, X_PUT_IMAGE, X_Z_PIXMAP, X11_WORDS(window, gc, x11_pair(r.w, rows), x11_pair(r.x, y), (u32)depth << 8),
                  copy ? (const void *)copy : from, row * (size_t)rows);
     }
     free(copy);
@@ -122,7 +122,7 @@ void picture_present(Picture *p, u32 window, u32 gc, int depth, const Rect *chan
         }
         u32 at = x11_pair(left, top);
         x11_call(x, desktop.shm.major, SHM_PUT_IMAGE, window, gc, x11_pair(p->stride, p->height), at, x11_pair(right - left, bottom - top), at,
-                 (u32)depth | Z_PIXMAP << 8, p->segment, 0);
+                 (u32)depth | X_Z_PIXMAP << 8, p->segment, 0);
     }
     if (p->segment) p->last_present = x11_ping(x);                    // its answer means that the server has read the pixels
     x11_flush(x);

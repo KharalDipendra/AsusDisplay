@@ -33,8 +33,7 @@ const char *install_id(InstallKind k) { return INSTALLS[k].id; }
 static InstallKind detect_install_kind(Arena *a) {
     const char *exe = exe_path(a);
     if (!exe) return INSTALL_WINDOWS_PORTABLE;
-    char *folder = str_dupn(a, exe, (size_t)(path_name(exe) - exe));
-    return path_is_file(path_join(a, folder, "unins000.exe")) ? INSTALL_WINDOWS_SETUP : INSTALL_WINDOWS_PORTABLE;
+    return path_is_file(path_join(a, path_folder(a, exe), "unins000.exe")) ? INSTALL_WINDOWS_SETUP : INSTALL_WINDOWS_PORTABLE;
 }
 #else
 static InstallKind detect_install_kind(Arena *a) {
@@ -318,9 +317,8 @@ static void hash_chunk(void *hash, const u8 *data, size_t len) { sha256_add(hash
 static bool download_verified(const UpdateInfo *u, const char *dest, const char *expected, Err *err) {
     Sha256 hash;
     char actual[65];
-    u64 size;
     sha256_init(&hash);
-    if (!http_download(u->asset_url, dest, DOWNLOAD_TIMEOUT_S, hash_chunk, &hash, &size, err)) return false;
+    if (!http_download(u->asset_url, dest, DOWNLOAD_TIMEOUT_S, hash_chunk, &hash, err)) return false;
     sha256_hex(&hash, actual);
     return str_eq(actual, expected) || fail(err, "SHA-256 verification failed for %s: expected %s, got %s", u->asset_name, expected, actual);
 }

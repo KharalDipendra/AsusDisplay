@@ -1,6 +1,6 @@
 // The pages made of a monitor's own settings. The catalog says which there are; a row shows whichever control suits the kind of setting.
-#include <stdlib.h>
 #include "pages.h"
+#include <stdlib.h>
 
 enum { SEGMENTS_MAX = 4, SEGMENTS_TEXT_MAX = 28 };          // more choices than fit side by side go in a menu
 
@@ -41,7 +41,7 @@ static void arrows(App *a, const FeatureState *f) {
 }
 
 static void choice_control(App *a, const FeatureState *f, const Choice *const *choices, size_t count) {
-    Option options[128];
+    Option options[MAX_CHOICES];
     size_t text = 0;
     for (size_t i = 0; i < count; i++) {
         options[i] = (Option){choices[i]->name, choices[i]->label};
@@ -63,7 +63,7 @@ static const char *readout(const FeatureState *f) {
 static void feature_control(App *a, const FeatureState *f) {
     const char *key = f->def.key;
     bool locked = feature_locked(f);
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t count = feature_choices(f, choices);
     if (f->def.force && f->def.kind == KIND_TOGGLE) {
         const char *label = ui_fmt("Run %s…", str_eq(key, "pixel-cleaning") ? "Pixel Cleaning" : f->def.label);
@@ -172,10 +172,13 @@ static bool is_quick(const FeatureState *f) {
     return false;
 }
 
+// The settings about HDR have a card of their own.
+static bool is_tuning(const FeatureState *f) { return !is_quick(f) && !str_eq(f->def.group, "HDR"); }
+
 static void hdr_mode_row(App *a, const FeatureState *f) {
-    const Choice *choices[128];
+    const Choice *choices[MAX_CHOICES];
     size_t all = feature_choices(f, choices), count = 0;
-    Option options[128];
+    Option options[MAX_CHOICES];
     for (size_t i = 0; i < all; i++) {
         if (choices[i]->raw != 0 && !str_eq(choices[i]->name, "off")) options[count++] = (Option){choices[i]->name, choices[i]->label};
     }
@@ -211,12 +214,9 @@ static void compare_card(App *a) {
     if (ui_button_row("compare-toggle", "Before / After Compare",
                       hint("Temporarily preview your saved baseline, or flip back to compare with your recent edits."),
                       comparing ? "Restore Edited" : "Preview Saved", comparing ? BUTTON_PRIMARY : BUTTON_NORMAL, false)) app_compare(a, !comparing);
-    if (same > 1 && ui_switch_row("mode-sync", "Same-model Mode Sync",
-                                  hint("Replicates Picture/Color changes and Reset across connected monitors of the same model."),
-                                  a->settings.mode_sync, false)) {
-        a->settings.mode_sync = !a->settings.mode_sync;
-        app_settings_changed(a);
-    }
+    if (same > 1 && ui_flip_row("mode-sync", "Same-model Mode Sync",
+                                hint("Replicates Picture/Color changes and Reset across connected monitors of the same model."),
+                                &a->settings.mode_sync, false)) app_settings_changed(a);
     ui_end();
 }
 
@@ -224,19 +224,20 @@ static void picture_cards(App *a) {
     FeatureList list = features_on(a, PAGE_PICTURE);
     size_t quick = 0, tuning = 0;
     for (size_t i = 0; i < list.count; i++) {
-        if (is_quick(list.at[i])) quick++;
-        else if (!str_eq(list.at[i]->def.group, "HDR")) tuning++;
+        quick += is_quick(list.at[i]);
+        tuning += is_tuning(list.at[i]);
     }
     if (quick) {
         ui_card("Quick Picture");
-        for (size_t i = 0; i < COUNT(quick_keys); i++) if (named(&list, quick_keys[i])) feature_row(a, named(&list, quick_keys[i]));
+        for (size_t i = 0; i < COUNT(quick_keys); i++) {
+            const FeatureState *f = named(&list, quick_keys[i]);
+            if (f) feature_row(a, f);
+        }
         ui_end();
     }
     if (tuning) {
         ui_card("Image Tuning");
-        for (size_t i = 0; i < list.count; i++) {
-            if (!is_quick(list.at[i]) && !str_eq(list.at[i]->def.group, "HDR")) feature_row(a, list.at[i]);
-        }
+        for (size_t i = 0; i < list.count; i++) if (is_tuning(list.at[i])) feature_row(a, list.at[i]);
         ui_end();
     }
     hdr_card(a, &list);
@@ -256,10 +257,7 @@ static void oled_cards(App *a) {
     const FeatureState *usage = app_feature(a, "usage-hours");
     ui_card("Panel Usage & Target Mode");
     if (feature_usable(usage)) ui_value_row("Panel usage time", hint("Reported directly by the monitor."), usage->text, palette->text);
-    if (ui_switch_row("oled-target-mode", "OLED Target Mode", hint(about), a->settings.target_mode, !can_dim)) {
-        a->settings.target_mode = !a->settings.target_mode;
-        app_settings_changed(a);
-    }
+    if (ui_flip_row("oled-target-mode", "OLED Target Mode", hint(about), &a->settings.target_mode, !can_dim)) app_settings_changed(a);
     ui_end();
 
     FeatureList list = features_on(a, PAGE_OLED);
@@ -333,7 +331,8 @@ static void device_card(App *a) {
     ui_row("Monitor Firmware Update", hint(firmware_text(m->firmware)));
     ui_hbox(6);
     if (ui_button("fw-check", "Check Update", BUTTON_PRIMARY, false)) app_check_firmware(a);
-    if (m->firmware && m->firmware->url && ui_button("fw-dl", "Download ZIP…", BUTTON_NORMAL, false)) files_ask(FILES_FIRMWARE_FOLDER, NULL);
+    if (m->firmware && m->firmware->url && ui_button("fw-dl", "Download ZIP…", BUTTON_NORMAL, false))
+        files_ask(FILES_FIRMWARE_FOLDER, m->firmware->url, NULL);
     ui_end();
     ui_end();
     ui_end();
@@ -346,11 +345,8 @@ static void os_card(App *a) {
     int angle = ui_segmented_row("os-rotate", "Display Orientation", hint("Manually rotate the active monitor via OS display settings."),
                                  angles, COUNT(angles), os ? ui_fmt("%u", os->orientation) : NULL, false);
     if (angle >= 0) app_os_rotate(a, (u16)atoi(angles[angle].value));
-    if (ui_switch_row("sys-auto-rotate", "Auto-Rotate", hint("Automatically rotates when pivoting supported ProArt or ZenScreen monitors."),
-                      a->settings.auto_rotate, false)) {
-        a->settings.auto_rotate = !a->settings.auto_rotate;
-        app_settings_changed(a);
-    }
+    if (ui_flip_row("sys-auto-rotate", "Auto-Rotate", hint("Automatically rotates when pivoting supported ProArt or ZenScreen monitors."),
+                    &a->settings.auto_rotate, false)) app_settings_changed(a);
 #ifdef _WIN32
     if (ui_switch_row("os-taskbar-hide", "Windows Taskbar Auto-Hide", hint("Reduces static taskbar burn-in risk on OLED monitors."),
                       a->taskbar_autohide, false)) app_os_taskbar_autohide(a, !a->taskbar_autohide);
