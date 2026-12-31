@@ -23,6 +23,7 @@ TESTS   := $(wildcard tests/*.c)
 
 ifeq ($(OS),windows)
   CC       := x86_64-w64-mingw32-gcc
+  AR       := x86_64-w64-mingw32-ar
   WINDRES  := x86_64-w64-mingw32-windres
   EXE      := .exe
   OTHER    := linux
@@ -49,9 +50,15 @@ objects = $(patsubst %.c,$(BUILD)/%.o,$(call only,$1))
 LIB_OBJ := $(call objects,$(CORE))
 CLI_OBJ := $(call objects,$(CLI))
 GUI_OBJ := $(call objects,$(GUI))
+# An archive, so a program links only what it uses and a test can bring its own version of a module.
+LIBRARY := $(BUILD)/libasusdisplay.a
 PROGRAMS := $(if $(CLI),$(BUILD)/asusdisplay$(EXE)) $(if $(GUI),$(BUILD)/asusdisplay-gui$(EXE))
 
-all: $(LIB_OBJ) $(PROGRAMS)
+all: $(LIBRARY) $(PROGRAMS)
+
+$(LIBRARY): $(LIB_OBJ)
+	@rm -f $@
+	$(AR) rcs $@ $^
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -61,15 +68,15 @@ $(BUILD)/packaging/windows/app.res: packaging/windows/app.rc
 	@mkdir -p $(@D)
 	$(WINDRES) -O coff $< $@
 
-$(BUILD)/asusdisplay$(EXE): $(LIB_OBJ) $(CLI_OBJ) $(RESOURCE)
+$(BUILD)/asusdisplay$(EXE): $(CLI_OBJ) $(RESOURCE) $(LIBRARY)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
-$(BUILD)/asusdisplay-gui$(EXE): $(LIB_OBJ) $(GUI_OBJ) $(RESOURCE)
+$(BUILD)/asusdisplay-gui$(EXE): $(GUI_OBJ) $(RESOURCE) $(LIBRARY)
 	$(CC) $(LDFLAGS) $^ $(LIBS) $(GUI_LINK) -o $@
 
 # Every tests/NAME.c is a program of its own that exits 0 when it passes.
 TEST_BIN := $(patsubst tests/%.c,$(BUILD)/tests/%$(EXE),$(call only,$(TESTS)))
-$(BUILD)/tests/%$(EXE): $(BUILD)/tests/%.o $(LIB_OBJ)
+$(BUILD)/tests/%$(EXE): $(BUILD)/tests/%.o $(LIBRARY)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
 check: $(TEST_BIN) $(PROGRAMS)
