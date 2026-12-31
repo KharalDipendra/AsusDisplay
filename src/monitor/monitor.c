@@ -114,17 +114,17 @@ void monitor_pause(const Monitor *m, u32 ms) {
     if (!m->skip_sleeps) sleep_ms(ms);
 }
 bool monitor_known(const Monitor *m, u8 code) {
-    return codes_have(m->known, code);
+    return codes_have(&m->known, code);
 }
 bool monitor_known_as(const Monitor *m, u8 code, u16 value) {
     return monitor_known(m, code) && m->shadow[code].current == value;
 }
 static void remember(Monitor *m, u8 code, Vcp v) {
     m->shadow[code] = v;
-    codes_add(m->known, code);
+    codes_add(&m->known, code);
 }
 static void forget(Monitor *m, u8 code) {
-    codes_drop(m->known, code);
+    codes_drop(&m->known, code);
 }
 
 bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err) {
@@ -157,7 +157,7 @@ bool monitor_set(Monitor *m, u8 code, u16 value, Err *err) {
     bool is_mode = code == VCP_MODE || is_proart_preset(m, code);
     // On the old layout the code of Reset Mode is the crosshair.
     if (is_mode || is_factory_reset(code) || (code == VCP_RESET_MODE && !monitor_old_layout(m))) {
-        memset(m->known, 0, sizeof m->known);
+        m->known = (CodeSet){0};
         bool is_group = is_proart_preset(m, code) && !(value & 0xFF) && is_hlg_preset(value | 0xFF);
         if (is_mode && !is_group) remember(m, code, now);
         return true;

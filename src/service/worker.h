@@ -11,6 +11,7 @@
 #pragma once
 #include "base/json.h"
 #include "app/app.h"
+#include "system/idle.h"
 
 // ---- commands
 
@@ -255,6 +256,7 @@ typedef struct {
     u16 last_pip_mode;
     int osd_open_on; // monitor whose menu the shortcut opened; -1 = none
     bool idle_dimmed;
+    IdleWatch *idle;
 
     Arena os_arena;
     OsDisplay *displays;
@@ -360,11 +362,6 @@ void daemon_start(void);
 void daemon_stop(void);
 
 // ---- helpers with one version per system
-
-bool autostart_enabled(void);
-bool autostart_set(bool on, Err *err);
-bool idle_time_ms(u64 *out); // since the last key press or mouse move; false if unknown
-void idle_end(void);         // closes what idle_time_ms() keeps open. Both: worker thread only
 
 void gamepad_enable(bool on); // off also waits for its thread to end
 

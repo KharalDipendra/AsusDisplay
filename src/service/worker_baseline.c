@@ -1,7 +1,8 @@
 // The settings that Revert goes back to and Compare shows, profiles, and the commands for one
 // monitor.
-#include "base/arena.h"
 #include "base/error.h"
+#include "base/text.h"
+#include "monitor/firmware_version.h"
 #include "remote/report.h"
 #include "worker_parts.h"
 #include <stdio.h>
@@ -149,14 +150,15 @@ bool worker_osd_key(Worker *w, size_t index, u16 op) {
 static void check_firmware(Worker *w, size_t index) {
     Monitor *m = worker_monitor(w, index);
     if (!m) return;
-    WorkerEvent e = monitor_event(WE_FIRMWARE, index);
-    FirmwareCheck *check = e.data = NEW(&e.arena, FirmwareCheck);
+    Firmware installed;
     Err err;
-    if (!firmware_check(&e.arena, m, check, &err)) {
-        arena_release(&e.arena);
+    if (!monitor_firmware_versions(m, &installed.version, &installed.mcu, &err)) {
         worker_message(w, true, "Firmware check failed: %s", err.msg);
         return;
     }
+    WorkerEvent e = monitor_event(WE_FIRMWARE, index);
+    FirmwareCheck *check = e.data = NEW(&e.arena, FirmwareCheck);
+    *check = firmware_check(&e.arena, str_dup(&e.arena, m->model), installed);
     if (check->up_to_date)
         worker_message(w, false, "%s firmware is up to date", check->model);
     else

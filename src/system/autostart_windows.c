@@ -1,9 +1,7 @@
-// Starts the app at login with a value in the user's Run key.
+#include "autostart.h"
 #include "base/environment.h"
-#include "base/error.h"
 #include "base/text.h"
 #include "base/utf16.h"
-#include "service/worker.h"
 #include <windows.h>
 
 static const wchar_t RUN_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";

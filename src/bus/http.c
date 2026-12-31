@@ -1,11 +1,13 @@
-#include "http_parts.h"
+#include "http_request.h"
 #include "base/file.h"
+#include "base/sha256.h"
 #include "base/text.h"
 #include "base/utf8.h"
 #include <string.h>
 
 // ---- addresses
 
+// The control characters and everything Unicode calls white space.
 static bool is_control_or_space(u32 c) {
     return c <= 0x20 || (c >= 0x7F && c <= 0xA0) || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
            || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
@@ -76,13 +78,15 @@ bool url_parse(Arena *a, const char *text, Url *out, Err *err) {
 
 // ---- headers
 
+static bool is_header_name(const char *name) {
+    for (const char *c = name; *c; c++)
+        if ((u8)*c <= 0x20 || *c == 0x7F || *c == ':') return false;
+    return *name;
+}
 // A line break in a name or value would let its text add headers of its own.
 bool http_headers_valid(const HttpHeader *headers, size_t count, Err *err) {
     for (const HttpHeader *h = headers; h < headers + count; h++) {
-        bool ok = *h->name;
-        for (const char *c = h->name; *c; c++)
-            if ((u8)*c <= 0x20 || *c == 0x7F || *c == ':') ok = false;
-        if (!ok) return fail(err, "invalid HTTP header name: \"%s\"", h->name);
+        if (!is_header_name(h->name)) return fail(err, "invalid HTTP header name: \"%s\"", h->name);
         if (strpbrk(h->value, "\r\n"))
             return fail(err, "invalid HTTP header value for %s", h->name);
     }
@@ -100,13 +104,15 @@ static bool is_success(int status) {
     return status >= 200 && status < 300;
 }
 
+// The body itself, or NULL if it is not UTF-8.
 static char *checked_text(Bytes body, Err *err) {
     const char *text = (const char *)body.ptr, *end = text + body.len, *p = text;
     while (p < end) {
         const char *at = p;
         u32 c = utf8_next(&p);
-        if (!c) p++;                              // utf8_next stays on a NUL
-        if (c != 0xFFFD || p - at != 1) continue; // a real U+FFFD takes three bytes
+        if (!c) p++; // utf8_next stays on a NUL
+        // Damaged bytes also read as U+FFFD, but one at a time; the real one takes three bytes.
+        if (c != 0xFFFD || p - at != 1) continue;
         fail(err, "invalid UTF-8 response: invalid utf-8 sequence from index %td", at - text);
         return NULL;
     }
@@ -115,29 +121,29 @@ static char *checked_text(Bytes body, Err *err) {
 
 bool http_exists(const char *url, u32 timeout_s) {
     Arena a = {0};
-    HttpRequest r = {.method = "HEAD", .text = url, .timeout_s = timeout_s};
-    int status;
-    Bytes body;
-    bool found = prepare(&a, &r, NULL) && http_send(&a, &r, &status, &body, NULL) && status == 200;
+    HttpRequest r = {.method = HTTP_HEAD, .text = url, .timeout_s = timeout_s};
+    HttpAnswer answer;
+    bool found = prepare(&a, &r, NULL) && http_send(&a, &r, &answer, NULL) && answer.status == 200;
     arena_release(&a);
     return found;
 }
 
 char *http_get(Arena *a, const char *url, const HttpHeader *headers, size_t count, u32 timeout_s,
                Err *err) {
-    HttpRequest r = {.method = "GET",
-                     .text = url,
-                     .headers = headers,
-                     .header_count = count,
-                     .timeout_s = timeout_s};
-    int status;
-    Bytes body;
-    if (!prepare(a, &r, err) || !http_send(a, &r, &status, &body, err)) return NULL;
-    if (!is_success(status)) {
-        fail(err, "HTTP %d for %s", status, url);
+    HttpRequest r = {
+        .method = HTTP_GET,
+        .text = url,
+        .headers = headers,
+        .header_count = count,
+        .timeout_s = timeout_s,
+    };
+    HttpAnswer answer;
+    if (!prepare(a, &r, err) || !http_send(a, &r, &answer, err)) return NULL;
+    if (!is_success(answer.status)) {
+        fail(err, "HTTP %d for %s", answer.status, url);
         return NULL;
     }
-    return checked_text(body, err);
+    return checked_text(answer.body, err);
 }
 
 char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers,
@@ -146,20 +152,22 @@ char *http_post_json(Arena *a, const char *url, const char *body, const HttpHead
     all[0] = (HttpHeader){"Content-Type", "application/json"};
     for (size_t i = 0; i < count; i++)
         all[i + 1] = headers[i];
-    HttpRequest r = {.method = "POST",
-                     .text = url,
-                     .headers = all,
-                     .header_count = count + 1,
-                     .body = body,
-                     .timeout_s = timeout_s};
-    int status;
-    Bytes reply;
-    if (!prepare(a, &r, err) || !http_send(a, &r, &status, &reply, err)) return NULL;
-    if (!is_success(status)) {
-        fail(err, "HTTP %d: %s", status, str_trim(a, utf8_clean(a, reply.ptr, reply.len)));
+    HttpRequest r = {
+        .method = HTTP_POST,
+        .text = url,
+        .headers = all,
+        .header_count = count + 1,
+        .body = body,
+        .timeout_s = timeout_s,
+    };
+    HttpAnswer answer;
+    if (!prepare(a, &r, err) || !http_send(a, &r, &answer, err)) return NULL;
+    if (!is_success(answer.status)) { // the body says why
+        const char *reason = str_trim(a, utf8_clean(a, answer.body.ptr, answer.body.len));
+        fail(err, "HTTP %d: %s", answer.status, reason);
         return NULL;
     }
-    return checked_text(reply, err);
+    return checked_text(answer.body, err);
 }
 
 static bool make_parent(Arena *a, const char *file, Err *err) {
@@ -167,12 +175,11 @@ static bool make_parent(Arena *a, const char *file, Err *err) {
     return !*folder || make_dirs(folder, err);
 }
 
-bool http_download(const char *url, const char *dest, u32 timeout_s, ChunkFn on_chunk, void *ctx,
-                   Err *err) {
+bool http_download(const char *url, const char *dest, u32 timeout_s, Sha256 *hash, Err *err) {
     Arena a = {0};
-    HttpRequest r = {.method = "GET", .text = url, .timeout_s = timeout_s};
+    HttpRequest r = {.method = HTTP_GET, .text = url, .timeout_s = timeout_s};
     bool ready = prepare(&a, &r, err) && make_parent(&a, dest, err);
-    bool ok = ready && http_save(&r, dest, on_chunk, ctx, err);
+    bool ok = ready && http_save(&r, dest, hash, err);
     if (ready && !ok) remove_file(dest); // half a file must not pass for a whole one
     arena_release(&a);
     return ok;

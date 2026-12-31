@@ -1,9 +1,8 @@
-// Starts the app at login with an entry in ~/.config/autostart.
+#include "autostart.h"
 #include "base/buf.h"
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/text.h"
-#include "service/worker.h"
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
@@ -26,12 +25,9 @@ static char *escape_exec(Arena *a, const char *path) {
     Buf out = {.arena = a};
     buf_putc(&out, '"');
     for (const char *c = text; *c; c++) {
-        if (*c == '\\')
-            buf_puts(
-                &out,
-                "\\\\\\"); // four in all: the file format halves them, and then the quoting does
-        else if (strchr("\"$`", *c))
-            buf_putc(&out, '\\');
+        // A backslash becomes four: the file format halves them, and then the quoting does.
+        if (*c == '\\') buf_puts(&out, "\\\\\\");
+        if (strchr("\"$`", *c)) buf_putc(&out, '\\');
         buf_putc(&out, *c);
     }
     buf_putc(&out, '"');
@@ -61,23 +57,25 @@ static bool remove_entry(const char *path, Err *err) {
     return fail(err, "failed to remove autostart entry: %s (os error %d)", strerror(errno), errno);
 }
 
-static bool write_entry(Arena *t, const char *path, Err *err) {
-    const char *program = env_get(
-        t, "APPIMAGE"); // inside an AppImage, our own path is gone after we end
-    if (!program) program = exe_path(t);
+static bool write_entry(Arena *a, const char *path, Err *err) {
+    // Inside an AppImage, our own path is gone after we end.
+    const char *program = env_get(a, "APPIMAGE");
+    if (!program) program = exe_path(a);
     if (str_empty(program)) return fail(err, "failed to locate executable");
-    if (!make_dirs(autostart_folder(t), err))
+    if (!make_dirs(autostart_folder(a), err))
         return fail_context(err, "failed to create autostart dir");
-    char *text = str_fmt(t, ENTRY, escape_exec(t, program));
+    char *text = str_fmt(a, ENTRY, escape_exec(a, program));
     return write_text(path, text, err) || fail_context(err, "failed to write autostart entry");
 }
 
+static bool change_entry(Arena *a, bool on, Err *err) {
+    char *path = entry_path(a);
+    if (!path) return fail(err, "HOME is not set");
+    return on ? write_entry(a, path, err) : remove_entry(path, err);
+}
 bool autostart_set(bool on, Err *err) {
     Arena t = {0};
-    char *path = entry_path(&t);
-    bool ok = !path ? fail(err, "HOME is not set")
-              : on  ? write_entry(&t, path, err)
-                    : remove_entry(path, err);
+    bool ok = change_entry(&t, on, err);
     arena_release(&t);
     return ok;
 }

@@ -1,5 +1,6 @@
 // The pages made of a monitor's own settings. The catalog says which there are; a row shows
 // whichever control suits the kind of setting.
+#include "monitor/firmware_version.h"
 #include "pages.h"
 #include "base/text.h"
 #include <stdlib.h>
@@ -374,10 +375,10 @@ static void remote_card(App *a, const FeatureState *osd) {
 
 static const char *firmware_text(const FirmwareCheck *c) {
     if (!c) return "Checks public ASUS CDN for newer scalar/MCU firmware.";
-    if (!c->up_to_date) return ui_fmt("Update available: MCM%u", c->has_latest ? c->latest : 0);
-    char now[12] = "?";
-    if (c->has_current) firmware_label(c->current, now);
-    return ui_fmt("Up to date (%s)", now);
+    if (!c->up_to_date) return ui_fmt("Update available: MCM%u", c->newest.version);
+    char installed[12];
+    firmware_label(c->installed.version, installed);
+    return ui_fmt("Up to date (%s)", installed);
 }
 
 static void device_card(App *a) {

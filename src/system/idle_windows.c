@@ -1,12 +1,20 @@
-#include "base/types.h"
-#include "service/worker.h"
+#include "idle.h"
 #include <windows.h>
 
-bool idle_time_ms(u64 *out) {
+// Windows answers without anything to keep open.
+struct IdleWatch {
+    char nothing;
+};
+
+IdleWatch *idle_watch_start(Arena *a) {
+    return NEW(a, IdleWatch);
+}
+void idle_watch_stop(UNUSED IdleWatch *watch) {}
+
+bool idle_time_ms(UNUSED IdleWatch *watch, u64 *out) {
     LASTINPUTINFO last = {.cbSize = sizeof last};
     if (!GetLastInputInfo(&last)) return false;
-    *out = GetTickCount()
-           - last.dwTime; // both wrap around after 49 days, and so does the difference
+    // Both times wrap around after 49 days, and so does the difference.
+    *out = GetTickCount() - last.dwTime;
     return true;
 }
-void idle_end(void) {}

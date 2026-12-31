@@ -1,4 +1,4 @@
-// Linux half of appsync.h: /proc, the window manager and .desktop files.
+// Running programs from /proc and the window manager, installed ones from .desktop files.
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/json.h"
@@ -6,7 +6,8 @@
 #include "base/process.h"
 #include "base/text.h"
 #include "base/utf8.h"
-#include "programs.h"
+#include "desktop_entry.h"
+#include "program_list.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -19,27 +20,30 @@ static bool is_utf8(const char *s) {
     return utf8_valid(&(Bytes){(u8 *)s, strlen(s)});
 }
 
+// Longer than any program name or rewritten title seen in practice.
 typedef struct {
     char text[32 * 1024];
-} ProcText; // longer than any program name or rewritten title seen in practice
+} ProcText;
 
-// Reads /proc/<pid>/<file> as text. False if the process is gone, is not ours to look at, or the
-// text is not UTF-8.
-static bool read_proc(const char *pid, const char *file, bool is_link, ProcText *out) {
+static bool finish_text(ProcText *out, ssize_t len) {
+    if (len <= 0) return false;
+    out->text[len] = 0;
+    return is_utf8(out->text);
+}
+// These return false if the process is gone, is not ours to look at, or the text is not UTF-8.
+static bool read_proc_file(const char *pid, const char *file, ProcText *out) {
     char path[64];
     snprintf(path, sizeof path, "/proc/%s/%s", pid, file);
-    ssize_t n = -1;
-    if (is_link) {
-        n = readlink(path, out->text, sizeof out->text - 1);
-    } else {
-        int fd = open(path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return false;
-        n = read(fd, out->text, sizeof out->text - 1);
-        close(fd);
-    }
-    if (n <= 0) return false;
-    out->text[n] = 0;
-    return is_utf8(out->text);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t len = read(fd, out->text, sizeof out->text - 1);
+    close(fd);
+    return finish_text(out, len);
+}
+static bool read_proc_link(const char *pid, const char *link, ProcText *out) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%s/%s", pid, link);
+    return finish_text(out, readlink(path, out->text, sizeof out->text - 1));
 }
 
 static void add_program(NameSet *set, const char *command) {
@@ -49,33 +53,36 @@ static void add_program(NameSet *set, const char *command) {
 
 // A process is listed under its short name, its executable and the name it was started with, since
 // they often differ (scripts, wrappers, Wine).
+static void add_process(NameSet *set, const char *pid) {
+    Arena *a = set->names.arena;
+    ProcText text;
+    if (read_proc_file(pid, "comm", &text)) name_set_add(set, str_lower(a, str_trim(a, text.text)));
+    if (read_proc_link(pid, "exe", &text)) add_program(set, path_name(text.text));
+    // Up to the first NUL: argv[0].
+    if (read_proc_file(pid, "cmdline", &text)) add_program(set, text.text);
+}
 static StrList running_processes(Arena *a) {
     NameSet set = {.names = {.arena = a}};
     DIR *proc = opendir("/proc");
     if (!proc) return set.names;
-    ProcText text;
-    for (struct dirent *e; (e = readdir(proc));) {
-        const char *pid = e->d_name;
-        if (!is_digit((u8)*pid)) continue;
-        if (read_proc(pid, "comm", false, &text))
-            name_set_add(&set, str_lower(a, str_trim(a, text.text)));
-        if (read_proc(pid, "exe", true, &text)) add_program(&set, path_name(text.text));
-        if (read_proc(pid, "cmdline", false, &text))
-            add_program(&set, text.text); // up to the first NUL: argv[0]
-    }
+    for (struct dirent *e; (e = readdir(proc));)
+        if (is_digit((u8)*e->d_name)) add_process(&set, e->d_name);
     closedir(proc);
     return set.names;
 }
 
+// ---- the window in front
+
 static const char *hyprland_window_class(Arena *a) {
-    const char *reply = run_command(a,
-                                    (const char *const[]){"hyprctl", "activewindow", "-j", NULL});
-    const char *class = reply ? json_str(json_get(json_parse(a, reply, NULL), "class"), "") : "";
+    const char *const COMMAND[] = {"hyprctl", "activewindow", "-j", NULL};
+    const char *reply = run_command(a, COMMAND);
+    if (!reply) return NULL;
+    const char *class = json_str(json_get(json_parse(a, reply, NULL), "class"), "");
     return *class ? str_lower(a, class) : NULL;
 }
 static const char *x11_window_program(Arena *a) {
-    const char *reply = run_command(
-        a, (const char *const[]){"xdotool", "getwindowfocus", "getwindowpid", NULL});
+    const char *const COMMAND[] = {"xdotool", "getwindowfocus", "getwindowpid", NULL};
+    const char *reply = run_command(a, COMMAND);
     i64 pid;
     if (!reply || !parse_number(reply, &pid) || pid < 0) return NULL;
     const char *comm = read_text(a, str_fmt(a, "/proc/%lld/comm", (long long)pid));

@@ -37,7 +37,7 @@ Every folder in `src` is a part with one job. A part may include headers only fr
 
 | Part | Its one job | May use |
 |---|---|---|
-| `base` | Memory, text, files, processes, threads, JSON. Knows nothing about monitors | nothing |
+| `base` | Memory, text, files, processes, threads, JSON, and on Windows the list of attached displays, which `bus` and `system` both need. Knows nothing about monitors | nothing |
 | `bus` | Bytes on wires: DDC/CI over I2C or dxva2, USB HID, HTTP. Knows no product | `base` |
 | `monitor` | What a monitor is, what its settings mean and how the hardware behaves. **The core** | `base` `bus` |
 | `gadgets` | The other ASUS hardware on the desk: light bar and ProArt dial | `base` `bus` |

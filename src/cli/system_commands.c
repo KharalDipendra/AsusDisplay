@@ -8,9 +8,11 @@
 #include "gadgets/dial.h"
 #include "gadgets/lightbar.h"
 #include "online/update.h"
+#include "saved/lightbar_presets.h"
 #include "saved/profiles.h"
+#include "system/displays.h"
 #include "system/icc.h"
-#include "system/os_controls.h"
+#include "system/theme.h"
 #include <string.h>
 
 // Prints `result` with --json, or else one line of text.

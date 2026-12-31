@@ -5,14 +5,19 @@
 #include "base/config.h"
 #include "base/environment.h"
 #include "base/file.h"
+#include "base/sha256.h"
 #include "base/text.h"
 #include "base/utf16.h"
 #include "bus/http.h"
 #include "gadgets/dial.h"
 #include "gadgets/lightbar.h"
 #include "monitor/battery_care.h"
+#include "monitor/dial_owner.h"
+#include "monitor/firmware_version.h"
 #include "online/color_report.h"
 #include "online/firmware.h"
+#include "saved/lightbar_presets.h"
+#include "saved/lightbar_rules.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -57,9 +62,6 @@ static struct {
     u8 question[3];     // light bar: the last query
     u8 mode, vibration; // dial: its settings
     u8 setting;         // dial: the one asked for
-    u8 input[4][8];     // dial: reports waiting
-    u8 input_len[4];
-    size_t input_count, input_next;
 } g_usb;
 
 size_t hid_find(const HidFilter *f, Hid *out, size_t max) {
@@ -141,23 +143,6 @@ bool hid_get_feature(Hid *h, u8 *report, size_t len, Err *err) {
     }
     return true;
 }
-int hid_read(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
-    (void)h;
-    (void)timeout_ms;
-    if (g_usb.broken) {
-        fail(err, "unplugged");
-        return -1;
-    }
-    if (g_usb.input_next == g_usb.input_count) {
-        fail(err, "timed out");
-        return 0;
-    }
-    size_t n = g_usb.input_len[g_usb.input_next];
-    CHECK(n <= len);
-    memcpy(buf, g_usb.input[g_usb.input_next++], n);
-    return (int)n;
-}
-
 // ---- stand-in: a monitor
 
 static struct {
@@ -211,12 +196,10 @@ bool http_exists(const char *url, u32 timeout_s) {
     atomic_fetch_sub(&g_asking, 1);
     return found;
 }
-bool http_download(const char *url, const char *dest, u32 timeout_s, ChunkFn on_chunk, void *ctx,
-                   Err *err) {
+bool http_download(const char *url, const char *dest, u32 timeout_s, Sha256 *hash, Err *err) {
     (void)url;
     (void)timeout_s;
-    (void)ctx;
-    CHECK(!on_chunk);
+    CHECK(!hash);
     return write_text(dest, "zip", err);
 }
 char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers,
@@ -408,19 +391,20 @@ static void test_dial_reports(void) {
     bool right = true;
     for (size_t t = 0; t < COUNT(TURNS); t++) {
         for (int buttons = 0; buttons < 65536; buttons++) {
-            u8 center = (u8)buttons, keys = (u8)(buttons >> 8), actions[DIAL_MAX_ACTIONS],
-               same[DIAL_MAX_ACTIONS];
+            u8 center = (u8)buttons, keys = (u8)(buttons >> 8);
+            DialAction actions[DIAL_MAX_ACTIONS], same[DIAL_MAX_ACTIONS];
             u8 report[] = {0x0B, center, (u8)TURNS[t], (u8)((u16)TURNS[t] >> 8), keys};
             size_t n = dial_parse_report(report, sizeof report, actions);
             right &= (int)n == bits_in(center & 0x1F) + (TURNS[t] != 0) + bits_in(keys & 0x1E);
             for (size_t i = 0; i < n; i++)
                 right &= KNOWN >> actions[i] & 1;
             right &= dial_parse_report(report + 1, 4, same) == n
-                     && !memcmp(actions, same, n); // some systems leave out the report number
+                     && !memcmp(actions, same,
+                                n * sizeof *same); // some systems leave out the report number
         }
     }
     CHECK(right);
-    u8 actions[DIAL_MAX_ACTIONS];
+    DialAction actions[DIAL_MAX_ACTIONS];
     for (size_t len = 0; len < 4; len++)
         CHECK(!dial_parse_report((const u8[]){0x0B, 0xFF, 0xFF, 0xFF}, len, actions));
 }
@@ -444,20 +428,9 @@ static void test_dial(Arena *a) {
     g_usb.mode = 9; // unknown modes show as the monitor's own menu
     CHECK(dial_info(&dial, &info, NULL) && info.mode == DIAL_OSD);
 
-    // Two actions in one report come out one by one. Nothing to read is not an error; a dial that
-    // is gone is.
-    memcpy(g_usb.input[0], (const u8[]){0x0B, 0x01, 0xFF, 0xFF, 0x00}, 5);
-    memcpy(g_usb.input[1], (const u8[]){0x0B, 0x00, 0x00, 0x00, 0x02}, 5);
-    g_usb.input_len[0] = g_usb.input_len[1] = 5;
-    g_usb.input_count = 2;
-    static const int WANTED[] = {6, 5, 8, -1, -1};
-    Err err = {{0}};
-    for (size_t i = 0; i < COUNT(WANTED); i++)
-        CHECK(dial_read_action(&dial, 0, &err) == WANTED[i]);
-    CHECK(!*err.msg);
     g_usb.broken = true;
-    CHECK(dial_read_action(&dial, 0, &err) == -1 && str_eq(err.msg, "unplugged")
-          && !dial_info(&dial, &info, &err));
+    Err err;
+    CHECK(!dial_info(&dial, &info, &err) && str_eq(err.msg, "not the dial"));
     g_usb.broken = false;
 
     static const struct {
@@ -469,7 +442,10 @@ static void test_dial(Arena *a) {
         CHECK(dial_mode_parse(WORDS[i].text, &m) == (WORDS[i].mode != 0)
               && (int)m == WORDS[i].mode);
     }
+}
 
+// The dial of a monitor is handed over only when the monitor offers that and has not done it yet.
+static void test_dial_owner(void) {
     Monitor m = {0};
     static const struct {
         Vcp owner;
@@ -478,11 +454,30 @@ static void test_dial(Arena *a) {
     for (size_t i = 0; i < COUNT(OWNERS); i++) {
         g_monitor.owner = OWNERS[i].owner;
         g_monitor.owner_writes = 0;
-        CHECK(dial_claim(&m) && g_monitor.owner_writes == OWNERS[i].writes);
+        CHECK(monitor_claim_dial(&m) && g_monitor.owner_writes == OWNERS[i].writes);
     }
     g_monitor.dead = true;
-    CHECK(!dial_claim(&m));
+    CHECK(!monitor_claim_dial(&m));
     g_monitor.dead = false;
+}
+
+static void test_dial_actions(void) {
+    static const struct {
+        u8 report[5];
+        DialAction actions[3];
+        size_t count;
+    } CASES[] = {
+        {{0x0B, 0x01, 0xFF, 0xFF, 0x00}, {DIAL_ENTER, DIAL_LEFT}, 2},
+        {{0x0B, 0x00, 0x01, 0x00, 0x00}, {DIAL_RIGHT}, 1},
+        {{0x0B, 0x00, 0x00, 0x00, 0x02}, {DIAL_INPUT}, 1},
+        {{0x0B, 0x00, 0x00, 0x00, 0x00}, {0}, 0},
+    };
+    for (size_t i = 0; i < COUNT(CASES); i++) {
+        DialAction actions[DIAL_MAX_ACTIONS];
+        CHECK(dial_parse_report(CASES[i].report, 5, actions) == CASES[i].count);
+        for (size_t k = 0; k < CASES[i].count; k++)
+            CHECK(actions[k] == CASES[i].actions[k]);
+    }
 }
 
 // ---- ZenScreen
@@ -573,64 +568,94 @@ static void test_zenscreen_file(Arena *a) {
 
 // ---- firmware
 
+static bool is_newer(Firmware a, Firmware b) {
+    return a.version != b.version ? a.version > b.version : a.mcu > b.mcu;
+}
+
 static void test_firmware_candidates(Arena *a) {
-    static const u16 VERSIONS[] = {0, 1, 99, 100, 101, 195, 199, 65520, 65535},
-                     MCUS[] = {0, 1, 300, 65530};
+    static const u16 VERSIONS[] = {0, 1, 99, 100, 101, 195, 199, 65520, 65535};
+    static const u16 MCUS[] = {0, 1, 300, 65530};
+    bool newer = true, ordered = true;
     for (size_t v = 0; v < COUNT(VERSIONS); v++) {
-        for (size_t m = 0; m <= COUNT(MCUS); m++) {
-            const u16 *mcu = m < COUNT(MCUS) ? &MCUS[m] : NULL;
-            u16 now = firmware_normalize(VERSIONS[v]);
+        for (size_t m = 0; m < COUNT(MCUS); m++) {
+            Firmware installed = {VERSIONS[v], MCUS[m]};
             size_t n;
-            FirmwareCandidate *c = firmware_candidates(a, "PA32UCXR", LINE_PROART, VERSIONS[v], mcu,
-                                                       &n);
+            FirmwareFile *files = firmware_candidates(a, "PA32UCXR", installed, &n);
+            if (installed.version < 100) installed.version += 100;
             for (size_t i = 0; i < n; i++) {
-                CHECK(c[i].version > now
-                      || (c[i].version == now && c[i].has_mcu
-                          && c[i].mcu > *mcu)); // never an older file
-                if (!i || c[i - 1].version > c[i].version) continue;
-                CHECK(c[i - 1].version == c[i].version
-                      && (!c[i].has_mcu || c[i - 1].mcu > c[i].mcu)); // newest first
+                newer &= is_newer(files[i].firmware, installed);
+                ordered &= !i || is_newer(files[i - 1].firmware, files[i].firmware);
             }
         }
     }
-    CHECK(firmware_normalize(5) == 105 && firmware_normalize(195) == 195);
+    CHECK(newer && ordered);
+    size_t n;
+    FirmwareFile *plain = firmware_candidates(a, "PA278QV", (Firmware){.version = 5}, &n);
+    CHECK(n == 10 && plain[0].firmware.version == 115 && plain[9].firmware.version == 106);
     CHECK_TEXT(
-        firmware_url(a, "ROG PG32", 105, NULL),
+        firmware_url(a, "ROG PG32", (Firmware){105, 0}),
         "https://dlcdnets.asus.com/pub/ASUS/LCD%20Monitors/ROG%20PG32/ASUS_ROG%20PG32_MCM105.zip");
     CHECK_TEXT(
-        firmware_url(a, "PA32UCXR", 105, &(u16){7}),
+        firmware_url(a, "PA32UCXR", (Firmware){105, 7}),
         "https://dlcdnets.asus.com/pub/ASUS/LCD%20Monitors/PA32UCXR/ASUS_PA32UCXR_MCM105.7.zip");
 }
 
 static void test_firmware_check(Arena *a) {
-    Monitor m = {.model = "PA32UCXR", .line = LINE_PROART, .is_self_calibrating = true};
-    g_monitor.firmware = 3;
-    g_monitor.mcu = 7;
-    FirmwareCheck c;
-    CHECK(firmware_check(a, &m, &c, NULL) && c.up_to_date && !c.url && c.current == 3
-          && atomic_load(&g_asked) == 240);
+    static const char MODEL[] = "PA32UCXR";
+    const Firmware installed = {3, 7};
+    FirmwareCheck c = firmware_check(a, MODEL, installed);
+    CHECK(c.up_to_date && !c.url && c.installed.version == 3 && atomic_load(&g_asked) == 240);
     CHECK(atomic_load(&g_asking_most) > 1 && atomic_load(&g_asking_most) <= 6);
     CHECK_TEXT(
-        json_text(a, firmware_json(a, &c), false),
+        json_text(a, firmware_json(a, &c, "MCE003"), false),
         "{\"model\":\"PA32UCXR\",\"current_fw\":3,\"current_fw_label\":\"MCE003\",\"current_mcu\":7,"
         "\"latest_fw\":null,\"latest_mcu\":null,"
         "\"download_url\":null,\"up_to_date\":true}");
     // The newest one wins, whichever answer comes first.
-    const char *online[] = {
-        firmware_url(a, m.model, 104, NULL), firmware_url(a, m.model, 106, &(u16){8}),
-        firmware_url(a, m.model, 106, NULL), firmware_url(a, m.model, 103, &(u16){9}), NULL};
+    const char *online[] = {firmware_url(a, MODEL, (Firmware){104, 0}),
+                            firmware_url(a, MODEL, (Firmware){106, 8}),
+                            firmware_url(a, MODEL, (Firmware){106, 0}),
+                            firmware_url(a, MODEL, (Firmware){103, 9}), NULL};
     g_online = online;
-    for (int i = 0; i < 20; i++)
-        CHECK(firmware_check(a, &m, &c, NULL) && c.latest == 106 && c.latest_mcu == 8
+    for (int i = 0; i < 20; i++) {
+        c = firmware_check(a, MODEL, installed);
+        CHECK(!c.up_to_date && c.newest.version == 106 && c.newest.mcu == 8
               && str_eq(c.url, online[1]));
-    m.is_self_calibrating = false; // no second controller, so only plain files count
-    CHECK(firmware_check(a, &m, &c, NULL) && c.latest == 106 && !c.has_latest_mcu
-          && !c.has_current_mcu && str_eq(c.url, online[2]));
+    }
+    // Without a second controller only plain files count.
+    c = firmware_check(a, MODEL, (Firmware){.version = 3});
+    CHECK(c.newest.version == 106 && !c.newest.mcu && str_eq(c.url, online[2]));
+    CHECK_TEXT(json_text(a, firmware_json(a, &c, "MCE003"), false),
+               str_fmt(a,
+                       "{\"model\":\"PA32UCXR\",\"current_fw\":3,\"current_fw_label\":\"MCE003\","
+                       "\"current_mcu\":null,\"latest_fw\":106,\"latest_mcu\":null,"
+                       "\"download_url\":\"%s\",\"up_to_date\":false}",
+                       online[2]));
+}
+
+static void test_firmware_versions(void) {
+    Monitor m = {.model = "PA32UCXR", .is_self_calibrating = true};
+    g_monitor.firmware = 3;
+    g_monitor.mcu = 7;
+    u16 version, mcu;
+    CHECK(monitor_firmware_versions(&m, &version, &mcu, NULL) && version == 3 && mcu == 7);
+    m.is_self_calibrating = false;
+    CHECK(monitor_firmware_versions(&m, &version, &mcu, NULL) && version == 3 && !mcu);
     g_monitor.dead = true;
     Err err;
-    CHECK(!firmware_check(a, &m, &c, &err)
+    CHECK(!monitor_firmware_versions(&m, &version, &mcu, &err)
           && str_eq(err.msg, "couldn't read firmware version from PA32UCXR"));
     g_monitor.dead = false;
+
+    static const struct {
+        u16 version;
+        const char *label;
+    } LABELS[] = {{0, "MCE000"}, {98, "MCE098"}, {100, "MCE100"}, {105, "MCM105"}};
+    for (size_t i = 0; i < COUNT(LABELS); i++) {
+        char label[12];
+        firmware_label(LABELS[i].version, label);
+        CHECK_TEXT(label, LABELS[i].label);
+    }
 }
 
 static void test_firmware_download(Arena *a) {
@@ -706,9 +731,29 @@ static void test_color_report(Arena *a) {
         {"[{\"model\":[]}]", "invalid color report JSON: "},
         {"[{}", "invalid color report JSON: "},
         {"{\"sdr_gamma\":true}", "invalid color report JSON: "},
+        {"[{},1]", "invalid color report JSON: "},
+        {"[{},{\"srgb_cct\":{}}]", "invalid color report JSON: "},
     };
     for (size_t i = 0; i < COUNT(BAD); i++)
         CHECK(!color_report_parse(a, BAD[i].text, &r, &err) && str_starts(err.msg, BAD[i].error));
+}
+
+// The server does not stick to one type, and may send more than it is asked for.
+static void test_loose_color_report(Arena *a) {
+    ColorReport r;
+    Err err;
+    CHECK(color_report_parse(a,
+                             " [{\"unknown\":[1],\"srgb_delta_e\":0.25,\"model\":27,"
+                             "\"ssn_color_calibration\":true,\"srgb_cct\":\" 6400 ,x, 6600.4,\","
+                             "\"start_time\":null,\"sdr_gamma\":\" 2.2 \","
+                             "\"srgb_calibrated_gamma\":2},{\"model\":\"other\"}]",
+                             &r, &err));
+    CHECK_TEXT(r.model, "27");
+    CHECK_TEXT(r.serial, "true");
+    CHECK(!*r.date && !*r.color_meter && r.sdr_gamma == 2.2 && r.srgb_gamma == 2);
+    CHECK(r.delta_e_count == 1 && r.delta_e[0] == 0.25 && r.delta_e_avg == 0.25);
+    CHECK(r.gray_cct_count == 2 && r.gray_cct[0] == 6400 && r.srgb_cct == 6600);
+    CHECK(r.cct_pass && r.gamma_pass && !r.gamut_pass);
 }
 
 // Text from the server ends up in a page people open, so it must not be able to add anything to it.
@@ -738,7 +783,8 @@ static double attribute(const char *tag, const char *name) {
     return at ? strtod(at + strlen(name), NULL) : NAN;
 }
 
-static void test_color_bars(Arena *a) { // every bar stays inside the chart, however many there are
+// Every bar stays inside the chart, however many there are.
+static void test_color_bars(Arena *a) {
     double values[200];
     for (int i = 0; i < 200; i++)
         values[i] = i % 5 * 0.9 + 0.2;
@@ -803,14 +849,18 @@ int main(void) {
     test_lightbar_files(&a);
     test_lightbar_slots();
     test_dial_reports();
+    test_dial_actions();
     test_dial(&a);
+    test_dial_owner();
     test_zenscreen(&a);
     test_zenscreen_file(&a);
     test_firmware_candidates(&a);
     test_firmware_check(&a);
+    test_firmware_versions();
     test_firmware_download(&a);
     test_gamut();
     test_color_report(&a);
+    test_loose_color_report(&a);
     test_hostile_color_report(&a);
     test_color_bars(&a);
     test_color_fetch(&a);

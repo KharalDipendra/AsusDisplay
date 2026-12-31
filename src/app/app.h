@@ -30,12 +30,17 @@
 #include "online/color_report.h"
 #include "online/firmware.h"
 #include "online/update.h"
+#include "saved/lightbar_presets.h"
+#include "saved/lightbar_rules.h"
 #include "saved/preferences.h"
 #include "saved/profiles.h"
 #include "saved/program_rules.h"
 #include "saved/schedule.h"
 #include "saved/shortcuts.h"
-#include "system/os_controls.h"
+#include "system/autostart.h"
+#include "system/displays.h"
+#include "system/programs.h"
+#include "system/theme.h"
 
 // ---- pages
 

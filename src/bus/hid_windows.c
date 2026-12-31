@@ -1,5 +1,6 @@
-// The file handle is overlapped, because a plain ReadFile on a HID device waits for ever. Every
-// transfer finishes or is cancelled before the function returns, so one event per device is enough.
+// HID through the Windows HID API. The file handle is overlapped, because a plain ReadFile on a HID
+// device waits for ever. Every transfer finishes or is cancelled before the function returns, so
+// one event per device is enough.
 #include "hid.h"
 #include "base/text.h"
 #include "base/utf16.h"
@@ -8,7 +9,7 @@
 #include <setupapi.h>
 #include <stdio.h>
 
-enum { WRITE_TIMEOUT = 1000 };
+enum { WRITE_TIMEOUT_MS = 1000 };
 
 static bool step_fail(const Hid *h, const char *step, DWORD code, Err *err) {
     fail_system(err, step, (int)code);
@@ -21,32 +22,36 @@ static wchar_t *interface_path(Arena *a, HDEVINFO set, SP_DEVICE_INTERFACE_DATA 
     DWORD size = 0;
     SetupDiGetDeviceInterfaceDetailW(set, item, NULL, 0, &size, NULL);
     if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) return NULL;
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = arena_alloc(
-        a, size + sizeof(wchar_t)); // one more character: always terminated
+    // One character more than asked for, so that the path is always terminated.
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = arena_alloc(a, size + sizeof(wchar_t));
     detail->cbSize = sizeof *detail;
-    return SetupDiGetDeviceInterfaceDetailW(set, item, detail, size, NULL, NULL)
-               ? detail->DevicePath
-               : NULL;
+    if (!SetupDiGetDeviceInterfaceDetailW(set, item, detail, size, NULL, NULL)) return NULL;
+    return detail->DevicePath;
 }
 
-static bool read_caps(HANDLE file, HIDP_CAPS *caps) {
+static bool read_abilities(HANDLE file, HidAbilities *out) {
     PHIDP_PREPARSED_DATA data;
+    HIDP_CAPS caps;
     if (!HidD_GetPreparsedData(file, &data)) return false;
-    bool ok = HidP_GetCaps(data, caps) == HIDP_STATUS_SUCCESS;
+    bool ok = HidP_GetCaps(data, &caps) == HIDP_STATUS_SUCCESS;
     HidD_FreePreparsedData(data);
-    return ok;
+    if (!ok) return false;
+    *out = (HidAbilities){
+        .page = caps.UsagePage,
+        .usage = caps.Usage,
+        .output_len = caps.OutputReportByteLength,
+        .feature_len = caps.FeatureReportByteLength,
+    };
+    return true;
 }
 
 // Checks the opened device against the filter and fills in what is known about it.
 static bool identify(Arena *a, Hid *h, const HidFilter *f) {
     HIDD_ATTRIBUTES id = {.Size = sizeof id};
-    HIDP_CAPS caps;
+    HidAbilities abilities;
     if (!HidD_GetAttributes(h->file, &id) || id.VendorID != f->vid || id.ProductID != f->pid)
         return false;
-    if (!read_caps(h->file, &caps)) return false;
-    if (!hid_caps_match(f, caps.UsagePage, caps.Usage, caps.OutputReportByteLength,
-                        caps.FeatureReportByteLength))
-        return false;
+    if (!read_abilities(h->file, &abilities) || !hid_fits(f, &abilities)) return false;
     wchar_t serial[128] = {0};
     if (HidD_GetSerialNumberString(h->file, serial, sizeof serial - sizeof *serial))
         copy_text(h->serial, sizeof h->serial, str_trim(a, utf8_from16(a, serial)));
@@ -122,7 +127,7 @@ bool hid_write(Hid *h, const u8 *report, size_t len, Err *err) {
     if (WriteFile(h->file, report, (DWORD)len, NULL, &io)) return true;
     DWORD code = GetLastError();
     if (code != ERROR_IO_PENDING) return step_fail(h, "WriteFile failed", code, err);
-    int n = finish(h, &io, WRITE_TIMEOUT, err);
+    int n = finish(h, &io, WRITE_TIMEOUT_MS, err);
     if (n <= 0) return false;
     return (size_t)n >= len || fail(err, "%s: short HID write (%d/%zu bytes)", h->path, n, len);
 }

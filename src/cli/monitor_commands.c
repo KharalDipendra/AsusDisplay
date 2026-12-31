@@ -7,11 +7,12 @@
 #include "base/str_list.h"
 #include "base/text.h"
 #include "monitor/battery_care.h"
+#include "monitor/firmware_version.h"
 #include "online/color_report.h"
 #include "online/firmware.h"
 #include "remote/report.h"
 #include "saved/profiles.h"
-#include "system/os_controls.h"
+#include "system/displays.h"
 
 // ---- JSON pieces
 
@@ -322,28 +323,31 @@ static void report(Arena *a, Monitor *m, const Args *args, Json **result) {
 }
 
 static void print_firmware(Arena *a, const FirmwareCheck *c, const char *saved) {
-    char current[12] = "unknown", latest[12] = "unknown";
-    if (c->has_current) firmware_label(c->current, current);
-    if (c->has_latest) firmware_label(c->latest, latest);
-    out_fmt("%s installed: %s (MCU: %s)\n", c->model, current,
-            c->has_current_mcu ? str_fmt(a, "%u", c->current_mcu) : "-");
+    char installed[12], newest[12];
+    firmware_label(c->installed.version, installed);
+    out_fmt("%s installed: %s (MCU: %s)\n", c->model, installed,
+            c->installed.mcu ? str_fmt(a, "%u", c->installed.mcu) : "-");
     if (c->up_to_date) {
         out_puts("firmware is up to date\n");
         return;
     }
-    out_fmt("update available: %s (%s)\n", latest, c->url ? c->url : "");
+    firmware_label(c->newest.version, newest);
+    out_fmt("update available: %s (%s)\n", newest, c->url);
     if (saved) out_fmt("downloaded firmware to %s\n", saved);
 }
 
 static bool check_firmware(Arena *a, Monitor *m, const Args *args, Json **result, Err *err) {
-    FirmwareCheck c;
-    if (!firmware_check(a, m, &c, err)) return false;
+    Firmware installed;
+    if (!monitor_firmware_versions(m, &installed.version, &installed.mcu, err)) return false;
+    FirmwareCheck c = firmware_check(a, m->model, installed);
     const char *saved = NULL;
     if (args->download && c.url && !(saved = firmware_download(a, c.url, args->download, err)))
         return false;
     if (!args->json) print_firmware(a, &c, saved);
     *result = json_object(a);
-    json_set(*result, "result", firmware_json(a, &c));
+    char label[12];
+    firmware_label(installed.version, label);
+    json_set(*result, "result", firmware_json(a, &c, label));
     json_set(*result, "downloaded", json_new_str(a, saved));
     return true;
 }

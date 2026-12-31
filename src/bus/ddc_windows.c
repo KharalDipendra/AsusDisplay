@@ -1,13 +1,12 @@
 // DDC/CI through dxva2: Windows frames the messages itself, so only retries, spacing and names are
 // left to do here.
-#include "ddc_parts.h"
+#include "ddc.h"
 #include "base/clock.h"
 #include "base/console.h"
-#include "base/error.h"
 #include "base/str_list.h"
 #include "base/text.h"
 #include "base/utf16.h"
-#include "system/win_display.h"
+#include "base/win_display.h"
 #include <highlevelmonitorconfigurationapi.h>
 #include <lowlevelmonitorconfigurationapi.h>
 #include <physicalmonitorenumerationapi.h>
@@ -20,14 +19,17 @@
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 2
 #endif
 
-enum { CALL_SPACING_US = 50000, GET_ATTEMPTS = 3 };
+// The quiet time monitors need between two messages, before the user's multiplier.
+enum { CALL_SPACING_US = 50000 };
+enum { GET_ATTEMPTS = 3 };
 
 struct Ddc {
     HANDLE monitor;
-    HANDLE timer; // Sleep() rounds up to the 15.6 ms system tick, which would add a third to every
-                  // pause
-    u64 spacing_us; // quiet time between two calls
-    u64 ready_at;   // in now_us() terms
+    // Sleep() rounds up to the 15.6 ms system tick, which would add a third to every pause. NULL
+    // before Windows 10 1803, which has no precise timers.
+    HANDLE timer;
+    u64 spacing_us;
+    u64 ready_at; // no call before this time, in now_us() terms
 };
 
 // ---- calls
@@ -73,25 +75,23 @@ bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
     return ok || fail_system(err, NULL, (int)failure);
 }
 
+static bool caps_length(Ddc *d, DWORD *len, Err *err) {
+    wait_ready(d);
+    BOOL ok = GetCapabilitiesStringLength(d->monitor, len);
+    DWORD failure = finish_call(d, ok);
+    return ok || fail_system(err, NULL, (int)failure);
+}
+static bool read_caps(Ddc *d, u8 *out, DWORD len, Err *err) {
+    wait_ready(d);
+    BOOL ok = CapabilitiesRequestAndCapabilitiesReply(d->monitor, (char *)out, len);
+    DWORD failure = finish_call(d, ok);
+    return ok || fail_system(err, NULL, (int)failure);
+}
 char *ddc_caps(Ddc *d, Arena *a, Err *err) {
     DWORD len = 0;
-    wait_ready(d);
-    BOOL ok = GetCapabilitiesStringLength(d->monitor, &len);
-    DWORD failure = finish_call(d, ok);
-    if (!ok) {
-        fail_system(err, NULL, (int)failure);
-        return NULL;
-    }
-
+    if (!caps_length(d, &len, err)) return NULL;
     u8 *raw = arena_alloc(a, (size_t)len + 1);
-    wait_ready(d);
-    ok = CapabilitiesRequestAndCapabilitiesReply(d->monitor, (char *)raw, len);
-    failure = finish_call(d, ok);
-    if (!ok) {
-        fail_system(err, NULL, (int)failure);
-        return NULL;
-    }
-    return caps_text(a, raw, len, false);
+    return read_caps(d, raw, len, err) ? caps_text(a, raw, len, false) : NULL;
 }
 
 void ddc_close(Ddc *d) {
@@ -102,8 +102,10 @@ void ddc_close(Ddc *d) {
 
 // ---- names
 
+// What Windows knows about the monitor that shows one desktop area.
 typedef struct {
-    const char *gdi_name, *friendly;
+    const char *gdi_name; // of the area: "\\\\.\\DISPLAY1"
+    const char *friendly;
     Edid edid;
     bool has_edid;
 } TargetName;
@@ -116,7 +118,7 @@ static bool registry_edid(Arena *a, const char *device_path, Edid *out) {
     const char *key = str_fmt(a,
                               "SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\%s\\%s\\Device Parameters",
                               parts.at[1], parts.at[2]);
-    u8 data[512];
+    u8 data[4 * EDID_LEN]; // room for extension blocks
     DWORD size = sizeof data;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, utf16(a, key), L"EDID", RRF_RT_REG_BINARY, NULL, data,
                      &size))
@@ -124,92 +126,110 @@ static bool registry_edid(Arena *a, const char *device_path, Edid *out) {
     return edid_parse(data, size, out);
 }
 
-static TargetName *target_names(Arena *a, size_t *count) {
+static bool target_name(Arena *a, const DisplayPath *path, TargetName *out) {
+    const DISPLAYCONFIG_PATH_TARGET_INFO *target = &path->path.targetInfo;
+    DISPLAYCONFIG_TARGET_DEVICE_NAME name = {.header = {
+                                                 .type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                                                 .size = sizeof name,
+                                                 .adapterId = target->adapterId,
+                                                 .id = target->id,
+                                             }};
+    if (DisplayConfigGetDeviceInfo(&name.header)) return false;
+    *out = (TargetName){.gdi_name = path->gdi_name};
+    if (name.monitorFriendlyDeviceName[0])
+        out->friendly = utf8_from16(a, name.monitorFriendlyDeviceName);
+    out->has_edid = registry_edid(a, utf8_from16(a, name.monitorDevicePath), &out->edid);
+    return true;
+}
+
+typedef struct {
+    TargetName *at;
+    size_t count;
+} TargetNames;
+
+static TargetNames target_names(Arena *a) {
     size_t path_count;
     DisplayPath *paths = display_paths(a, &path_count);
-    TargetName *out = NEW_ARRAY(a, TargetName, path_count);
-    *count = 0;
-    for (size_t i = 0; i < path_count; i++) {
-        const DISPLAYCONFIG_PATH_TARGET_INFO *target = &paths[i].path.targetInfo;
-        DISPLAYCONFIG_TARGET_DEVICE_NAME name = {
-            .header = {
-                .type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-                .size = sizeof name,
-                .adapterId = target->adapterId,
-                .id = target->id,
-            }};
-        if (DisplayConfigGetDeviceInfo(&name.header)) continue;
-        TargetName *t = &out[(*count)++];
-        t->gdi_name = paths[i].gdi_name;
-        if (name.monitorFriendlyDeviceName[0])
-            t->friendly = utf8_from16(a, name.monitorFriendlyDeviceName);
-        t->has_edid = registry_edid(a, utf8_from16(a, name.monitorDevicePath), &t->edid);
-    }
+    TargetNames out = {.at = NEW_ARRAY(a, TargetName, path_count)};
+    for (size_t i = 0; i < path_count; i++)
+        if (target_name(a, &paths[i], &out.at[out.count])) out.count++;
     return out;
 }
-static TargetName name_of(const TargetName *names, size_t count, const char *gdi_name) {
-    while (count--)
-        if (str_eq(names[count].gdi_name, gdi_name)) return names[count];
+// The last one wins when a cloned area has several. Empty if there is none.
+static TargetName name_of(const TargetNames *names, const char *gdi_name) {
+    for (size_t i = names->count; i--;)
+        if (str_eq(names->at[i].gdi_name, gdi_name)) return names->at[i];
     return (TargetName){0};
 }
 
 // ---- finding monitors
 
-static Ddc *new_ddc(Arena *a, HANDLE monitor, double sleep_multiplier) {
-    Ddc *d = NEW(a, Ddc);
-    d->monitor = monitor;
-    d->spacing_us = (u64)(CALL_SPACING_US * sleep_multiplier);
-    // NULL before Windows 10 1803; wait_ready() then falls back to Sleep().
-    d->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                      TIMER_ALL_ACCESS);
-    return d;
-}
-
-static PHYSICAL_MONITOR *physical_monitors(Arena *a, HMONITOR monitor, DWORD *count) {
-    if (!GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, count) || !*count) return NULL;
-    PHYSICAL_MONITOR *list = NEW_ARRAY(a, PHYSICAL_MONITOR, *count);
-    return GetPhysicalMonitorsFromHMONITOR(monitor, *count, list) ? list : NULL;
-}
-
-// One desktop area shows on several monitors when they are cloned.
+// A part of the desktop. It shows on several monitors when they are cloned.
 typedef struct {
     const char *gdi_name;
     PHYSICAL_MONITOR *monitors;
     DWORD count;
 } Area;
 
+static void find_area(Arena *a, HMONITOR handle, Area *out) {
+    MONITORINFOEXW info;
+    DWORD count;
+    if (!display_info(handle, &info)) return;
+    if (!GetNumberOfPhysicalMonitorsFromHMONITOR(handle, &count) || !count) return;
+    PHYSICAL_MONITOR *monitors = NEW_ARRAY(a, PHYSICAL_MONITOR, count);
+    if (!GetPhysicalMonitorsFromHMONITOR(handle, count, monitors)) return;
+    *out = (Area){utf8_from16(a, info.szDevice), monitors, count};
+}
+
+static Ddc *new_ddc(Arena *a, HANDLE monitor, double sleep_multiplier) {
+    Ddc *d = NEW(a, Ddc);
+    d->monitor = monitor;
+    d->spacing_us = (u64)(CALL_SPACING_US * sleep_multiplier);
+    d->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                      TIMER_ALL_ACCESS);
+    return d;
+}
+
+static Display new_display(Arena *a, const Area *area, DWORD index, const TargetName *name,
+                           double sleep_multiplier) {
+    return (Display){
+        .id = area->count > 1 ? str_fmt(a, "%s#%lu", area->gdi_name, index)
+                              : str_dup(a, area->gdi_name),
+        .os_name = str_dup(a, name->friendly),
+        .edid = name->edid,
+        .has_edid = name->has_edid,
+        .ddc = new_ddc(a, area->monitors[index].hPhysicalMonitor, sleep_multiplier),
+    };
+}
+
+static void report_display(const Display *d, double sleep_multiplier) {
+    const char *name = "unknown";
+    if (d->os_name) name = d->os_name;
+    if (d->has_edid && d->edid.has_name) name = d->edid.name;
+    err_fmt("%s: %s (sleep_mult=%.2f)\n", d->id, name, sleep_multiplier);
+}
+
 Display *ddc_find(Arena *a, const DdcOptions *options, size_t *count) {
     Arena scratch = {0};
-    double mult = sane_sleep_multiplier(options->sleep_multiplier);
-    size_t name_count, handle_count, total = 0;
-    const TargetName *names = target_names(&scratch, &name_count);
-    HMONITOR *handles = display_monitors(&scratch, &handle_count);
-    Area *areas = NEW_ARRAY(&scratch, Area, handle_count);
-    for (size_t i = 0; i < handle_count; i++) {
-        MONITORINFOEXW info;
-        if (!display_info(handles[i], &info)) continue;
-        areas[i].gdi_name = utf8_from16(&scratch, info.szDevice);
-        areas[i].monitors = physical_monitors(&scratch, handles[i], &areas[i].count);
-        if (areas[i].monitors) total += areas[i].count;
+    double sleep_multiplier = sane_sleep_multiplier(options->sleep_multiplier);
+    TargetNames names = target_names(&scratch);
+    size_t area_count, total = 0;
+    HMONITOR *handles = display_monitors(&scratch, &area_count);
+    Area *areas = NEW_ARRAY(&scratch, Area, area_count);
+    for (size_t i = 0; i < area_count; i++) {
+        find_area(&scratch, handles[i], &areas[i]);
+        total += areas[i].count;
     }
 
     Display *out = NEW_ARRAY(a, Display, total);
     size_t n = 0;
-    for (const Area *area = areas; area < areas + handle_count; area++) {
-        if (!area->monitors) continue;
-        TargetName name = name_of(names, name_count, area->gdi_name);
+    for (const Area *area = areas; area < areas + area_count; area++) {
+        if (!area->count) continue;
+        TargetName name = name_of(&names, area->gdi_name);
         for (DWORD i = 0; i < area->count; i++) {
             Display *d = &out[n++];
-            d->id = area->count > 1 ? str_fmt(a, "%s#%lu", area->gdi_name, i)
-                                    : str_dup(a, area->gdi_name);
-            d->os_name = str_dup(a, name.friendly);
-            d->edid = name.edid;
-            d->has_edid = name.has_edid;
-            d->ddc = new_ddc(a, area->monitors[i].hPhysicalMonitor, mult);
-            const char *shown = name.has_edid && name.edid.has_name ? name.edid.name
-                                : name.friendly                     ? name.friendly
-                                                                    : "unknown";
-            if (options->verbose) err_fmt("%s: %s (sleep_mult=%.2f)\n", d->id, shown, mult);
+            *d = new_display(a, area, i, &name, sleep_multiplier);
+            if (options->verbose) report_display(d, sleep_multiplier);
         }
     }
     arena_release(&scratch);

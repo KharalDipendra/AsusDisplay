@@ -10,6 +10,7 @@
 #include "saved/program_rules.h"
 #include "saved/schedule.h"
 #include "saved/shortcuts.h"
+#include "system/desktop_entry.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,5 +1,6 @@
 // One setting: turning the monitor's raw number into something to show, and what was typed into the
 // number to send.
+#include "firmware_version.h"
 #include "monitor_parts.h"
 #include "base/buf.h"
 #include "base/error.h"

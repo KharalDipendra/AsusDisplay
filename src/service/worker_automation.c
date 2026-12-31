@@ -180,7 +180,7 @@ void worker_poll_idle(Worker *w) {
         worker_undim(w);
         return;
     }
-    if (!idle_time_ms(&idle)) return;
+    if (!idle_time_ms(w->idle, &idle)) return;
     if (idle < limit) {
         worker_undim(w);
     } else if (!w->idle_dimmed) {

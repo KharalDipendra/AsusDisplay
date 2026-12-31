@@ -5,9 +5,11 @@
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/text.h"
-#include "bus/ddc_parts.h"
+#include "bus/ddc.h"
 #include "bus/hid.h"
 #include "bus/http.h"
+#include "bus/i2c_buses.h"
+#include "bus/packet.h"
 #include <string.h>
 #ifndef _WIN32
 #include <fcntl.h>
@@ -26,6 +28,80 @@ static void check(bool ok, const char *what, const char *detail) {
 static void check_text(const char *got, const char *want, const char *what) {
     check(str_eq(got, want), what,
           str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)", want));
+}
+
+// ---- codes, EDID and DDC/CI messages
+
+static void test_codes(void) {
+    CodeSet set = {0};
+    static const u8 CODES[] = {0x00, 0x3F, 0x40, 0x7F, 0x80, 0xBF, 0xC0, 0xFF};
+    for (size_t i = 0; i < COUNT(CODES); i++)
+        codes_add(&set, CODES[i]);
+    codes_add(&set, 0xFF);
+    check(codes_count(&set) == COUNT(CODES), "codes", "each counts once");
+    check(codes_have(&set, 0x40) && !codes_have(&set, 0x41), "codes", "neighbours");
+    codes_drop(&set, 0x40);
+    codes_drop(&set, 0x41);
+    check(codes_count(&set) == COUNT(CODES) - 1 && !codes_have(&set, 0x40), "codes", "dropped");
+}
+
+static void put_descriptor(u8 *edid, size_t slot, u8 type, const char *text) {
+    u8 *d = edid + 54 + slot * 18;
+    d[3] = type;
+    memcpy(d + 5, text, MIN(strlen(text), 13));
+}
+
+static void test_edid(void) {
+    u8 edid[EDID_LEN] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x06, 0xB3};
+    Edid e;
+    check(edid_parse(edid, sizeof edid, &e) && !e.has_name && !e.has_serial, "EDID", "plain");
+    check_text(e.manufacturer, "AUS", "EDID manufacturer");
+    put_descriptor(edid, 1, 0xFC, " XG27UQ \n");
+    put_descriptor(edid, 2, 0xFF, "S1234567890123");
+    check(edid_parse(edid, sizeof edid, &e) && e.has_name && e.has_serial, "EDID", "texts");
+    check_text(e.name, "XG27UQ", "EDID name");
+    check_text(e.serial, "S123456789012", "EDID serial number without an end mark");
+    check(!edid_parse(edid, EDID_LEN - 1, &e), "EDID", "too short");
+    edid[7] = 1;
+    check(!edid_parse(edid, sizeof edid, &e), "EDID", "wrong start");
+}
+
+static void check_packet(Packet p, const char *want) {
+    Buf hex = {.arena = &g_arena};
+    for (size_t i = 0; i < p.len; i++)
+        buf_fmt(&hex, "%02X", p.buf[i]);
+    check_text(buf_str(&hex), want, "request");
+}
+
+static void test_messages(void) {
+    check_packet(packet_get_vcp(0x10), "51820110AC");
+    check_packet(packet_set_vcp(0x10, 0x0132), "5184031001329B");
+    check_packet(packet_get_caps(0x0120), "5183F301206E");
+
+    u8 answer[VCP_REPLY_LEN] = {0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x01, 0x64, 0x00, 0x32, 0xF3};
+    Vcp v = {0};
+    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_OK && v.max == 0x0164
+              && v.current == 0x32,
+          "reply", "value");
+    check(reply_vcp(answer, sizeof answer, 0x12, &v) == REPLY_RETRY, "reply", "to another code");
+    check(reply_vcp(answer, sizeof answer - 1, 0x10, &v) == REPLY_RETRY, "reply", "cut off");
+    answer[9] ^= 1;
+    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_RETRY, "reply", "damaged");
+    answer[9] ^= 1;
+    answer[3] = 1;
+    answer[10] ^= 1;
+    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_UNSUPPORTED, "reply", "unknown code");
+    const u8 nothing[VCP_REPLY_LEN] = {0x6E, 0x80, 0xBE};
+    check(reply_vcp(nothing, sizeof nothing, 0x10, &v) == REPLY_RETRY, "reply", "no data yet");
+
+    const u8 caps[] = {0x6E, 0x85, 0xE3, 0x00, 0x20, '(', 'a', 0x31};
+    const u8 *text;
+    size_t len;
+    check(reply_caps(caps, sizeof caps, 0x20, &text, &len) == REPLY_OK && len == 2
+              && !memcmp(text, "(a", 2),
+          "reply", "capabilities");
+    check(reply_caps(caps, sizeof caps, 0x40, &text, &len) == REPLY_RETRY, "reply",
+          "another piece of the capabilities");
 }
 
 // ---- buses
@@ -63,10 +139,9 @@ static void test_names(void) {
         check(bus_number(buses[i].name) == buses[i].bus, "bus number", buses[i].name);
 }
 
-static const char *chosen(const Connector *c, size_t connectors, const Adapter *ad,
-                          size_t adapters) {
+static const char *chosen(Connector *c, size_t connectors, Adapter *ad, size_t adapters) {
     size_t count;
-    Probe *p = choose_buses(&g_arena, c, connectors, ad, adapters, &count);
+    Probe *p = choose_buses(&g_arena, &(I2cBuses){c, ad, connectors, adapters}, &count);
     Buf b = {.arena = &g_arena};
     for (size_t i = 0; i < count; i++)
         buf_fmt(&b, "%s%d %s", i ? ", " : "", p[i].bus,
@@ -75,7 +150,7 @@ static const char *chosen(const Connector *c, size_t connectors, const Adapter *
 }
 
 static void test_choosing(void) {
-    const Connector c[] = {
+    Connector c[] = {
         {.name = "HDMI-A-1", .aux_bus = NO_BUS, .ddc_bus = 9},
         {.name = "DP-1",
          .aux_bus = 4,
@@ -83,7 +158,7 @@ static void test_choosing(void) {
         {.name = "eDP-1", .aux_bus = 6, .ddc_bus = 7}, // neither bus may be touched
         {.name = "DP-2", .aux_bus = NO_BUS, .ddc_bus = NO_BUS},
     };
-    const Adapter ad[] = {
+    Adapter ad[] = {
         {3, "AMDGPU DM i2c hw bus 3"},         {4, "AMDGPU DM aux hw bus 0"},
         {6, "AMDGPU DM aux hw bus 2"},         {7, "AMDGPU DM i2c hw bus 7"},
         {9, "AMDGPU DM i2c hw bus 9"},         {0, "SMBus I801 adapter"},
@@ -93,8 +168,8 @@ static void test_choosing(void) {
     check_text(chosen(NULL, 0, ad, 2), "3 -, 4 -", "buses without connectors");
     check_text(chosen(NULL, 0, NULL, 0), "", "no buses");
     // An internal panel that shares its bus with an external output does not hide that output.
-    const Connector shared[] = {{.name = "eDP-1", .aux_bus = 1, .ddc_bus = 2},
-                                {.name = "DP-1", .aux_bus = 1, .ddc_bus = NO_BUS}};
+    Connector shared[] = {{.name = "eDP-1", .aux_bus = 1, .ddc_bus = 2},
+                          {.name = "DP-1", .aux_bus = 1, .ddc_bus = NO_BUS}};
     check_text(chosen(shared, 2, NULL, 0), "1 DP-1", "shared bus");
 }
 
@@ -144,14 +219,17 @@ static void test_hid_filter(void) {
                             .usages = {{0xFFC0, 0x0E}, {0xFF00, 0}},
                             .usage_count = 2,
                             .min_feature_len = 32};
-    check(hid_caps_match(&dial, 0xFFC0, 0x0E, 0, 32), "HID filter", "exact usage");
-    check(hid_caps_match(&dial, 0xFF00, 0x77, 0, 64), "HID filter", "any usage of a page");
-    check(!hid_caps_match(&dial, 0xFFC0, 0x0F, 0, 32), "HID filter", "wrong usage");
-    check(!hid_caps_match(&dial, 0x0001, 0x02, 0, 32), "HID filter", "mouse collection");
-    check(!hid_caps_match(&dial, 0xFFC0, 0x0E, 0, 8), "HID filter", "feature report too short");
+    check(hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 32}), "HID filter", "exact usage");
+    check(hid_fits(&dial, &(HidAbilities){0xFF00, 0x77, 0, 64}), "HID filter",
+          "any usage of a page");
+    check(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0F, 0, 32}), "HID filter", "wrong usage");
+    check(!hid_fits(&dial, &(HidAbilities){0x0001, 0x02, 0, 32}), "HID filter", "mouse collection");
+    check(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 8}), "HID filter",
+          "feature report too short");
     const HidFilter bar = {.min_output_len = 65};
-    check(hid_caps_match(&bar, 1, 2, 65, 0) && !hid_caps_match(&bar, 1, 2, 64, 0), "HID filter",
-          "output report length");
+    check(hid_fits(&bar, &(HidAbilities){1, 2, 65, 0})
+              && !hid_fits(&bar, &(HidAbilities){1, 2, 64, 0}),
+          "HID filter", "output report length");
 }
 
 #ifndef _WIN32
@@ -292,8 +370,7 @@ static void test_headers(void) {
 static void test_download_refusal(void) {
     const char *file = path_join(&g_arena, temp_dir(&g_arena), "asusdisplay-transport-test");
     write_text(file, "keep", NULL);
-    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL, NULL), "download",
-          "bad address");
+    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL), "download", "bad address");
     check_text(read_text(&g_arena, file), "keep", "a refused download leaves the file alone");
     remove_file(file);
 }
@@ -312,6 +389,9 @@ static void test_no_connection(void) {
 #endif
 
 int main(void) {
+    test_codes();
+    test_edid();
+    test_messages();
     test_names();
     test_choosing();
     test_caps_text();

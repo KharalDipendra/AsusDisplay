@@ -1,21 +1,14 @@
-// Linux has no single interface for these, so each one asks the desktop's own tool: Hyprland, X11,
-// KDE Plasma or GNOME.
+// Linux has no single interface for these, so each one asks the desktop's own tool: hyprctl
+// (Hyprland), xrandr (X11) or kscreen-doctor (KDE Plasma).
+#include "displays.h"
 #include "base/number.h"
 #include "base/process.h"
 #include "base/str_list.h"
 #include "base/text.h"
-#include "os_controls.h"
 #include <math.h>
 #include <string.h>
 
-static bool command_works(const char *const *argv) {
-    Arena t = {0};
-    bool ok = run_command(&t, argv) != NULL;
-    arena_release(&t);
-    return ok;
-}
-
-// ---- display list
+// ---- Hyprland
 
 static u32 rounded_u32(double v) {
     return v >= UINT32_MAX ? UINT32_MAX : v > 0 ? (u32)round(v) : 0;
@@ -23,8 +16,8 @@ static u32 rounded_u32(double v) {
 
 static bool hyprland_display(const Json *monitor, OsDisplay *out) {
     const char *name = json_str(json_get(monitor, "name"), NULL);
-    i64 width = json_int(json_get(monitor, "width"), -1),
-        height = json_int(json_get(monitor, "height"), -1);
+    i64 width = json_int(json_get(monitor, "width"), -1);
+    i64 height = json_int(json_get(monitor, "height"), -1);
     if (!name || width < 0 || height < 0) return false;
     i64 transform = json_int(json_get(monitor, "transform"), 0); // 4 and up are mirrored
     ScreenRect area = {
@@ -46,16 +39,18 @@ static bool hyprland_display(const Json *monitor, OsDisplay *out) {
     };
     return true;
 }
-// False when Hyprland is not running, so that X11 is asked instead.
-static bool hyprland_displays(Arena *a, OsDisplay **list, size_t *count) {
+// NULL when Hyprland is not running.
+static OsDisplay *hyprland_displays(Arena *a, size_t *count) {
     char *text = run_command(a, (const char *[]){"hyprctl", "monitors", "-j", NULL});
     Json *monitors = text ? json_parse(a, text, NULL) : NULL;
-    if (!json_is(monitors, JSON_ARRAY)) return false;
-    *list = NEW_ARRAY(a, OsDisplay, monitors->count);
+    if (!json_is(monitors, JSON_ARRAY)) return NULL;
+    OsDisplay *list = NEW_ARRAY(a, OsDisplay, monitors->count);
     JSON_EACH (monitor, monitors)
-        if (hyprland_display(monitor, &(*list)[*count])) ++*count;
-    return true;
+        if (hyprland_display(monitor, &list[*count])) ++*count;
+    return list;
 }
+
+// ---- X11
 
 static bool parse_i32(const char *s, i32 *out) {
     const char *digits = s + (*s == '-');
@@ -100,17 +95,22 @@ static OsDisplay xrandr_display(Arena *a, const char *line) {
     };
 }
 
-OsDisplay *os_displays(Arena *a, size_t *count) {
-    OsDisplay *list = NULL;
-    *count = 0;
-    if (hyprland_displays(a, &list, count)) return list;
+static OsDisplay *x11_displays(Arena *a, size_t *count) {
     char *text = run_command(a, (const char *[]){"xrandr", "--query", NULL});
     if (!text) return NULL;
     StrList lines = str_split(a, text, '\n');
-    list = NEW_ARRAY(a, OsDisplay, lines.len);
+    OsDisplay *list = NEW_ARRAY(a, OsDisplay, lines.len);
     for (size_t i = 0; i < lines.len; i++)
         if (strstr(lines.at[i], " connected")) list[(*count)++] = xrandr_display(a, lines.at[i]);
     return list;
+}
+
+// ---- both
+
+OsDisplay *os_displays(Arena *a, size_t *count) {
+    *count = 0;
+    OsDisplay *list = hyprland_displays(a, count);
+    return list ? list : x11_displays(a, count);
 }
 
 char *os_monitor_under_cursor(Arena *a) {
@@ -123,65 +123,41 @@ char *os_monitor_under_cursor(Arena *a) {
 
 bool os_set_hdr(const char *id, bool on, Err *err) {
     Arena t = {0};
-    bool ok = command_works((const char *[]){
-        "kscreen-doctor", str_fmt(&t, "output.%s.hdr.%s", id, on ? "enable" : "disable"), NULL});
+    const char *change = str_fmt(&t, "output.%s.hdr.%s", id, on ? "enable" : "disable");
+    bool ok = run_command(&t, (const char *[]){"kscreen-doctor", change, NULL});
     arena_release(&t);
     return ok
            || fail(err, "OS HDR toggling on Linux currently requires KDE Plasma (kscreen-doctor)");
 }
 
+// What the tools call each quarter turn.
+typedef struct {
+    const char *xrandr, *kde, *hyprland;
+} Turn;
+static const Turn TURNS[] = {
+    {"normal", "none", "0"},
+    {"right", "right", "1"},
+    {"inverted", "inverted", "2"},
+    {"left", "left", "3"},
+};
+
+// The first tool that works has done it.
+static bool rotate(Arena *a, const char *connector, const Turn *turn) {
+    if (run_command(
+            a, (const char *[]){"xrandr", "--output", connector, "--rotate", turn->xrandr, NULL}))
+        return true;
+    const char *kde = str_fmt(a, "output.%s.rotation.%s", connector, turn->kde);
+    if (run_command(a, (const char *[]){"kscreen-doctor", kde, NULL})) return true;
+    const char *hyprland = str_fmt(a, "%s,preferred,auto,1,transform,%s", connector,
+                                   turn->hyprland);
+    return run_command(a, (const char *[]){"hyprctl", "keyword", "monitor", hyprland, NULL});
+}
 bool os_rotate(UNUSED const char *id, const char *connector, u16 degrees, Err *err) {
-    static const struct {
-        const char *xrandr, *kde, *hyprland;
-    } turns[] = {
-        {"normal", "none", "0"},
-        {"right", "right", "1"},
-        {"inverted", "inverted", "2"},
-        {"left", "left", "3"},
-    };
     if (!connector) return fail(err, "missing connector name for Linux rotation");
     degrees %= 360;
     if (degrees % 90) return fail(err, "unsupported orientation: %u", degrees);
-    size_t turn = degrees / 90u;
     Arena t = {0};
-    const char *kde = str_fmt(&t, "output.%s.rotation.%s", connector, turns[turn].kde);
-    const char *hyprland = str_fmt(&t, "%s,preferred,auto,1,transform,%s", connector,
-                                   turns[turn].hyprland);
-    bool ok = command_works((const char *[]){"xrandr", "--output", connector, "--rotate",
-                                             turns[turn].xrandr, NULL})
-              || command_works((const char *[]){"kscreen-doctor", kde, NULL})
-              || command_works((const char *[]){"hyprctl", "keyword", "monitor", hyprland, NULL});
+    bool ok = rotate(&t, connector, &TURNS[degrees / 90]);
     arena_release(&t);
     return ok || fail(err, "couldn't rotate %s (tried xrandr, kscreen-doctor, hyprctl)", connector);
-}
-
-// ---- taskbar and theme
-
-bool os_taskbar_autohide(UNUSED bool *on, Err *err) {
-    return fail(err, "Taskbar auto-hide toggle is Windows-only");
-}
-bool os_set_taskbar_autohide(UNUSED bool on, Err *err) {
-    return fail(err, "Taskbar auto-hide toggle is Windows-only");
-}
-
-// There is one theme for everything here.
-OsThemes os_themes(void) {
-    Arena t = {0};
-    char *scheme = run_command(
-        &t,
-        (const char *[]){"gsettings", "get", "org.gnome.desktop.interface", "color-scheme", NULL});
-    bool light = !scheme || !strstr(scheme, "prefer-dark");
-    arena_release(&t);
-    return (OsThemes){.system_light = light, .app_light = light};
-}
-bool os_set_app_theme(bool light, Err *err) {
-    const char *gnome = light ? "default" : "prefer-dark";
-    const char *kde = light ? "org.kde.breeze.desktop" : "org.kde.breezedark.desktop";
-    return command_works((const char *[]){"gsettings", "set", "org.gnome.desktop.interface",
-                                          "color-scheme", gnome, NULL})
-           || command_works((const char *[]){"plasma-apply-colorscheme", kde, NULL})
-           || fail(err, "OS theme toggle requires GNOME gsettings or KDE plasma-apply-colorscheme");
-}
-bool os_set_system_theme(bool light, Err *err) {
-    return os_set_app_theme(light, err);
 }

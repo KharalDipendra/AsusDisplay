@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *raw;
-    u64 present[4]; // a set of codes
+    CodeSet present;
     struct {
         u16 start, len;
     } range[256]; // slice of `pool` for each code
@@ -15,7 +15,7 @@ typedef struct {
 
 Caps caps_parse(Arena *a, const char *raw); // `raw` is kept, not copied
 static inline bool caps_has(const Caps *c, u8 code) {
-    return codes_have(c->present, code);
+    return codes_have(&c->present, code);
 }
 const u16 *caps_values(const Caps *c, u8 code, size_t *len); // NULL and 0 when the code is missing
 bool caps_value(const Caps *c, u8 code, u16 value);          // the code lists this value

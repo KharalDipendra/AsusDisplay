@@ -2,6 +2,7 @@
 #include "base/config.h"
 #include "base/fields.h"
 #include "base/text.h"
+#include "monitor/monitor.h"
 
 static const char FILE_NAME[] = "settings.json";
 

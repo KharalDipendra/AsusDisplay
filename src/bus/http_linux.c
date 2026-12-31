@@ -1,9 +1,10 @@
 // curl does the transfer. Its output comes through a pipe; the request body and its error messages
 // travel in memory files, so neither side can block the other.
-#include "http_parts.h"
+#include "http_request.h"
 #include "base/buf.h"
 #include "base/error.h"
 #include "base/fd.h"
+#include "base/sha256.h"
 #include "base/str_list.h"
 #include "base/text.h"
 #include "base/utf8.h"
@@ -34,6 +35,7 @@ static ssize_t read_some(int fd, u8 *data, size_t len) {
 
 // ---- the curl process
 
+// What curl reads as its input. -1 on error.
 static int body_file(const char *body) {
     if (!body) return open("/dev/null", O_RDONLY | O_CLOEXEC);
     int fd = memfd_create("body", MFD_CLOEXEC);
@@ -42,6 +44,8 @@ static int body_file(const char *body) {
     return -1;
 }
 
+// Runs curl with these files as its input, output and error output, and none of our signal
+// settings. Returns an error code, 0 for success.
 static int spawn(pid_t *pid, const StrList *args, int in, int out, int messages) {
     posix_spawn_file_actions_t files;
     posix_spawnattr_t attr;
@@ -98,8 +102,8 @@ static StrList common_args(Arena *a, const HttpRequest *r) {
         "curl", "-sS", "-L", "-A", HTTP_USER_AGENT, "--max-time", str_fmt(a, "%u", r->timeout_s)};
     for (size_t i = 0; i < COUNT(fixed); i++)
         list_push(&args, fixed[i]);
-    if (str_starts(r->text, "https://")) { // a server must not send us on to an address anybody on
-                                           // the way can change
+    // A server must not send us on to an address that anybody on the way can change.
+    if (r->url.https) {
         list_push(&args, "--proto-redir");
         list_push(&args, "=https");
     }
@@ -115,14 +119,13 @@ static void push_address(StrList *args, const HttpRequest *r) {
 
 enum { STATUS_LEN = 3 }; // --write-out puts the status behind the body, always as three digits
 
-bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *err) {
-    bool head = str_eq(r->method, "HEAD");
+static StrList send_args(Arena *a, const HttpRequest *r) {
     StrList args = common_args(a, r);
-    if (head)
+    if (r->method == HTTP_HEAD) {
         list_push(&args, "-I");
-    else {
+    } else {
         list_push(&args, "-X");
-        list_push(&args, r->method);
+        list_push(&args, r->method == HTTP_POST ? "POST" : "GET");
     }
     for (size_t i = 0; i < r->header_count; i++) {
         list_push(&args, "-H");
@@ -135,7 +138,11 @@ bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *er
         list_push(&args, "@-");
     }
     push_address(&args, r);
+    return args;
+}
 
+bool http_send(Arena *a, const HttpRequest *r, HttpAnswer *answer, Err *err) {
+    StrList args = send_args(a, r);
     Curl c;
     if (!curl_start(&c, &args, r->body, err)) return false;
     Buf out = {.arena = a};
@@ -148,39 +155,39 @@ bool http_send(Arena *a, const HttpRequest *r, int *status, Bytes *body, Err *er
     // been cut short.
     if (!ok) return *message ? fail(err, "%s", message) : fail(err, "curl failed for %s", r->text);
     if (out.len < STATUS_LEN) return fail(err, "missing status marker from curl");
-    char *digits = out.ptr + out.len - STATUS_LEN;
-    *status = atoi(digits);
-    *digits = 0;
-    if (head) *out.ptr = 0;
-    *body = (Bytes){(u8 *)out.ptr, head ? 0 : out.len - STATUS_LEN};
+    size_t body_len = out.len - STATUS_LEN;
+    answer->status = atoi(out.ptr + body_len);
+    // For HEAD curl prints the headers where the body would be.
+    if (r->method == HTTP_HEAD) body_len = 0;
+    out.ptr[body_len] = 0;
+    answer->body = (Bytes){(u8 *)out.ptr, body_len};
     return true;
 }
 
 typedef struct {
-    ChunkFn on_chunk;
-    void *ctx;
     const char *dest;
     int file;
+    Sha256 *hash;
 } Sink;
 
-static bool copy_stream(int from, Sink *s, Err *err) {
+static bool copy_stream(int from, const Sink *to, Err *err) {
     u8 chunk[HTTP_CHUNK];
     for (;;) {
         ssize_t n = read_some(from, chunk, sizeof chunk);
         if (n < 0) return fail_system(err, "curl read", errno);
         if (n == 0) return true;
-        if (!write_fd(s->file, chunk, (size_t)n)) return fail_system(err, s->dest, errno);
-        if (s->on_chunk) s->on_chunk(s->ctx, chunk, (size_t)n);
+        if (!write_fd(to->file, chunk, (size_t)n)) return fail_system(err, to->dest, errno);
+        if (to->hash) sha256_add(to->hash, chunk, (size_t)n);
     }
 }
 
-static bool run_download(Arena *a, const HttpRequest *r, Sink *s, Err *err) {
+static bool run_download(Arena *a, const HttpRequest *r, const Sink *to, Err *err) {
     StrList args = common_args(a, r);
     list_push(&args, "-f");
     push_address(&args, r);
     Curl c;
     if (!curl_start(&c, &args, NULL, err)) return false;
-    bool copied = copy_stream(c.out, s, err);
+    bool copied = copy_stream(c.out, to, err);
     if (!copied) kill(c.pid, SIGKILL); // it may be waiting for a slow server
     char *message;
     bool ok = curl_finish(a, &c, &message);
@@ -188,12 +195,12 @@ static bool run_download(Arena *a, const HttpRequest *r, Sink *s, Err *err) {
     return *message ? fail(err, "%s", message) : fail(err, "curl failed downloading %s", r->text);
 }
 
-bool http_save(const HttpRequest *r, const char *dest, ChunkFn on_chunk, void *ctx, Err *err) {
-    Sink s = {on_chunk, ctx, dest, open(dest, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)};
-    if (s.file < 0) return fail_system(err, dest, errno);
+bool http_save(const HttpRequest *r, const char *dest, Sha256 *hash, Err *err) {
+    int file = open(dest, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    if (file < 0) return fail_system(err, dest, errno);
     Arena a = {0};
-    bool ok = run_download(&a, r, &s, err);
+    bool ok = run_download(&a, r, &(Sink){dest, file, hash}, err);
     arena_release(&a);
-    if (close(s.file) && ok) ok = fail_system(err, dest, errno); // a full disk can show up only now
+    if (close(file) && ok) ok = fail_system(err, dest, errno); // a full disk can show up only here
     return ok;
 }

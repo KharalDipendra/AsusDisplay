@@ -81,7 +81,7 @@ Caps caps_parse(Arena *a, const char *raw) {
             used = start;
             continue;
         } // the values of something that is not a code
-        codes_add(c.present, (u8)code);
+        codes_add(&c.present, (u8)code);
         c.range[code].start = start;
         c.range[code].len = (u16)(used - start);
     }
@@ -101,7 +101,7 @@ bool caps_value(const Caps *c, u8 code, u16 value) {
     return false;
 }
 size_t caps_count(const Caps *c) {
-    return codes_count(c->present);
+    return codes_count(&c->present);
 }
 
 bool caps_nits(const Caps *c, u16 *min_nits, u16 *div_nits) {

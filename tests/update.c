@@ -1,6 +1,7 @@
 // Updates: which version is newer, which file fits this installation, and that nothing unverified
 // is ever installed.
 #include "online/update.h"
+#include "online/version_compare.h"
 #include "base/console.h"
 #include "base/environment.h"
 #include "base/file.h"

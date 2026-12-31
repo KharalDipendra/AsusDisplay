@@ -5,6 +5,8 @@
 #include "base/str_list.h"
 #include "base/text.h"
 #include "base/thread.h"
+#include "monitor/dial_owner.h"
+#include "system/calibration.h"
 #include "system/icc.h"
 #include "worker.h"
 
@@ -232,12 +234,13 @@ static bool change_dial(Worker *w, const char *what, DialChange c) {
 static void set_dial_mode(Worker *w, DialMode mode) {
     bool done = change_dial(w, "Dial mode change failed", (DialChange){.mode = mode});
     Monitor *m = worker_monitor(w, w->active);
-    if (done && mode == DIAL_OSD && m) dial_claim(m);
+    if (done && mode == DIAL_OSD && m) monitor_claim_dial(m);
 }
 
 // In the mode "OSD" the computer has to pass on what the dial does to the monitor.
 void worker_poll_dial(Worker *w) {
-    u8 report[32], actions[DIAL_MAX_ACTIONS];
+    u8 report[DIAL_REPORT_LEN];
+    DialAction actions[DIAL_MAX_ACTIONS];
     int len = 0;
     while (w->has_dial && (len = hid_read(&w->dial, report, sizeof report, 0, NULL)) > 0) {
         size_t count = dial_parse_report(report, (size_t)len, actions);

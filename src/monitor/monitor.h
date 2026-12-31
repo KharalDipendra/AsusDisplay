@@ -19,21 +19,21 @@ typedef struct {
 
 // Values for several codes at once: profiles, undo and compare.
 typedef struct {
-    u64 has[4];
+    CodeSet has;
     u16 value[256];
 } VcpSet;
 static inline bool set_has(const VcpSet *s, u8 code) {
-    return codes_have(s->has, code);
+    return codes_have(&s->has, code);
 }
 static inline void set_put(VcpSet *s, u8 code, u16 value) {
-    codes_add(s->has, code);
+    codes_add(&s->has, code);
     s->value[code] = value;
 }
 static inline void set_drop(VcpSet *s, u8 code) {
-    codes_drop(s->has, code);
+    codes_drop(&s->has, code);
 }
 static inline size_t set_count(const VcpSet *s) {
-    return codes_count(s->has);
+    return codes_count(&s->has);
 }
 
 // Replies collected during one refresh, so a code shared by several settings is read once.
@@ -61,7 +61,7 @@ typedef struct {
     Err caps_err;
     u8 caps_state, version_state, catalog_state, supported_state, old_layout_state;
     Vcp version, shadow[256];
-    u64 known[4]; // the codes whose `shadow` is still true
+    CodeSet known; // the codes whose `shadow` is still true
     Feature features[MAX_FEATURES];
     bool supported[MAX_FEATURES];
     size_t feature_count;

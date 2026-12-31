@@ -40,7 +40,7 @@
 #else
 #include "system/autostart_linux.c"
 #endif
-#include "system/programs.h"
+#include "system/program_list.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -296,13 +296,22 @@ static int id_of_key(u8 mods, int key) {
     return -1;
 }
 
-bool idle_time_ms(u64 *out) {
+struct IdleWatch {
+    char nothing;
+};
+IdleWatch *idle_watch_start(Arena *a) {
+    return NEW(a, IdleWatch);
+}
+void idle_watch_stop(IdleWatch *watch) {
+    (void)watch;
+}
+bool idle_time_ms(IdleWatch *watch, u64 *out) {
+    (void)watch;
     mutex_lock(&pc.lock);
     *out = pc.idle_ms;
     mutex_unlock(&pc.lock);
     return true;
 }
-void idle_end(void) {}
 void overlay_identify(const OsDisplay *displays, size_t count) {
     (void)displays, (void)count;
 }

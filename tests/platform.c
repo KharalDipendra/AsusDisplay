@@ -11,8 +11,10 @@
 #include "base/utf16.h"
 #include "monitor/catalog.h"
 #include "remote/connection.h"
+#include "system/calibration.h"
+#include "system/displays.h"
 #include "system/icc.h"
-#include "system/os_controls.h"
+#include "system/theme.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32

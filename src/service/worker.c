@@ -36,6 +36,7 @@ static void emit_profiles(Worker *w) {
 static void worker_init(Worker *w, const Settings *s, bool all_vcp) {
     *w = (Worker){.settings = *s, .all_vcp = all_vcp, .last_pip_mode = 1, .osd_open_on = -1};
     w->settings.sleep_multiplier = sane_sleep_multiplier(s->sleep_multiplier);
+    w->idle = idle_watch_start(&w->arena);
     w->appsync = appsync_load(&w->appsync_arena);
     w->schedule = schedule_load(&w->schedule_arena);
     w->zen = zen_config_load();
@@ -49,7 +50,7 @@ static void worker_free(Worker *w) {
     for (size_t i = 0; i < w->bar_count; i++)
         hid_close(&w->bars[i]);
     if (w->has_dial) hid_close(&w->dial);
-    idle_end();
+    idle_watch_stop(w->idle);
     Arena *arenas[] = {&w->arena,          &w->monitors_arena, &w->os_arena,      &w->appsync_arena,
                        &w->schedule_arena, &w->bar_arena,      &w->bar_auto_arena};
     for (size_t i = 0; i < COUNT(arenas); i++)
