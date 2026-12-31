@@ -1,8 +1,10 @@
 // What the widgets do when they are clicked, dragged and typed into. Events are made here and the
 // picture goes to plain memory.
+#include "check.h"
 #include "base/error.h"
 #include "base/text.h"
 #include "desktop/desktop.h"
+#include "desktop/clipboard.h"
 #include "ui/run.h"
 #include "ui/shell.h"
 #include "ui/ui_state.h" // to look at what is where
@@ -14,20 +16,12 @@ enum { WIDTH = 900, HEIGHT = 600 };
 static Ui *ui;
 static u32 pixels[WIDTH * HEIGHT];
 static char clipboard[600];
-static int failures;
 
 char *clipboard_get(Arena *a) {
     return clipboard[0] ? str_dup(a, clipboard) : NULL;
 }
 void clipboard_set(const char *text) {
     copy_text(clipboard, sizeof clipboard, text);
-}
-
-#define CHECK(condition) check((condition), #condition, __LINE__)
-static void check(bool ok, const char *what, int line) {
-    if (ok) return;
-    printf("FAIL line %d: %s\n", line, what);
-    failures++;
 }
 
 // ---- driving it
@@ -83,6 +77,10 @@ static void wheel(int x, int y, float dy, u8 mods) {
 }
 static void key(int code, u8 mods) {
     send((DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = code, .mods = mods}});
+    run();
+}
+static void held_key(int code) { // what comes again and again while a key stays down
+    send((DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = code, .repeat = true}});
     run();
 }
 static void type(const char *text) {
@@ -143,8 +141,11 @@ static void test_buttons(void) {
     show(button_page);
     key(KEY_TAB, 0);
     key(KEY_SPACE, 0);
+    held_key(KEY_SPACE);
+    held_key(KEY_ENTER);
     CHECK(buttons.presses == 4);
-    key(KEY_TAB, 0);
+    held_key(KEY_TAB); // the other keys do repeat
+    CHECK(ui->input.focus == ui_id(ui, "switch"));
     key(KEY_ENTER, 0);
     CHECK(buttons.on);
     key(KEY_TAB, 0);
@@ -453,6 +454,32 @@ static void test_scrolling(void) {
     CHECK(scrolled_clicks == 1);
 }
 
+// ---- a page with very many controls
+
+static int crowd_yes;
+static void crowded_page(void) {
+    ui_page(ui, "crowd", NULL);
+    ui_hbox_wrap(ui, 2);
+    for (int i = 0; i < 1500; i++) {
+        ui_push_index(ui, i);
+        ui_swatch(ui, "one", ui_colors(ui)->foam, false);
+        ui_pop_index(ui);
+    }
+    ui_end(ui);
+    ui_end(ui);
+    ui_dialog(ui, "dialog", 400, "Sure?", "Text");
+    ui_dialog_buttons(ui);
+    crowd_yes += ui_button(ui, "yes", "Yes", BUTTON_PRIMARY, false);
+    ui_end(ui);
+    ui_end(ui);
+}
+static void test_many_controls(void) {
+    show(crowded_page);
+    CHECK(ui->hits.count > 1500);
+    click_on("yes"); // drawn last
+    CHECK(crowd_yes == 1);
+}
+
 // ---- the window
 
 static bool maximized;
@@ -666,6 +693,7 @@ int main(void) {
     test_field();
     test_dialog();
     test_scrolling();
+    test_many_controls();
     test_window();
     test_idle();
     test_random_events();

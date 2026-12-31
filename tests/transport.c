@@ -1,34 +1,18 @@
-// The parts of the transports that need no hardware: which buses to try, HID matching, addresses
-// and headers.
+// The parts of the transports that need no hardware: messages, which buses to try, HID matching.
+#include "check.h"
 #include "base/buf.h"
-#include "base/console.h"
-#include "base/environment.h"
-#include "base/file.h"
-#include "base/text.h"
 #include "bus/ddc.h"
 #include "bus/hid.h"
-#include "bus/http.h"
 #include "bus/i2c_buses.h"
 #include "bus/packet.h"
 #include <string.h>
 #ifndef _WIN32
 #include <fcntl.h>
-#include <stdlib.h>
-#include <unistd.h>
 #endif
 
-static int g_failed;
 static Arena g_arena;
-
-static void check(bool ok, const char *what, const char *detail) {
-    if (ok) return;
-    err_fmt("FAILED: %s: %s\n", what, detail);
-    g_failed++;
-}
-static void check_text(const char *got, const char *want, const char *what) {
-    check(str_eq(got, want), what,
-          str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)", want));
-}
+// For a loop over cases: says which one.
+#define CHECK_CASE(ok, name) check(__FILE__, __LINE__, ok, name)
 
 // ---- codes, EDID and DDC/CI messages
 
@@ -38,11 +22,11 @@ static void test_codes(void) {
     for (size_t i = 0; i < COUNT(CODES); i++)
         codes_add(&set, CODES[i]);
     codes_add(&set, 0xFF);
-    check(codes_count(&set) == COUNT(CODES), "codes", "each counts once");
-    check(codes_have(&set, 0x40) && !codes_have(&set, 0x41), "codes", "neighbours");
+    CHECK(codes_count(&set) == COUNT(CODES));
+    CHECK(codes_have(&set, 0x40) && !codes_have(&set, 0x41));
     codes_drop(&set, 0x40);
     codes_drop(&set, 0x41);
-    check(codes_count(&set) == COUNT(CODES) - 1 && !codes_have(&set, 0x40), "codes", "dropped");
+    CHECK(codes_count(&set) == COUNT(CODES) - 1 && !codes_have(&set, 0x40));
 }
 
 static void put_descriptor(u8 *edid, size_t slot, u8 type, const char *text) {
@@ -54,23 +38,23 @@ static void put_descriptor(u8 *edid, size_t slot, u8 type, const char *text) {
 static void test_edid(void) {
     u8 edid[EDID_LEN] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x06, 0xB3};
     Edid e;
-    check(edid_parse(edid, sizeof edid, &e) && !e.has_name && !e.has_serial, "EDID", "plain");
-    check_text(e.manufacturer, "AUS", "EDID manufacturer");
+    CHECK(edid_parse(edid, sizeof edid, &e) && !e.has_name && !e.has_serial);
+    CHECK_TEXT(e.manufacturer, "AUS");
     put_descriptor(edid, 1, 0xFC, " XG27UQ \n");
     put_descriptor(edid, 2, 0xFF, "S1234567890123");
-    check(edid_parse(edid, sizeof edid, &e) && e.has_name && e.has_serial, "EDID", "texts");
-    check_text(e.name, "XG27UQ", "EDID name");
-    check_text(e.serial, "S123456789012", "EDID serial number without an end mark");
-    check(!edid_parse(edid, EDID_LEN - 1, &e), "EDID", "too short");
+    CHECK(edid_parse(edid, sizeof edid, &e) && e.has_name && e.has_serial);
+    CHECK_TEXT(e.name, "XG27UQ");
+    CHECK_TEXT(e.serial, "S123456789012");
+    CHECK(!edid_parse(edid, EDID_LEN - 1, &e));
     edid[7] = 1;
-    check(!edid_parse(edid, sizeof edid, &e), "EDID", "wrong start");
+    CHECK(!edid_parse(edid, sizeof edid, &e));
 }
 
 static void check_packet(Packet p, const char *want) {
     Buf hex = {.arena = &g_arena};
     for (size_t i = 0; i < p.len; i++)
         buf_fmt(&hex, "%02X", p.buf[i]);
-    check_text(buf_str(&hex), want, "request");
+    CHECK_TEXT(buf_str(&hex), want);
 }
 
 static void test_messages(void) {
@@ -80,28 +64,25 @@ static void test_messages(void) {
 
     u8 answer[VCP_REPLY_LEN] = {0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x01, 0x64, 0x00, 0x32, 0xF3};
     Vcp v = {0};
-    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_OK && v.max == 0x0164
-              && v.current == 0x32,
-          "reply", "value");
-    check(reply_vcp(answer, sizeof answer, 0x12, &v) == REPLY_RETRY, "reply", "to another code");
-    check(reply_vcp(answer, sizeof answer - 1, 0x10, &v) == REPLY_RETRY, "reply", "cut off");
+    CHECK(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_OK && v.max == 0x0164
+          && v.current == 0x32);
+    CHECK(reply_vcp(answer, sizeof answer, 0x12, &v) == REPLY_RETRY);
+    CHECK(reply_vcp(answer, sizeof answer - 1, 0x10, &v) == REPLY_RETRY);
     answer[9] ^= 1;
-    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_RETRY, "reply", "damaged");
+    CHECK(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_RETRY);
     answer[9] ^= 1;
     answer[3] = 1;
     answer[10] ^= 1;
-    check(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_UNSUPPORTED, "reply", "unknown code");
+    CHECK(reply_vcp(answer, sizeof answer, 0x10, &v) == REPLY_UNSUPPORTED);
     const u8 nothing[VCP_REPLY_LEN] = {0x6E, 0x80, 0xBE};
-    check(reply_vcp(nothing, sizeof nothing, 0x10, &v) == REPLY_RETRY, "reply", "no data yet");
+    CHECK(reply_vcp(nothing, sizeof nothing, 0x10, &v) == REPLY_RETRY);
 
     const u8 caps[] = {0x6E, 0x85, 0xE3, 0x00, 0x20, '(', 'a', 0x31};
     const u8 *text;
     size_t len;
-    check(reply_caps(caps, sizeof caps, 0x20, &text, &len) == REPLY_OK && len == 2
-              && !memcmp(text, "(a", 2),
-          "reply", "capabilities");
-    check(reply_caps(caps, sizeof caps, 0x40, &text, &len) == REPLY_RETRY, "reply",
-          "another piece of the capabilities");
+    CHECK(reply_caps(caps, sizeof caps, 0x20, &text, &len) == REPLY_OK && len == 2
+          && !memcmp(text, "(a", 2));
+    CHECK(reply_caps(caps, sizeof caps, 0x40, &text, &len) == REPLY_RETRY);
 }
 
 // ---- buses
@@ -119,13 +100,13 @@ static void test_names(void) {
     static const char *const internal[] = {"eDP-1", "EDP-2", "LVDS-1", "lvds-2", "DSI-1", "dsi-0"};
     static const char *const external[] = {"DP-1", "HDMI-A-1", "DVI-D-1", "VGA-1", "ED", ""};
     for (size_t i = 0; i < COUNT(gpu); i++)
-        check(is_gpu_adapter(gpu[i]), "graphics card adapter", gpu[i]);
+        CHECK_CASE(is_gpu_adapter(gpu[i]), gpu[i]);
     for (size_t i = 0; i < COUNT(other); i++)
-        check(!is_gpu_adapter(other[i]), "adapter to leave alone", other[i]);
+        CHECK_CASE(!is_gpu_adapter(other[i]), other[i]);
     for (size_t i = 0; i < COUNT(internal); i++)
-        check(is_internal_panel(internal[i]), "internal panel", internal[i]);
+        CHECK_CASE(is_internal_panel(internal[i]), internal[i]);
     for (size_t i = 0; i < COUNT(external); i++)
-        check(!is_internal_panel(external[i]), "external output", external[i]);
+        CHECK_CASE(!is_internal_panel(external[i]), external[i]);
 
     static const struct {
         const char *name;
@@ -136,7 +117,7 @@ static void test_names(void) {
         {"card1", NO_BUS},
     };
     for (size_t i = 0; i < COUNT(buses); i++)
-        check(bus_number(buses[i].name) == buses[i].bus, "bus number", buses[i].name);
+        CHECK_CASE(bus_number(buses[i].name) == buses[i].bus, buses[i].name);
 }
 
 static const char *chosen(Connector *c, size_t connectors, Adapter *ad, size_t adapters) {
@@ -164,21 +145,20 @@ static void test_choosing(void) {
         {9, "AMDGPU DM i2c hw bus 9"},         {0, "SMBus I801 adapter"},
         {2, "NVIDIA i2c adapter 2 at 1:00.0"}, {2, "NVIDIA i2c adapter 2 at 1:00.0"},
     };
-    check_text(chosen(c, COUNT(c), ad, COUNT(ad)), "2 -, 4 DP-1, 9 HDMI-A-1", "buses");
-    check_text(chosen(NULL, 0, ad, 2), "3 -, 4 -", "buses without connectors");
-    check_text(chosen(NULL, 0, NULL, 0), "", "no buses");
+    CHECK_TEXT(chosen(c, COUNT(c), ad, COUNT(ad)), "2 -, 4 DP-1, 9 HDMI-A-1");
+    CHECK_TEXT(chosen(NULL, 0, ad, 2), "3 -, 4 -");
+    CHECK_TEXT(chosen(NULL, 0, NULL, 0), "");
     // An internal panel that shares its bus with an external output does not hide that output.
     Connector shared[] = {{.name = "eDP-1", .aux_bus = 1, .ddc_bus = 2},
                           {.name = "DP-1", .aux_bus = 1, .ddc_bus = NO_BUS}};
-    check_text(chosen(shared, 2, NULL, 0), "1 DP-1", "shared bus");
+    CHECK_TEXT(chosen(shared, 2, NULL, 0), "1 DP-1");
 }
 
 static void test_caps_text(void) {
-    check_text(caps_text(&g_arena, (u8[]){'(', 'a', ')', 0, ' ', 0}, 6, true), "(a)", "padding");
-    check_text(caps_text(&g_arena, (u8[]){'(', 'a', ')', ' ', 0}, 5, false), "(a) ", "space kept");
-    check_text(caps_text(&g_arena, (u8[]){'a', 0, 'b', 0x80, 'c'}, 5, true), "a\uFFFDb\uFFFDc",
-               "bytes that are not text");
-    check_text(caps_text(&g_arena, (u8[]){0, 0}, 2, true), "", "only padding");
+    CHECK_TEXT(caps_text(&g_arena, (u8[]){'(', 'a', ')', 0, ' ', 0}, 6, true), "(a)");
+    CHECK_TEXT(caps_text(&g_arena, (u8[]){'(', 'a', ')', ' ', 0}, 5, false), "(a) ");
+    CHECK_TEXT(caps_text(&g_arena, (u8[]){'a', 0, 'b', 0x80, 'c'}, 5, true), "a\uFFFDb\uFFFDc");
+    CHECK_TEXT(caps_text(&g_arena, (u8[]){0, 0}, 2, true), "");
 }
 
 // ---- HID
@@ -204,13 +184,12 @@ static void test_uevent(void) {
     for (size_t i = 0; i < COUNT(cases); i++) {
         char serial[128];
         bool match = hid_parse_uevent(cases[i].text, 0x0B05, 0x1AC8, serial);
-        check(match == cases[i].match, "uevent match", cases[i].text);
-        if (match && cases[i].match) check_text(serial, cases[i].serial, "uevent serial");
+        CHECK_CASE(match == cases[i].match, cases[i].text);
+        if (match && cases[i].match) CHECK_TEXT(serial, cases[i].serial);
     }
     char serial[128], line[400] = "HID_ID=3:B05:1AC8\nHID_UNIQ=";
     memset(line + strlen(line), 'x', 300);
-    check(hid_parse_uevent(line, 0x0B05, 0x1AC8, serial) && strlen(serial) == 127, "uevent",
-          "long serial number is cut");
+    CHECK(hid_parse_uevent(line, 0x0B05, 0x1AC8, serial) && strlen(serial) == 127);
 }
 
 static void test_hid_filter(void) {
@@ -219,17 +198,14 @@ static void test_hid_filter(void) {
                             .usages = {{0xFFC0, 0x0E}, {0xFF00, 0}},
                             .usage_count = 2,
                             .min_feature_len = 32};
-    check(hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 32}), "HID filter", "exact usage");
-    check(hid_fits(&dial, &(HidAbilities){0xFF00, 0x77, 0, 64}), "HID filter",
-          "any usage of a page");
-    check(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0F, 0, 32}), "HID filter", "wrong usage");
-    check(!hid_fits(&dial, &(HidAbilities){0x0001, 0x02, 0, 32}), "HID filter", "mouse collection");
-    check(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 8}), "HID filter",
-          "feature report too short");
+    CHECK(hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 32}));
+    CHECK(hid_fits(&dial, &(HidAbilities){0xFF00, 0x77, 0, 64}));
+    CHECK(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0F, 0, 32}));
+    CHECK(!hid_fits(&dial, &(HidAbilities){0x0001, 0x02, 0, 32}));
+    CHECK(!hid_fits(&dial, &(HidAbilities){0xFFC0, 0x0E, 0, 8}));
     const HidFilter bar = {.min_output_len = 65};
-    check(hid_fits(&bar, &(HidAbilities){1, 2, 65, 0})
-              && !hid_fits(&bar, &(HidAbilities){1, 2, 64, 0}),
-          "HID filter", "output report length");
+    CHECK(hid_fits(&bar, &(HidAbilities){1, 2, 65, 0})
+          && !hid_fits(&bar, &(HidAbilities){1, 2, 64, 0}));
 }
 
 #ifndef _WIN32
@@ -237,154 +213,44 @@ static void test_hid_filter(void) {
 static void test_hid_read(void) {
     int fds[2];
     if (pipe2(fds, O_NONBLOCK)) {
-        check(false, "HID read", "no pipe");
+        CHECK(false);
         return;
     }
     Hid h = {.path = "/dev/hidraw9", .fd = fds[0]};
     u8 report[8];
     Err err;
-    check(hid_read(&h, report, sizeof report, 0, &err) == 0, "HID read", "nothing waiting");
-    check(!hid_read_exact(&h, report, sizeof report, 5, &err), "HID read", "timeout");
-    check_text(err.msg, "/dev/hidraw9: HID read timed out", "HID timeout text");
-    check(write(fds[1], "abcde", 5) == 5 && hid_read(&h, report, 3, 100, &err) == 3
-              && !memcmp(report, "abc", 3),
-          "HID read", "three bytes");
-    check(!hid_read_exact(&h, report, sizeof report, 100, &err), "HID read", "short report");
-    check_text(err.msg, "/dev/hidraw9: short HID read (2/8 bytes)", "short report text");
-    check(write(fds[1], "abcde", 5) == 5, "HID read", "write");
+    CHECK(hid_read(&h, report, sizeof report, 0, &err) == 0);
+    CHECK(!hid_read_exact(&h, report, sizeof report, 5, &err));
+    CHECK_TEXT(err.msg, "/dev/hidraw9: HID read timed out");
+    CHECK(write(fds[1], "abcde", 5) == 5 && hid_read(&h, report, 3, 100, &err) == 3
+          && !memcmp(report, "abc", 3));
+    CHECK(!hid_read_exact(&h, report, sizeof report, 100, &err));
+    CHECK_TEXT(err.msg, "/dev/hidraw9: short HID read (2/8 bytes)");
+    CHECK(write(fds[1], "abcde", 5) == 5);
     hid_flush(&h);
-    check(hid_read(&h, report, sizeof report, 0, &err) == 0, "HID flush", "drops what was waiting");
+    CHECK(hid_read(&h, report, sizeof report, 0, &err) == 0);
     close(fds[1]);
-    check(hid_read(&h, report, sizeof report, 100, &err) == -1, "HID read", "unplugged");
-    check_text(err.msg, "/dev/hidraw9: HID device disconnected", "unplugged text");
-    check(!hid_set_feature(&h, report, 0, &err)
-              && str_eq(err.msg, "invalid HID feature report length"),
-          "HID feature", err.msg);
+    CHECK(hid_read(&h, report, sizeof report, 100, &err) == -1);
+    CHECK_TEXT(err.msg, "/dev/hidraw9: HID device disconnected");
+    CHECK(!hid_set_feature(&h, report, 0, &err)
+          && str_eq(err.msg, "invalid HID feature report length"));
     hid_close(&h);
 }
-#endif
-
-// ---- HTTP
-
-static void test_good_urls(void) {
-    static const struct {
-        const char *text;
-        bool https;
-        const char *host;
-        u16 port;
-        const char *path;
-    } cases[] = {
-        {"https://github.com/a/b?c=d", true, "github.com", 443, "/a/b?c=d"},
-        {"https://[::1]:8443/v1?x=1#sec", true, "::1", 8443, "/v1?x=1"},
-        {"http://[2001:db8::1]/", false, "2001:db8::1", 80, "/"},
-        {"https://github.com?foo=bar#baz", true, "github.com", 443, "/?foo=bar"},
-        {"https://github.com#frag", true, "github.com", 443, "/"},
-        {"http://127.0.0.1:65535", false, "127.0.0.1", 65535, "/"},
-        {"https://example.com:0443/x@y", true, "example.com", 443, "/x@y"},
-    };
-    for (size_t i = 0; i < COUNT(cases); i++) {
-        Url u;
-        Err err = {0};
-        if (!url_parse(&g_arena, cases[i].text, &u, &err)) {
-            check(false, cases[i].text, err.msg);
-            continue;
-        }
-        check(u.https == cases[i].https && u.port == cases[i].port, "scheme and port",
-              cases[i].text);
-        check_text(u.host, cases[i].host, cases[i].text);
-        check_text(u.path, cases[i].path, cases[i].text);
-    }
-}
-
-static void test_bad_urls(void) {
-    static const char *const bad[] = {
-        "",
-        "ftp://github.com/a",
-        "file:///etc/passwd",
-        "javascript:alert(1)",
-        "//github.com/a",
-        "HTTPS://github.com",
-        "https://",
-        "https:///",
-        "https://:443/",
-        "https://?a=1",
-        "https://#frag",
-        "https://[]/",
-        "https://[::1]:0/",
-        "https://example.com:0/x",
-        "https://example.com:65536/x",
-        "https://example.com:4294967739/x",
-        "https://example.com:+443/x",
-        "https://example.com:-443/x",
-        "https://example.com:/x",
-        "https://github.com@evil.com/x",
-        "https://user:pass@github.com/x",
-        "https://[::1/a",
-        "https://::1]/a",
-        "https://[::1]evil/a",
-        "https://[bad!]/a",
-        "https://a:1:2/",
-        "https://example.com/a b",
-        "https://example.com/\r\nX-Inject: 1",
-        "https://example.com/\nX-Inject: 1",
-        "https://example.com/\tpath",
-        "https://example.com/\u00A0nb",
-        "https://example.com/\u2028",
-        "https://example.com/\x7F",
-    };
-    for (size_t i = 0; i < COUNT(bad); i++) {
-        Url u;
-        check(!url_parse(&g_arena, bad[i], &u, NULL), "address must be refused", bad[i]);
-    }
-    Err err;
-    http_get(&g_arena, "https://example.com:0/x", NULL, 0, 1, &err);
-    check_text(err.msg, "invalid port in URL: https://example.com:0/x", "error text");
-}
-
-static void test_headers(void) {
-    static const struct {
-        HttpHeader header;
-        bool ok;
-    } cases[] = {
-        {{"Accept", "application/json"}, true},
-        {{"X", ""}, true},
-        {{"", "v"}, false},
-        {{"Bad:Name", "v"}, false},
-        {{"Bad Name", "v"}, false},
-        {{"Key\r\n", "v"}, false},
-        {{"Key", "val\r\nEvil: 1"}, false},
-        {{"Key", "val\nEvil: 1"}, false},
-        {{"Key\x7F", "v"}, false},
-    };
-    for (size_t i = 0; i < COUNT(cases); i++)
-        check(http_headers_valid(&cases[i].header, 1, NULL) == cases[i].ok, "header",
-              cases[i].header.name);
-    // Refused before anything is sent, wherever the bad one stands.
-    const HttpHeader mixed[] = {{"Accept", "x"}, {"Key", "a\nb"}};
-    Err err;
-    check(!http_post_json(&g_arena, "http://127.0.0.1:9/", "{}", mixed, 2, 1, &err), "header",
-          "second one is bad");
-    check_text(err.msg, "invalid HTTP header value for Key", "header text");
-}
-
-static void test_download_refusal(void) {
-    const char *file = path_join(&g_arena, temp_dir(&g_arena), "asusdisplay-transport-test");
-    write_text(file, "keep", NULL);
-    check(!http_download("ftp://example.com/x", file, 1, NULL, NULL), "download", "bad address");
-    check_text(read_text(&g_arena, file), "keep", "a refused download leaves the file alone");
-    remove_file(file);
-}
-
-#ifndef _WIN32
-// Nothing listens on port 1, so curl fails before there is any answer. Its reason must reach the
-// person.
-static void test_no_connection(void) {
-    Err err;
-    setenv("https_proxy", "http://127.0.0.1:1", 1);
-    setenv("no_proxy", "", 1);
-    check(!http_get(&g_arena, "https://example.com/", NULL, 0, 5, &err), "no connection",
-          "gave an answer");
-    check(str_findi(err.msg, "curl") && !str_findi(err.msg, "HTTP 0"), "no connection", err.msg);
+#else
+// The system's reason belongs into every message.
+static void test_hid_reports(void) {
+    Hid h = {.path = "lamp", .file = INVALID_HANDLE_VALUE};
+    u8 report[8] = {0};
+    Err err = {0};
+    CHECK(!hid_set_output(&h, report, sizeof report, &err)
+          && str_starts(err.msg, "lamp: HidD_SetOutputReport failed: ")
+          && str_findi(err.msg, "(os error "));
+    CHECK(!hid_set_feature(&h, report, sizeof report, &err)
+          && str_starts(err.msg, "lamp: HidD_SetFeature failed: ")
+          && str_findi(err.msg, "(os error "));
+    CHECK(!hid_get_feature(&h, report, sizeof report, &err)
+          && str_starts(err.msg, "lamp: HidD_GetFeature failed: ")
+          && str_findi(err.msg, "(os error "));
 }
 #endif
 
@@ -399,14 +265,9 @@ int main(void) {
     test_hid_filter();
 #ifndef _WIN32
     test_hid_read();
-#endif
-    test_good_urls();
-    test_bad_urls();
-    test_headers();
-    test_download_refusal();
-#ifndef _WIN32
-    test_no_connection();
+#else
+    test_hid_reports();
 #endif
     arena_release(&g_arena);
-    return g_failed != 0;
+    return failures != 0;
 }

@@ -7,7 +7,8 @@ OLD and NEW are the two programs, FAKE_LIBRARY is tests/fake/i2c.c as a shared l
 
 Both programs run in the same folder, one after the other, each time with fresh copies of the simulated devices, an empty config folder and
 stand-ins for curl, xrandr, gsettings and the like. Compared are the text on stdout and stderr, the exit code, every value written to a
-device, every call of a stand-in, every request to a running app, and every file left behind with its content and permissions.
+device, every call of a stand-in, every request to a running app, and every file left behind with its content and permissions. Only the order in
+which the settings of a monitor are listed may differ.
 """
 import argparse
 import json
@@ -52,26 +53,31 @@ echo "{name}: $*" >> "$LOGS/tools.log"
 exit {code}
 """
 
-# Answers from $WEB, by the last part of the address. $WEB/NAME.status holds a status other than 200.
-CURL = """#!/bin/sh
-format= head= fail= read_body= address= previous=
+# Answers from $WEB, by the last part of the address. $WEB/NAME.status holds a status other than 200. With -I there may be several addresses,
+# after "--", and each gets the line that -w asks for.
+CURL = r"""#!/bin/sh
+format= head= fail= read_body= addresses= previous=
 for word in "$@"; do
     case $previous in -w) format=$word ;; esac
     case $word in -I) head=1 ;; -f) fail=1 ;; @-) read_body=1 ;; esac
-    previous=$word address=$word
+    [ "$previous" = -- ] || [ -n "$addresses" ] && addresses="$addresses $word"
+    previous=$word
 done
 body=
 [ -n "$read_body" ] && body=$(/bin/cat)
-echo "curl: ${head:+HEAD }$address $body" >> "$LOGS/tools.log"
-file=$WEB/${address##*/} status=404
-[ -f "$file" ] && status=200
-[ -f "$file.status" ] && read -r status < "$file.status"
-if [ -n "$fail" ] && [ "$status" -ge 400 ]; then
-    echo "curl: (22) The requested URL returned error: $status" >&2
-    exit 22
-fi
-[ -z "$head" ] && [ -f "$file" ] && /bin/cat "$file"
-[ -n "$format" ] && printf '%s%s' "${format%%%*}" "$status"
+for address in ${addresses:-$previous}; do
+    echo "curl: ${head:+HEAD }$address $body" >> "$LOGS/tools.log"
+    file=$WEB/${address##*/} status=404
+    [ -f "$file" ] && status=200
+    [ -f "$file.status" ] && read -r status < "$file.status"
+    if [ -n "$fail" ] && [ "$status" -ge 400 ]; then
+        echo "curl: (22) The requested URL returned error: $status" >&2
+        exit 22
+    fi
+    [ -z "$head" ] && [ -f "$file" ] && /bin/cat "$file"
+    case $format in *}"
+") printf '%s\n' "$status" ;; ?*) printf '%s%s' "${format%%%*}" "$status" ;; esac
+done
 exit 0
 """
 
@@ -196,6 +202,37 @@ def show(value):
     return text if len(text) < 2500 else text[:2500] + f"... ({len(text)} characters)"
 
 
+LISTS_SETTINGS = ("status", "features", "debug", "report")
+
+
+def sorted_settings(value):
+    """JSON in which settings are in the order of their keys."""
+    if isinstance(value, dict):
+        return {k: sorted_settings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        items = [sorted_settings(v) for v in value]
+        by_key = all(isinstance(v, dict) and "key" in v for v in items)
+        return sorted(items, key=lambda v: v["key"]) if by_key else items
+    return sorted_lines(value) if isinstance(value, str) else value
+
+
+def sorted_lines(text):
+    """The lines between two empty lines in alphabetical order. A line far to the right belongs to the one above it."""
+    blocks = text.replace("\n" + " " * 37, "\0").split("\n\n")
+    return "\n\n".join("\n".join(sorted(block.split("\n"))) for block in blocks)
+
+
+def same_but_for_order(step, old, new):
+    """Old and new have the settings of a monitor in a different order, which is the only thing allowed to differ."""
+    if not any(word in LISTS_SETTINGS for word in step):
+        return False
+    old, new = old.decode("utf-8", "replace"), new.decode("utf-8", "replace")
+    try:
+        return sorted_settings(json.loads(old)) == sorted_settings(json.loads(new))
+    except ValueError:
+        return sorted_lines(old) == sorted_lines(new)
+
+
 def first_difference(old, new):
     """The lines around the first difference of two texts."""
     a, b = show_lines(old), show_lines(new)
@@ -221,7 +258,7 @@ def compare(folder, args, numbered_case):
     desk = ",".join(case.desk) + "".join(f" [{f}]" for f in case.faults)
     for step, a, b in zip(case.steps, old[0], new[0]):
         for what, x, y in zip(("exit code", "stdout", "stderr"), a, b):
-            if x != y:
+            if x != y and not (what == "stdout" and same_but_for_order(step, x, y)):
                 problems.append(f"  asusdisplay {' '.join(step)}\n    on {desk}: {what}\n{first_difference(x, y)}")
     for name in sorted(old[1].keys() | new[1].keys()):
         a, b = old[1].get(name, ("missing", b"")), new[1].get(name, ("missing", b""))
@@ -469,26 +506,20 @@ def firmware_found_cases(args):
 
 
 def app_cases():
+    """What OLD prints with a running app is less than without one, and it goes to the monitors itself when the app says nothing. NEW prints the
+    same either way and reports an error. So here are only the cases in which both agree; tests/connection.c and tests/remote.c have the rest."""
     item = {"model": "PG27AQDM", "id": "/dev/i2c-5", "text": "55", "key": "brightness", "label": "Brightness", "group": "Picture", "code": "0x10", "current": 55, "max": 100,
             "unavailable": False, "on": None, "selected": None}
-    broken = {**item, "text": "", "error": "no reply"}
     monitor = {"index": 0, "model": "PG27AQDM", "id": "/dev/i2c-5", "connector": "DP-1", "manufacturer": "AUS", "serial": "S1", "product_line": "Gaming", "is_asus": True, "is_oled": True}
-    status = {"model": "PG27AQDM", "id": "/dev/i2c-5", "connector": "DP-1", "features": [item, broken, {**item, "group": "Écran", "key": "contrast", "on": True}, {"key": "x"}]}
-    lines = ["list", "list --json", "status", "status --json", "status --all", "-d 1 status", "get brightness", "get brightness --json", "-d é get brightness", "set brightness 40",
-             "set brightness 40 --json", "set brightness -5 -f", "profile apply Work", "profile apply Work --json", "profile apply", "features", "raw 0x10", "-v list", "--no-cache list",
-             "-b 5 list", "--sleep-mult 2 list", "--sleep-mult 1.0 list"]
-    whole = {"list": {"ok": True, "monitors": [monitor, {"index": 1, "model": "x", "id": "y", "extra": 1}]}, "status": {"ok": True, "statuses": [status]},
-             "get": {"ok": True, "items": [item]}, "set": {"ok": True}, "apply_profile": {"ok": True, "items": [{"text": "applied"}]}}
-    several = {"list": {"ok": True}, "status": {"ok": True, "statuses": [status, {"model": "b", "id": "c"}]}, "get": {"ok": True, "items": [item, broken]},
-               "set": {"ok": True, "items": [item, item]}, "apply_profile": {"ok": True}}
-    commands = list(whole)
-    answers = [whole, several, {}, *[{c: reply for c in commands} for reply in (
-        {"ok": False, "error": "no monitor 7, see 'list'"}, {"ok": False}, {"ok": False, "error": "unknown variant `list`, expected x"}, {"ok": "yes"}, [], "nonsense", "",
-        {"ok": True, "items": [{**item, "current": 70000}], "monitors": [{"model": "x"}], "statuses": [{"id": 3}]}, {"ok": True, "items": 5, "monitors": 5, "statuses": 5},
-        {"ok": True, "items": [], "error": 4}, {"error": "x"}, {"ok": True, "items": [{**item, "max": -1}]}, {"ok": True, "items": [{"text": None}]},
-        {"ok": True, "monitors": [{**monitor, "index": -1}]}, "x" * 70000)]]
-    for answer in answers:
-        yield Case(lines, ["pg27aqdm", "xg27uq"], app=answer)
+    monitors = {"ok": True, "monitors": [monitor, {"index": 1, "model": "x", "id": "y", "extra": 1}]}
+    here = ["features", "raw 0x10", "-v list", "--no-cache list", "-b 5 list", "--sleep-mult 2 list"]
+    lines = ["list", "get brightness", "-d é get brightness", "set brightness 40", "set brightness -5 -f", "profile apply Work", "profile apply", "--sleep-mult 1.0 list"]
+    refused = [*lines, "list --json", "status", "status --json", "get brightness --json", "set brightness 40 --json", "profile apply Work --json"]
+    done = {"list": monitors, "get": {"ok": True, "items": [item]}, "set": {"ok": True, "items": [item]}, "apply_profile": {"ok": True, "items": [{"text": "applied"}]}}
+    yield Case(lines + here, ["pg27aqdm", "xg27uq"], app=done)
+    yield Case(lines, ["pg27aqdm", "xg27uq"], app={**done, "get": {"ok": True, "items": [item, {**item, "text": ""}]}})
+    for reply in ({"ok": False, "error": "no monitor 7, see 'list'"}, {"ok": False}, {"ok": False, "error": "unknown variant `list`, expected x"}):
+        yield Case(refused, ["pg27aqdm", "xg27uq"], app={command: reply for command in ("list", "status", "get", "set", "apply_profile")})
     for address in ("", "127.0.0.1:1 token", "8.8.8.8:80 token", "localhost:80", "127.0.0.1", "[::1]:1", "nonsense"):
         yield Case(["list", "get brightness"], config={"daemon.addr": address})
 

@@ -1,4 +1,5 @@
 // The font reader, with a small font made here and with damaged ones.
+#include "check.h"
 #include "draw/font/font.h"
 #include "base/error.h"
 #include "base/str_list.h"
@@ -9,20 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int failures;
-static void check(bool ok, const char *what) {
-    if (ok) return;
-    printf("FAIL %s\n", what);
-    failures++;
-}
 static bool near(float a, float b, float within) {
     return fabsf(a - b) <= within;
-}
-
-static u32 random_state = 12345;
-static u32 random_below(u32 n) {
-    random_state = random_state * 1664525 + 1013904223;
-    return (random_state >> 8) % n;
 }
 
 // ---- a font made by hand
@@ -154,31 +143,32 @@ static void test_font_values(FontKind kind) {
     Font f;
     Err err = {""};
     bool open = font_open(&f, make_font(&file, kind), 0, &err);
-    check(open, "the font made here can be opened");
+    CHECK_CASE(open, "the font made here can be opened");
     if (!open) {
         printf("     %s\n", err.msg);
         return;
     }
-    check(f.units_per_em == 1000 && f.ascent == 800 && f.descent == -200, "header values");
-    check(font_glyph(&f, 'A') == 1 && font_glyph(&f, 'B') == 2 && font_glyph(&f, 'o') == 3,
-          "characters to glyphs");
-    check(font_glyph(&f, 'C') == 0 && font_glyph(&f, 0x10ffff) == 0, "missing characters");
-    check(font_advance(&f, 1) == 700 && font_advance(&f, 2) == 400 && font_advance(&f, 3) == 420,
-          "advance widths");
-    check(font_kerning(&f, 1, 2) == -40 && font_kerning(&f, 2, 1) == 0, "kerning");
+    CHECK_CASE(f.units_per_em == 1000 && f.ascent == 800 && f.descent == -200, "header values");
+    CHECK_CASE(font_glyph(&f, 'A') == 1 && font_glyph(&f, 'B') == 2 && font_glyph(&f, 'o') == 3,
+               "characters to glyphs");
+    CHECK_CASE(font_glyph(&f, 'C') == 0 && font_glyph(&f, 0x10ffff) == 0, "missing characters");
+    CHECK_CASE(font_advance(&f, 1) == 700 && font_advance(&f, 2) == 400
+                   && font_advance(&f, 3) == 420,
+               "advance widths");
+    CHECK_CASE(font_kerning(&f, 1, 2) == -40 && font_kerning(&f, 2, 1) == 0, "kerning");
 
     Arena a = {0};
     Outline o = {.arena = &a};
-    check(!font_outline(&f, 0, &a, &o), "the empty glyph has no outline");
-    check(font_outline(&f, 1, &a, &o), "a simple glyph");
+    CHECK_CASE(!font_outline(&f, 0, &a, &o), "the empty glyph has no outline");
+    CHECK_CASE(font_outline(&f, 1, &a, &o), "a simple glyph");
     OutlineBox b = outline_box(&o);
-    check(b.left == 100 && b.bottom == 0 && b.right == 600 && b.top == 700,
-          "bounds of a simple glyph");
-    check(font_outline(&f, 2, &a, &o), "a composite glyph");
+    CHECK_CASE(b.left == 100 && b.bottom == 0 && b.right == 600 && b.top == 700,
+               "bounds of a simple glyph");
+    CHECK_CASE(font_outline(&f, 2, &a, &o), "a composite glyph");
     b = outline_box(&o);
-    check(b.left == 100 && b.bottom == 0 && b.right == 350 && b.top == 350,
-          "bounds of a composite glyph");
-    check(font_outline(&f, 3, &a, &o) && o.count >= 5, "a round glyph");
+    CHECK_CASE(b.left == 100 && b.bottom == 0 && b.right == 350 && b.top == 350,
+               "bounds of a composite glyph");
+    CHECK_CASE(font_outline(&f, 3, &a, &o) && o.count >= 5, "a round glyph");
     arena_release(&a);
 }
 
@@ -187,7 +177,7 @@ static void test_variable_font(void) {
     Font f;
     Arena a = {0};
     if (!font_open(&f, make_font(&file, FONT_VARIABLE), 0, NULL)) {
-        check(false, "the variable font can be opened");
+        CHECK_CASE(false, "the variable font can be opened");
         return;
     }
     static const struct {
@@ -199,11 +189,11 @@ static void test_variable_font(void) {
         font_set_weight(&f, expected[i].weight);
         font_outline(&f, 1, &a, &o);
         OutlineBox b = outline_box(&o);
-        check(near(b.left, 100, 0.1f) && near(b.right, 600 + expected[i].width, 0.1f)
-                  && near(b.top, 700, 0.1f),
-              "outline of a variable font");
-        check(near(font_advance(&f, 1), 700 + expected[i].width, 0.6f),
-              "advance of a variable font");
+        CHECK_CASE(near(b.left, 100, 0.1f) && near(b.right, 600 + expected[i].width, 0.1f)
+                       && near(b.top, 700, 0.1f),
+                   "outline of a variable font");
+        CHECK_CASE(near(font_advance(&f, 1), 700 + expected[i].width, 0.6f),
+                   "advance of a variable font");
     }
     arena_release(&a);
 }

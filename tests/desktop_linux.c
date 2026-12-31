@@ -1,8 +1,9 @@
 // The Linux side of the desktop as far as it works without a display server: the queue of events,
 // keyboard layouts and accents, D-Bus messages, and cursor files.
+#include "check.h"
 #include "base/text.h"
 #include "desktop/cursor_theme.h"
-#include "bus/dbus.h"
+#include "desktop/dbus/session.h"
 #include "desktop/desktop.h"
 #include "desktop/keyboard.h"
 #include "desktop/wayland/wayland.h"
@@ -10,14 +11,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <unistd.h>
-
-static int failures;
-static void check(bool ok, const char *what) {
-    if (ok) return;
-    printf("FAIL %s\n", what);
-    failures++;
-}
 
 // ---- the queue of events
 
@@ -35,16 +28,19 @@ static void test_queue_keeps_what_matters(void) {
     queue_push(&q, moved(2));
     queue_push(&q, (DesktopEvent){.kind = EV_MOUSE_DOWN, .mouse = {.x = 2, .button = MOUSE_LEFT}});
     queue_push(&q, moved(3));
-    check(queue_pop(&q, &e) && e.kind == EV_MOUSE_MOVE && e.mouse.x == 2, "only the last move");
-    check(queue_have(&q, EV_MOUSE_DOWN) && !queue_have(&q, EV_MOUSE_UP), "what the queue has");
-    check(queue_pop(&q, &e) && e.kind == EV_MOUSE_DOWN, "a click stays between moves");
-    check(queue_pop(&q, &e) && e.mouse.x == 3 && !queue_pop(&q, &e), "the move after a click");
+    CHECK_CASE(queue_pop(&q, &e) && e.kind == EV_MOUSE_MOVE && e.mouse.x == 2,
+               "only the last move");
+    CHECK_CASE(queue_have(&q, EV_MOUSE_DOWN) && !queue_have(&q, EV_MOUSE_UP), "what the queue has");
+    CHECK_CASE(queue_pop(&q, &e) && e.kind == EV_MOUSE_DOWN, "a click stays between moves");
+    CHECK_CASE(queue_pop(&q, &e) && e.mouse.x == 3 && !queue_pop(&q, &e), "the move after a click");
 
     queue_push(&q, (DesktopEvent){.kind = EV_RESIZE, .resize = {.width = 100}});
     queue_push(&q, (DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = KEY_TAB}});
     queue_push(&q, (DesktopEvent){.kind = EV_RESIZE, .resize = {.width = 200}});
-    check(queue_pop(&q, &e) && e.resize.width == 200, "the latest size takes the place of the old");
-    check(queue_pop(&q, &e) && e.kind == EV_KEY_DOWN && !queue_pop(&q, &e), "one size is enough");
+    CHECK_CASE(queue_pop(&q, &e) && e.resize.width == 200,
+               "the latest size takes the place of the old");
+    CHECK_CASE(queue_pop(&q, &e) && e.kind == EV_KEY_DOWN && !queue_pop(&q, &e),
+               "one size is enough");
 }
 
 static void test_queue_adds_up_wheel(void) {
@@ -52,12 +48,12 @@ static void test_queue_adds_up_wheel(void) {
     DesktopEvent e;
     for (int i = 0; i < 1000; i++)
         queue_push(&q, turned(0.5f, i < 500 ? 0 : MOD_SHIFT));
-    queue_push(&q, (DesktopEvent){.kind = EV_KEY_UP, .key = {.code = KEY_TAB}});
+    queue_push(&q, (DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = KEY_TAB}});
     float plain = 0, with_shift = 0;
     while (queue_pop(&q, &e) && e.kind == EV_WHEEL)
         *(e.wheel.mods ? &with_shift : &plain) += e.wheel.dy;
-    check(e.kind == EV_KEY_UP, "many turns leave room for a key");
-    check(plain == 250 && with_shift == 250, "turns are added up, with Shift apart");
+    CHECK_CASE(e.kind == EV_KEY_DOWN, "many turns leave room for a key");
+    CHECK_CASE(plain == 250 && with_shift == 250, "turns are added up, with Shift apart");
 }
 
 static void test_full_queue(void) {
@@ -67,8 +63,8 @@ static void test_full_queue(void) {
         queue_push(&q, (DesktopEvent){.kind = EV_KEY_DOWN, .key = {.code = i}});
     size_t count = 0;
     for (; queue_pop(&q, &e); count++)
-        check(e.key.code == (int)count, "keys come in order");
-    check(count == COUNT(q.at), "a full queue loses the new ones");
+        CHECK_CASE(e.key.code == (int)count, "keys come in order");
+    CHECK_CASE(count == COUNT(q.at), "a full queue loses the new ones");
 }
 
 // ---- symbols and accents
@@ -90,8 +86,8 @@ static void test_symbols(void) {
     };
     for (size_t i = 0; i < COUNT(SYMBOLS); i++) {
         u32 symbol = symbol_from_name(SYMBOLS[i].name, strlen(SYMBOLS[i].name));
-        check(symbol == SYMBOLS[i].symbol, SYMBOLS[i].name);
-        check(symbol_char(symbol) == SYMBOLS[i].c, SYMBOLS[i].name);
+        CHECK_CASE(symbol == SYMBOLS[i].symbol, SYMBOLS[i].name);
+        CHECK_CASE(symbol_char(symbol) == SYMBOLS[i].c, SYMBOLS[i].name);
     }
 }
 
@@ -124,7 +120,7 @@ static void test_accents(void) {
             compose_feed(&c, SEQUENCES[i].typed[k], out);
             strcat(all, out);
         }
-        check(str_eq(all, SEQUENCES[i].text), SEQUENCES[i].text);
+        CHECK_CASE(str_eq(all, SEQUENCES[i].text), SEQUENCES[i].text);
     }
 }
 
@@ -153,27 +149,27 @@ static const char LAYOUT[] =
     " modifier_map Mod2 { <NMLK> }; }; };\n";
 
 static void check_layout(const Keymap *map, const char *who) {
-    check(keymap_symbol(map, KEYCODE_Q, 0, 0) == 'q', who);
-    check(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT, 0) == 'Q', who);
-    check(keymap_symbol(map, KEYCODE_Q, STATE_LOCK, 0) == 'Q', who);
-    check(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT | STATE_LOCK, 0) == 'q', who);
+    CHECK_CASE(keymap_symbol(map, KEYCODE_Q, 0, 0) == 'q', who);
+    CHECK_CASE(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT, 0) == 'Q', who);
+    CHECK_CASE(keymap_symbol(map, KEYCODE_Q, STATE_LOCK, 0) == 'Q', who);
+    CHECK_CASE(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT | STATE_LOCK, 0) == 'q', who);
     // Ctrl isn't one of those that matter.
-    check(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT | STATE_CTRL, 0) == 'Q', who);
-    check(symbol_char(keymap_symbol(map, KEYCODE_KP_7, MOD2, 0)) == '7', who);
-    check(map->num_lock == MOD2, who);
+    CHECK_CASE(keymap_symbol(map, KEYCODE_Q, STATE_SHIFT | STATE_CTRL, 0) == 'Q', who);
+    CHECK_CASE(symbol_char(keymap_symbol(map, KEYCODE_KP_7, MOD2, 0)) == '7', who);
+    CHECK_CASE(map->num_lock == MOD2, who);
 
-    check(keymap_key(map, KEYCODE_Q, STATE_SHIFT, 0) == 'Q', who);
-    check(keymap_key(map, KEYCODE_1, 0, 0) == '1', who);
-    check(keymap_key(map, KEYCODE_KP_7, 0, 0) == KEY_HOME, who);
-    check(keymap_find(map, 'Q') == KEYCODE_Q && !keymap_find(map, KEY_F12), who);
+    CHECK_CASE(keymap_key(map, KEYCODE_Q, STATE_SHIFT, 0) == 'Q', who);
+    CHECK_CASE(keymap_key(map, KEYCODE_1, 0, 0) == '1', who);
+    CHECK_CASE(keymap_key(map, KEYCODE_KP_7, 0, 0) == KEY_HOME, who);
+    CHECK_CASE(keymap_find(map, 'Q') == KEYCODE_Q && !keymap_find(map, KEY_F12), who);
 }
 
 static void test_layout_from_text(void) {
     Keymap map = {0};
-    check(wayland_keymap_read(&map, LAYOUT), "layout as text");
+    CHECK_CASE(wayland_keymap_read(&map, LAYOUT), "layout as text");
     check_layout(&map, "layout as text");
-    check(symbol_char(keymap_symbol(&map, KEYCODE_Q, 0, 1)) == 0x439, "the second layout");
-    check(keymap_key(&map, KEYCODE_Q, 0, 1) == 'Q', "a shortcut in the second layout");
+    CHECK_CASE(symbol_char(keymap_symbol(&map, KEYCODE_Q, 0, 1)) == 0x439, "the second layout");
+    CHECK_CASE(keymap_key(&map, KEYCODE_Q, 0, 1) == 'Q', "a shortcut in the second layout");
 
     // Cut anywhere, it must still end.
     char part[sizeof LAYOUT];
@@ -181,7 +177,7 @@ static void test_layout_from_text(void) {
         copy_text(part, len + 1, LAYOUT);
         wayland_keymap_read(&map, part);
     }
-    check(!wayland_keymap_read(&map, "no layout"), "text that is no layout");
+    CHECK_CASE(!wayland_keymap_read(&map, "no layout"), "text that is no layout");
     arena_release(&map.arena);
 }
 
@@ -241,16 +237,17 @@ static ByteQueue make_keymap_reply(void) {
 static void test_layout_from_x11(void) {
     ByteQueue reply = make_keymap_reply();
     Keymap map = {0};
-    check(x11_keymap_read(&map, reply.at, bytes_len(&reply)), "layout from X11");
+    CHECK_CASE(x11_keymap_read(&map, reply.at, bytes_len(&reply)), "layout from X11");
     check_layout(&map, "layout from X11");
-    check(keymap_symbol(&map, KEYCODE_KP_7, STATE_SHIFT, 0) == 0xFF95, "an entry switched off");
+    CHECK_CASE(keymap_symbol(&map, KEYCODE_KP_7, STATE_SHIFT, 0) == 0xFF95,
+               "an entry switched off");
 
     // Cut off, in memory of just that size, so that reading past it would be noticed.
     size_t map_start = bytes_len(&reply) - 2;
     for (size_t len = 0; len < map_start; len++) {
         ByteQueue part = {0};
         bytes_put(&part, reply.at, len);
-        check(!x11_keymap_read(&map, part.at, len), "a layout cut off");
+        CHECK_CASE(!x11_keymap_read(&map, part.at, len), "a layout cut off");
         bytes_free(&part);
     }
     arena_release(&map.arena);
@@ -265,7 +262,7 @@ typedef struct {
 } Line;
 static Line line_open(void) {
     int ends[2];
-    check(!socketpair(AF_UNIX, SOCK_STREAM, 0, ends), "socketpair");
+    CHECK_CASE(!socketpair(AF_UNIX, SOCK_STREAM, 0, ends), "socketpair");
     return (Line){.here = {.fd = ends[0]}, .there = {.fd = ends[1]}};
 }
 static void line_close(Line *l) {
@@ -292,28 +289,30 @@ static void test_message(void) {
     put_u32(w, 1);
     put_u32(w, 2);
     u32 serial = dbus_send(&l.here);
-    check(serial, "sending");
+    CHECK_CASE(serial, "sending");
 
     DBusMessage m = {0};
-    check(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m), "receiving");
-    check(m.kind == BUS_CALL && m.wants_reply && m.serial == serial, "a call");
-    check(str_eq(m.path, "/Menu") && str_eq(m.interface, "org.example.Menu"), "where it goes");
-    check(str_eq(m.member, "Show") && str_eq(m.error, "") && str_eq(m.sender, ""), "its fields");
+    CHECK_CASE(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m), "receiving");
+    CHECK_CASE(m.kind == BUS_CALL && m.wants_reply && m.serial == serial, "a call");
+    CHECK_CASE(str_eq(m.path, "/Menu") && str_eq(m.interface, "org.example.Menu"), "where it goes");
+    CHECK_CASE(str_eq(m.member, "Show") && str_eq(m.error, "") && str_eq(m.sender, ""),
+               "its fields");
 
     BusReader r = dbus_body(&m);
-    check(read_byte(&r) == 7 && read_u32(&r) == 1 && str_eq(read_text_value(&r), "é"), "values");
+    CHECK_CASE(read_byte(&r) == 7 && read_u32(&r) == 1 && str_eq(read_text_value(&r), "é"),
+               "values");
     BusReader dictionary = read_array(&r);
-    check(read_item(&dictionary) && read_struct(&dictionary), "a dictionary");
-    check(str_eq(read_text_value(&dictionary), "title"), "its first key");
+    CHECK_CASE(read_item(&dictionary) && read_struct(&dictionary), "a dictionary");
+    CHECK_CASE(str_eq(read_text_value(&dictionary), "title"), "its first key");
     // The value is left unread: the next entry must still be found.
-    check(read_item(&dictionary) && read_struct(&dictionary), "its second entry");
-    check(str_eq(read_text_value(&dictionary), "size"), "its second key");
+    CHECK_CASE(read_item(&dictionary) && read_struct(&dictionary), "its second entry");
+    CHECK_CASE(str_eq(read_text_value(&dictionary), "size"), "its second key");
     BusReader value = read_variant(&dictionary);
-    check(reader_is(&value, "u") && read_u32(&value) == 32, "a variant");
-    check(!read_item(&dictionary) && dictionary.ok, "the end of the dictionary");
-    check(read_struct(&r) && read_u32(&r) == (u32)-5 && read_u32(&r) == 6, "a struct");
-    check(read_u64(&r) == (2ull << 32 | 1) && r.ok && reader_is(&r, ""), "a long number");
-    check(!read_u32(&r) && !r.ok, "nothing after the end");
+    CHECK_CASE(reader_is(&value, "u") && read_u32(&value) == 32, "a variant");
+    CHECK_CASE(!read_item(&dictionary) && dictionary.ok, "the end of the dictionary");
+    CHECK_CASE(read_struct(&r) && read_u32(&r) == (u32)-5 && read_u32(&r) == 6, "a struct");
+    CHECK_CASE(read_u64(&r) == (2ull << 32 | 1) && r.ok && reader_is(&r, ""), "a long number");
+    CHECK_CASE(!read_u32(&r) && !r.ok, "nothing after the end");
     line_close(&l);
 }
 
@@ -322,11 +321,63 @@ static void test_answer(void) {
     DBusMessage m = {0};
     dbus_begin_call(&l.here, "org.example.App", "/", "org.example.App", "Quit", "");
     u32 serial = dbus_send(&l.here);
-    check(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m), "the call");
+    CHECK_CASE(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m), "the call");
     dbus_reply_error(&l.there, &m, "org.example.Error", "no");
-    check(dbus_receive_bytes(&l.here, 1, 1000) && dbus_next(&l.here, &m), "the answer");
-    check(m.kind == BUS_ERROR && m.reply_to == serial, "which call it answers");
-    check(str_eq(m.error, "org.example.Error") && !m.wants_reply, "an error answer");
+    CHECK_CASE(dbus_receive_bytes(&l.here, 1, 1000) && dbus_next(&l.here, &m), "the answer");
+    CHECK_CASE(m.kind == BUS_ERROR && m.reply_to == serial, "which call it answers");
+    CHECK_CASE(str_eq(m.error, "org.example.Error") && !m.wants_reply, "an error answer");
+    line_close(&l);
+}
+
+// ---- the tray's menu
+
+// The menu may be another one than when the panel read it, so what was clicked is found by its id.
+static void test_tray_menu(void) {
+    TrayItem items[] = {{.id = 900, .label = "Brightness"},
+                        {.id = 0x7000002, .label = "20%", .depth = 1},
+                        {.id = 7, .separator = true},
+                        {.id = 8, .label = "Quit"}};
+    Line l = line_open();
+    DBusMessage m = {0};
+    DesktopEvent e;
+    buses.session = l.there;
+    buses.tray.items = items;
+    buses.tray.count = COUNT(items);
+
+    dbus_begin_call(&l.here, "org.example.App", TRAY_MENU_PATH, "", "GetLayout", "iias");
+    put_u32(&l.here.out, 900);
+    put_i32(&l.here.out, -1);
+    put_array_end(&l.here.out, put_array(&l.here.out, 4));
+    dbus_send(&l.here);
+    CHECK(dbus_receive_bytes(&buses.session, 1, 1000) && dbus_next(&buses.session, &m)
+          && tray_menu_call(&m));
+    CHECK(dbus_receive_bytes(&l.here, 1, 1000) && dbus_next(&l.here, &m));
+    BusReader r = dbus_body(&m);
+    read_u32(&r);
+    CHECK(read_struct(&r) && read_u32(&r) == 900);
+    read_array(&r);
+    BusReader children = read_array(&r);
+    CHECK(read_item(&children));
+    BusReader child = read_variant(&children);
+    CHECK(read_struct(&child) && read_u32(&child) == 0x7000002);
+
+    static const u32 CLICKED[] = {2, 7, 0x7000002};
+    for (size_t i = 0; i < COUNT(CLICKED); i++) {
+        dbus_begin_call(&l.here, "org.example.App", TRAY_MENU_PATH, "", "Event", "isvu");
+        put_u32(&l.here.out, CLICKED[i]);
+        put_text(&l.here.out, "clicked");
+        put_signature(&l.here.out, "i");
+        put_i32(&l.here.out, 0);
+        put_u32(&l.here.out, 0);
+        dbus_send(&l.here);
+        CHECK(dbus_receive_bytes(&buses.session, 1, 1000) && dbus_next(&buses.session, &m)
+              && tray_menu_call(&m));
+    }
+    CHECK(queue_pop(&desktop.events, &e) && e.kind == EV_TRAY_MENU && e.tray_item == 0x7000002);
+    CHECK(!queue_pop(&desktop.events, &e));
+    l.there = buses.session;
+    buses.session = (DBus){.fd = -1};
+    buses.tray = (Tray){0};
     line_close(&l);
 }
 
@@ -337,24 +388,26 @@ static void test_damaged_message(void) {
     dbus_begin_signal(&l.here, "/", "org.example.App", "News", "s");
     put_u32(&l.here.out, 1000);
     dbus_send(&l.here);
-    check(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m), "a damaged signal");
+    CHECK_CASE(dbus_receive_bytes(&l.there, 1, 1000) && dbus_next(&l.there, &m),
+               "a damaged signal");
     BusReader r = dbus_body(&m);
-    check(str_eq(read_text_value(&r), "") && !r.ok, "a text that is too long");
+    CHECK_CASE(str_eq(read_text_value(&r), "") && !r.ok, "a text that is too long");
 
     // Something that isn't D-Bus at all.
-    check(dbus_send_bytes(&l.here, "HTTP/1.1 200 OK\r\n\r\n", 19), "sending something else");
+    CHECK_CASE(dbus_send_bytes(&l.here, "HTTP/1.1 200 OK\r\n\r\n", 19), "sending something else");
     dbus_receive_bytes(&l.there, 1, 1000);
-    check(!dbus_next(&l.there, &m) && l.there.failed, "something else ends the connection");
+    CHECK_CASE(!dbus_next(&l.there, &m) && l.there.failed, "something else ends the connection");
     line_close(&l);
 
-    check(signature_is_valid("a{sv}(iu)aas") && signature_is_valid(""), "signatures");
-    check(!signature_is_valid("a") && !signature_is_valid("(i") && !signature_is_valid("i)"),
-          "signatures that are not whole");
+    CHECK_CASE(signature_is_valid("a{sv}(iu)aas") && signature_is_valid(""), "signatures");
+    CHECK_CASE(!signature_is_valid("a") && !signature_is_valid("(i") && !signature_is_valid("i)"),
+               "signatures that are not whole");
 }
 
 static void test_percent(void) {
     Arena a = {0};
-    check(str_eq(percent_decode(&a, "/a%20b%C3%A9%4"), "/a bé%4"), "percent signs in an address");
+    CHECK_CASE(str_eq(percent_decode(&a, "/a%20b%C3%A9%4"), "/a bé%4"),
+               "percent signs in an address");
     arena_release(&a);
 }
 
@@ -377,14 +430,15 @@ static void test_cursor_file(void) {
     CursorImage image;
     Bytes file = {(u8 *)str_dupn(&a, (const char *)FILE_WORDS, sizeof FILE_WORDS),
                   sizeof FILE_WORDS};
-    check(cursor_parse(&a, file, 30, &image) && image.width == 1, "the nearest size below");
-    check(image.pixels[0] == 0x11111111, "its picture");
-    check(cursor_parse(&a, file, 64, &image) && image.width == 2 && image.height == 1, "above");
-    check(image.hot_x == 1 && image.pixels[1] == 3, "the point that clicks");
+    CHECK_CASE(cursor_parse(&a, file, 30, &image) && image.width == 1, "the nearest size below");
+    CHECK_CASE(image.pixels[0] == 0x11111111, "its picture");
+    CHECK_CASE(cursor_parse(&a, file, 64, &image) && image.width == 2 && image.height == 1,
+               "above");
+    CHECK_CASE(image.hot_x == 1 && image.pixels[1] == 3, "the point that clicks");
     file.len--;
-    check(!cursor_parse(&a, file, 64, &image), "a picture cut off");
+    CHECK_CASE(!cursor_parse(&a, file, 64, &image), "a picture cut off");
     file.len = 20;
-    check(!cursor_parse(&a, file, 24, &image), "a table cut off");
+    CHECK_CASE(!cursor_parse(&a, file, 24, &image), "a table cut off");
     arena_release(&a);
 }
 
@@ -399,6 +453,7 @@ int main(void) {
     test_message();
     test_answer();
     test_damaged_message();
+    test_tray_menu();
     test_percent();
     test_cursor_file();
     if (!failures) puts("ok");

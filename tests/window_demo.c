@@ -2,29 +2,28 @@
 // without a person, prints how long things take and leaves. With --stay it keeps running and prints
 // every event:
 //   drag the top bar, double-click it, use its three squares (minimise, maximise, close) and the
-//   window's edges the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste; Ctrl+O,
-//   Ctrl+S and Ctrl+F open dialogs; Ctrl+N notifies; Ctrl+H hides the window (click the tray icon
-//   to get it back); Ctrl+U opens a link; Ctrl+Q quits; Ctrl+Alt+K is system-wide
+//   window's edges; the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste;
+//   Ctrl+O, Ctrl+S and Ctrl+F open dialogs; Ctrl+U opens a link; Ctrl+Q quits; Ctrl+Alt+K is
+//   system-wide; a click on the tray icon brings the window to the front
+#include "check.h"
 #include "base/clock.h"
 #include "base/error.h"
 #include "base/text.h"
 #include "base/thread.h"
+#include "desktop/clipboard.h"
+#include "desktop/file_dialog.h"
+#include "desktop/links.h"
+#include "desktop/shortcuts.h"
 #include "desktop/tray.h"
 #include "desktop/window.h"
 #include <stdio.h>
 #include <stdlib.h>
 
 enum { BAR = 40, EDGE = 6, SQUARE = 40, ICON = 64 };
-static Window *window;
-static int failures;
 static bool may_move; // the mouse went down on the top bar and has not moved yet
 
-static void check(bool ok, const char *what) {
-    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    failures += !ok;
-}
 static int points(int n) {
-    return (int)((float)n * window_scale(window));
+    return (int)((float)n * window_scale());
 }
 
 // ---- drawing
@@ -36,7 +35,7 @@ static void fill(u32 *pixels, int stride, int width, int height, Rect r, u32 col
 }
 static Rect bar_button(int from_right) {
     int width, height;
-    window_size(window, &width, &height);
+    window_size(&width, &height);
     return (Rect){width - points(46) * from_right, 0, points(46), points(BAR)};
 }
 static Rect cursor_square(int i) {
@@ -45,8 +44,8 @@ static Rect cursor_square(int i) {
 
 static void draw(void) {
     int width, height, stride;
-    window_size(window, &width, &height);
-    u32 *p = window_pixels(window, &stride);
+    window_size(&width, &height);
+    u32 *p = window_pixels(&stride);
     bool dark = desktop_prefers_dark();
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++)
@@ -68,7 +67,7 @@ static void draw(void) {
     fill(p, stride, width, height, (Rect){0, height - 1, width, 1}, 0xFF000000);
     fill(p, stride, width, height, (Rect){0, 0, 1, height}, 0xFF000000);
     fill(p, stride, width, height, (Rect){width - 1, 0, 1, height}, 0xFF000000);
-    window_present(window, NULL, 0);
+    window_present_all();
 }
 
 static const u32 *make_icon(void) {
@@ -87,10 +86,10 @@ static const u32 *make_icon(void) {
 
 static void show_tray(int chosen) {
     const TrayItem items[] = {
-        {.label = "ASUS test_monitor \xE2\x80\x94 Brightness: 50%", .disabled = true},
+        {.id = 4, .label = "ASUS test_monitor \xE2\x80\x94 Brightness: 50%", .disabled = true},
         {.id = 1, .label = "Open / Hide"},
-        {.separator = true},
-        {.label = "Brightness"},
+        {.id = 5, .separator = true},
+        {.id = 6, .label = "Brightness"},
         {.id = 10, .label = "100%", .depth = 1, .mark = MARK_RADIO, .checked = chosen == 10},
         {.id = 11, .label = "50%", .depth = 1, .mark = MARK_RADIO, .checked = chosen == 11},
         {.id = 2, .label = "Light & sound", .checked = true, .mark = MARK_CHECK},
@@ -105,10 +104,10 @@ static void show_tray(int chosen) {
 
 static void print_event(const DesktopEvent *e) {
     static const char *const names[] = {
-        "NONE",     "CLOSE", "RESIZE",   "PAINT",      "MOUSE_MOVE", "MOUSE_LEAVE", "MOUSE_DOWN",
-        "MOUSE_UP", "WHEEL", "KEY_DOWN", "KEY_UP",     "TEXT",       "FOCUS",       "BLUR",
-        "STATE",    "THEME", "HOTKEY",   "TRAY_CLICK", "TRAY_MENU",  "TRAY_SCROLL", "DISPLAYS",
-        "DIALOG",   "SLEEP", "RESUME",   "QUIT"};
+        "NONE",     "CLOSE",  "RESIZE",   "MOUSE_MOVE", "MOUSE_LEAVE", "MOUSE_DOWN",
+        "MOUSE_UP", "WHEEL",  "KEY_DOWN", "TEXT",       "FOCUS",       "BLUR",
+        "STATE",    "THEME",  "SHORTCUT", "TRAY_CLICK", "TRAY_MENU",   "TRAY_SCROLL",
+        "DISPLAYS", "DIALOG", "RESUME",   "QUIT"};
     printf("%-11s", names[e->kind]);
     switch (e->kind) {
     case EV_RESIZE:
@@ -120,28 +119,20 @@ static void print_event(const DesktopEvent *e) {
         printf(" at %d,%d button %d clicks %d", e->mouse.x, e->mouse.y, e->mouse.button,
                e->mouse.clicks);
         break;
-    case EV_WHEEL:
-        printf(" at %d,%d dx %.3f dy %.3f", e->wheel.x, e->wheel.y, (double)e->wheel.dx,
-               (double)e->wheel.dy);
-        break;
+    case EV_WHEEL: printf(" dx %.3f dy %.3f", (double)e->wheel.dx, (double)e->wheel.dy); break;
     case EV_KEY_DOWN:
-    case EV_KEY_UP:
         printf(" key %d", e->key.code);
         if (e->key.code > ' ' && e->key.code < 127) printf(" '%c'", e->key.code);
-        printf(" mods %d%s", e->key.mods, e->key.repeat ? " repeat" : "");
+        printf(" mods %d%s", e->key.mods, e->key.repeat ? " again" : "");
         break;
     case EV_TEXT: printf(" \"%s\"", e->text); break;
-    case EV_HOTKEY: printf(" id %d", e->shortcut); break;
+    case EV_SHORTCUT: printf(" id %d", e->shortcut); break;
     case EV_TRAY_MENU: printf(" id %d", e->tray_item); break;
     case EV_TRAY_SCROLL: printf(" steps %d", e->tray_steps); break;
     default: break;
     }
     if (e->kind == EV_THEME) printf(" dark %d", desktop_prefers_dark());
-    if (e->kind == EV_STATE && window) {
-        WindowState s = window_state(window);
-        printf(" visible %d maximized %d minimized %d focused %d", s.visible, s.maximized,
-               s.minimized, s.focused);
-    }
+    if (e->kind == EV_STATE) printf(" maximized %d", window_is_maximized());
     printf("\n");
     fflush(stdout);
 }
@@ -152,7 +143,7 @@ static bool inside(Rect r, int x, int y) {
 
 static Edge edge_at(int x, int y) {
     int width, height, e = points(EDGE);
-    window_size(window, &width, &height);
+    window_size(&width, &height);
     bool left = x < e, right = x >= width - e, top = y < e, bottom = y >= height - e;
     if (top) return left ? EDGE_TOP_LEFT : right ? EDGE_TOP_RIGHT : EDGE_TOP;
     if (bottom) return left ? EDGE_BOTTOM_LEFT : right ? EDGE_BOTTOM_RIGHT : EDGE_BOTTOM;
@@ -160,7 +151,7 @@ static Edge edge_at(int x, int y) {
 }
 
 static void mouse_moved(int x, int y) {
-    if (may_move) window_start_move(window);
+    if (may_move) window_start_move();
     may_move = false;
     static const Cursor edges[] = {CURSOR_ARROW,       CURSOR_RESIZE_V,    CURSOR_RESIZE_V,
                                    CURSOR_RESIZE_H,    CURSOR_RESIZE_H,    CURSOR_RESIZE_NWSE,
@@ -168,7 +159,7 @@ static void mouse_moved(int x, int y) {
     Cursor c = edges[edge_at(x, y)];
     for (int i = 0; i < CURSOR_COUNT; i++)
         if (inside(cursor_square(i), x, y)) c = (Cursor)i;
-    window_set_cursor(window, c);
+    window_set_cursor(c);
 }
 
 // False when the window should go.
@@ -177,13 +168,13 @@ static bool mouse_pressed(const DesktopEvent *e) {
     if (e->mouse.button != MOUSE_LEFT) return true;
     if (inside(bar_button(1), x, y)) return false;
     if (inside(bar_button(2), x, y))
-        window_toggle_maximize(window);
+        window_toggle_maximize();
     else if (inside(bar_button(3), x, y))
-        window_minimize(window);
-    else if (edge_at(x, y) != EDGE_NONE && !window_state(window).maximized)
-        window_start_resize(window, edge_at(x, y));
+        window_minimize();
+    else if (edge_at(x, y) != EDGE_NONE && !window_is_maximized())
+        window_start_resize(edge_at(x, y));
     else if (y < points(BAR) && e->mouse.clicks == 2)
-        window_toggle_maximize(window);
+        window_toggle_maximize();
     else
         may_move = y < points(BAR);
     return true;
@@ -201,9 +192,7 @@ static bool shortcut(int key) {
         dialog_open(&(DialogOptions){DIALOG_SAVE_FILE, .title = "Save the profile",
                                      .name = "profile.json", .filter = "json"});
     if (key == 'F') dialog_open(&(DialogOptions){DIALOG_OPEN_FOLDER, .title = "A folder"});
-    if (key == 'N') printf("notification: %d\n", notify("Window demo", "A notification"));
     if (key == 'U') printf("link: %d\n", open_url("https://example.com/"));
-    if (key == 'H') window_hide(window);
     fflush(stdout);
     arena_release(&a);
     return key != 'Q';
@@ -212,14 +201,14 @@ static bool shortcut(int key) {
 static void stay(void) {
     Err err = {""};
     show_tray(11);
-    if (!hotkey_register(7, MOD_CTRL | MOD_ALT, 'K', &err)) printf("shortcut: %s\n", err.msg);
+    if (!shortcut_register(7, MOD_CTRL | MOD_ALT, 'K', &err)) printf("shortcut: %s\n", err.msg);
     fflush(stdout);
     for (DesktopEvent e; desktop_next_event(&e, -1);) {
         print_event(&e);
-        if (e.kind == EV_RESIZE || e.kind == EV_PAINT || e.kind == EV_THEME) draw();
+        if (e.kind == EV_RESIZE || e.kind == EV_THEME) draw();
         if (e.kind == EV_MOUSE_MOVE) mouse_moved(e.mouse.x, e.mouse.y);
         if (e.kind == EV_MOUSE_UP) may_move = false;
-        if (e.kind == EV_TRAY_CLICK) window_show(window);
+        if (e.kind == EV_TRAY_CLICK) window_show();
         if (e.kind == EV_DIALOG)
             printf("file: %s\n", dialog_path() ? dialog_path() : "(cancelled)");
         if (e.kind == EV_TRAY_MENU && e.tray_item >= 10) show_tray(e.tray_item);
@@ -250,8 +239,11 @@ static void time_presents(void) {
     for (int whole = 1; whole >= 0; whole--) {
         u64 start = now_us();
         for (int i = 0; i < ROUNDS; i++) {
-            window_present(window, &small, whole ? 0 : 1);
-            window_pixels(window, &stride); // waits until the display server has it
+            if (whole)
+                window_present_all();
+            else
+                window_present(&small, 1);
+            window_pixels(&stride); // waits until the display server has it
         }
         printf("     %s present: %.1f us\n", whole ? "full" : "small",
                (double)(now_us() - start) / ROUNDS);
@@ -269,13 +261,14 @@ static void check_waiting(void) {
     while (desktop_next_event(&e, 100) && e.kind != EV_NONE) {
     }
     u64 start = now_ms();
-    check(desktop_next_event(&e, 60) && e.kind == EV_NONE && now_ms() - start >= 55,
-          "a time-out returns EV_NONE, not early");
+    CHECK_CASE(desktop_next_event(&e, 60) && e.kind == EV_NONE && now_ms() - start >= 55,
+               "a time-out returns EV_NONE, not early");
     Thread t;
     start = now_ms();
     bool started = thread_start(&t, wake_soon, NULL);
-    check(started && desktop_next_event(&e, 5000) && e.kind == EV_NONE && now_ms() - start < 1000,
-          "desktop_wake() from a thread ends the wait");
+    CHECK_CASE(started && desktop_next_event(&e, 5000) && e.kind == EV_NONE
+                   && now_ms() - start < 1000,
+               "desktop_wake() from a thread ends the wait");
     if (started) thread_join(t);
 }
 
@@ -292,24 +285,23 @@ static void check_all(u64 start) {
     Err err = {""};
     Arena a = {0};
     int width, height;
-    check(wait_for(EV_RESIZE, 3000, &e), "the first size arrives");
+    CHECK_CASE(wait_for(EV_RESIZE, 3000, &e), "the first size arrives");
     draw();
-    window_pixels(window, &(int){0});
+    window_pixels(&(int){0});
     printf("     start to first picture: %.2f ms\n", (double)(now_us() - start) / 1000);
-    window_size(window, &width, &height);
-    check(width == points(900) && height == points(600), "the window has the size asked for");
+    window_size(&width, &height);
+    CHECK_CASE(width == points(900) && height == points(600), "the window has the size asked for");
     time_presents();
     clipboard_set("caf\xC3\xA9");
-    check(str_eq(clipboard_get(&a), "caf\xC3\xA9"), "the clipboard gives back what was put there");
-    check(hotkey_register(1, MOD_CTRL | MOD_ALT | MOD_SHIFT, KEY_F9, &err) || !has_shortcuts(),
-          "a shortcut can be registered");
-    hotkey_unregister(1);
+    CHECK_CASE(str_eq(clipboard_get(&a), "caf\xC3\xA9"),
+               "the clipboard gives back what was put there");
+    CHECK_CASE(shortcut_register(1, MOD_CTRL | MOD_ALT | MOD_SHIFT, KEY_F9, &err)
+                   || !has_shortcuts(),
+               "a shortcut can be registered");
+    shortcut_unregister(1);
     for (int c = 0; c < CURSOR_COUNT; c++)
-        window_set_cursor(window, (Cursor)c);
-    window_hide(window);
-    check(!window_state(window).visible, "hiding");
-    window_show(window);
-    check(window_state(window).visible, "showing");
+        window_set_cursor((Cursor)c);
+    window_show();
     check_waiting();
     arena_release(&a);
 }
@@ -323,22 +315,21 @@ int main(int argc, char **argv) {
     if (!desktop_start("asusdisplay", &err))
         return fprintf(stderr, "desktop_start: %s\n", err.msg), 1;
     u64 connected = now_us();
-    window = window_open(&(WindowOptions){.title = "Window demo \xE2\x80\x94 caf\xC3\xA9",
-                                          .width = 900,
-                                          .height = 600,
-                                          .min_width = 400,
-                                          .min_height = 300},
-                         &err);
-    if (!window) return fprintf(stderr, "window_open: %s\n", err.msg), 1;
+    if (!window_open(&(WindowOptions){.title = "Window demo \xE2\x80\x94 caf\xC3\xA9",
+                                      .width = 900,
+                                      .height = 600,
+                                      .min_width = 400,
+                                      .min_height = 300},
+                     &err))
+        return fprintf(stderr, "window_open: %s\n", err.msg), 1;
     printf("     desktop_start: %.2f ms, window_open: %.2f ms\n",
            (double)(connected - start) / 1000, (double)(now_us() - connected) / 1000);
-    window_set_icon(window, make_icon(), ICON, ICON);
+    window_set_icon(make_icon(), ICON, ICON);
     if (argc > 1 && str_eq(argv[1], "--stay"))
         stay();
     else
         check_all(start);
-    window_close(window);
-    window = NULL;
+    window_close();
     desktop_stop();
     if (!failures) puts("done");
     return failures != 0;

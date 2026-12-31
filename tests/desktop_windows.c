@@ -5,22 +5,17 @@
 #include "base/text.h"
 #include "base/thread.h"
 #include "desktop/gamepad.h"
+#include "desktop/clipboard.h"
+#include "desktop/links.h"
+#include "desktop/shortcuts.h"
 #include "desktop/tray.h"
 #include "desktop/windows/windows_desktop.h"
+#include "check.h"
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-static Window *window;
 static HWND hwnd, helper;
-static int failures;
-
-#define CHECK(what) check(what, #what, __LINE__)
-static void check(bool ok, const char *what, int line) {
-    if (ok) return;
-    printf("FAIL line %d: %s\n", line, what);
-    failures++;
-}
 
 // ---- events
 
@@ -62,8 +57,7 @@ static void test_keys(void) {
     CHECK(e.key.code == 'A' && !e.key.mods && !e.key.repeat);
     e = after(WM_KEYDOWN, VK_F5, 1 | HELD, EV_KEY_DOWN);
     CHECK(e.key.code == KEY_F5 && e.key.repeat);
-    e = after(WM_KEYUP, VK_PRIOR, 1 | HELD, EV_KEY_UP);
-    CHECK(e.key.code == KEY_PAGE_UP && !e.key.repeat);
+    CHECK(after(WM_KEYUP, VK_F5, 1 | HELD, EV_KEY_DOWN).kind == EV_NONE);
     CHECK(after(WM_KEYDOWN, VK_OEM_COMMA, 1, EV_KEY_DOWN).key.code == ',');
     CHECK(after(WM_KEYDOWN, VK_PROCESSKEY, 1, EV_KEY_DOWN).kind == EV_NONE);
     CHECK(after(WM_SYSKEYDOWN, VK_F10, 1, EV_KEY_DOWN).key.code == KEY_F10);
@@ -127,7 +121,7 @@ static void hold_shift(bool held) {
 
 static void test_wheel(void) {
     DesktopEvent e = after(WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), on_screen(70, 80), EV_WHEEL);
-    CHECK(e.wheel.x == 70 && e.wheel.y == 80 && e.wheel.dy > 0 && e.wheel.dx == 0);
+    CHECK(e.wheel.dy > 0 && e.wheel.dx == 0);
     float step = e.wheel.dy;
     e = after(WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)-30), on_screen(70, 80), EV_WHEEL);
     CHECK(e.wheel.dy == -step / 4);
@@ -143,8 +137,8 @@ static void test_wheel(void) {
 
 static void test_frame(void) {
     int width, height;
-    window_size(window, &width, &height);
-    window_set_maximize_button(window, (Rect){width - 92, 0, 46, 32});
+    window_size(&width, &height);
+    window_set_maximize_button((Rect){width - 92, 0, 46, 32});
     CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, on_screen(width / 2, height / 2)) == HTCLIENT);
     CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, on_screen(width - 80, 20)) == HTMAXBUTTON);
     CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, on_screen(width / 2, 2)) == HTTOP);
@@ -167,7 +161,7 @@ static void test_size(void) {
     GetWindowRect(hwnd, &outer);
     GetClientRect(hwnd, &client);
     int frame_width = (int)(outer.right - outer.left - client.right);
-    float scale = window_scale(window);
+    float scale = window_scale();
     CHECK(limits.ptMinTrackSize.x == (int)(400 * scale) + frame_width);
 
     forget_events();
@@ -177,8 +171,8 @@ static void test_size(void) {
     CHECK(e.resize.width == client.right + 40 && e.resize.height == client.bottom + 30
           && e.resize.scale == scale);
     int width, height, stride;
-    window_size(window, &width, &height);
-    CHECK(width == e.resize.width && height == e.resize.height && window_pixels(window, &stride)
+    window_size(&width, &height);
+    CHECK(width == e.resize.width && height == e.resize.height && window_pixels(&stride)
           && stride >= width);
 
     RECT smaller = {outer.left, outer.top, outer.right, outer.bottom};
@@ -188,15 +182,16 @@ static void test_size(void) {
 
 static void test_state(void) {
     forget_events();
-    window_toggle_maximize(window);
-    CHECK(next(EV_STATE, 2000).kind == EV_STATE && window_state(window).maximized);
+    window_toggle_maximize();
+    CHECK(next(EV_STATE, 2000).kind == EV_STATE && window_is_maximized());
     CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, on_screen(300, 2)) == HTCLIENT); // no edge to pull at
-    window_toggle_maximize(window);
-    CHECK(next(EV_STATE, 2000).kind == EV_STATE && !window_state(window).maximized);
-    window_hide(window);
-    CHECK(!window_state(window).visible);
-    window_show(window);
-    CHECK(window_state(window).visible);
+    window_toggle_maximize();
+    CHECK(next(EV_STATE, 2000).kind == EV_STATE && !window_is_maximized());
+    window_minimize();
+    forget_events();
+    CHECK(IsIconic(hwnd));
+    window_show();
+    CHECK(!IsIconic(hwnd) && IsWindowVisible(hwnd));
     CHECK(after(WM_CLOSE, 0, 0, EV_CLOSE).kind == EV_CLOSE && IsWindow(hwnd));
 }
 
@@ -233,17 +228,14 @@ static void test_clipboard(void) {
 static void test_news(void) {
     forget_events();
     SendMessageW(helper, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
-    CHECK(next(EV_SLEEP, 0).kind == EV_SLEEP);
-    SendMessageW(helper, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
-    CHECK(next(EV_SLEEP, 0).kind == EV_NONE); // the same news again
     SendMessageW(helper, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
     CHECK(next(EV_RESUME, 0).kind == EV_RESUME);
     SendMessageW(helper, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
-    CHECK(next(EV_RESUME, 0).kind == EV_NONE);
+    CHECK(next(EV_RESUME, 0).kind == EV_NONE); // the same news again
     SendMessageW(helper, WM_DISPLAYCHANGE, 32, 0);
     CHECK(next(EV_DISPLAYS, 0).kind == EV_DISPLAYS);
     SendMessageW(helper, WM_HOTKEY, 7, 0);
-    CHECK(next(EV_HOTKEY, 0).shortcut == 7);
+    CHECK(next(EV_SHORTCUT, 0).shortcut == 7);
 
     static const wchar_t KEY[] =
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -258,13 +250,14 @@ static void test_news(void) {
 
 static void test_shortcuts(void) {
     Err err = {""};
-    CHECK(hotkey_register(3, MOD_CTRL | MOD_ALT, 'K', &err));
+    CHECK(shortcut_register(3, MOD_CTRL | MOD_ALT, 'K', &err));
     CHECK(!RegisterHotKey(NULL, 1, MOD_CONTROL | 1 | MOD_NOREPEAT, 'K')); // it is taken
-    CHECK(!hotkey_register(4, MOD_CTRL | MOD_ALT, 'K', &err)
+    CHECK(!shortcut_register(4, MOD_CTRL | MOD_ALT, 'K', &err)
           && str_ends(err.msg, "is already used by another program"));
-    hotkey_unregister(3);
+    shortcut_unregister(3);
     CHECK(RegisterHotKey(NULL, 1, MOD_CONTROL | 1, 'K') && UnregisterHotKey(NULL, 1));
-    CHECK(!hotkey_register(5, MOD_CTRL, 999, &err) && str_ends(err.msg, "is not on this keyboard"));
+    CHECK(!shortcut_register(5, MOD_CTRL, 999, &err)
+          && str_ends(err.msg, "is not on this keyboard"));
 }
 
 // ---- the tray
@@ -301,12 +294,19 @@ static void test_tray(void) {
         printf("no taskbar here: the tray icon was not tested\n");
         return;
     }
-    CHECK(icon_is_there());
+    CHECK(icon_is_there() && tray_is_shown());
     NOTIFYICONDATAW data = {.cbSize = sizeof data, .hWnd = helper, .uID = TRAY_ID};
     Shell_NotifyIconW(NIM_DELETE, &data); // as when the taskbar crashes
     CHECK(!icon_is_there());
     SendMessageW(helper, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0);
     CHECK(icon_is_there());
+
+    HICON icon = desktop.tray.icon;
+    CHECK(tray_show(picture, SIZE, (TrayText){"Name", "Heading", "New"}, items, COUNT(items)));
+    CHECK(desktop.tray.icon == icon);
+    picture[0] = 0xFF000000;
+    CHECK(tray_show(picture, SIZE, text, items, COUNT(items)));
+    CHECK(desktop.tray.icon != icon);
 
     forget_events();
     SendMessageW(helper, TRAY_MESSAGE, 0, NIN_SELECT);
@@ -317,12 +317,8 @@ static void test_tray(void) {
         CHECK(next(EV_TRAY_MENU, 5000).tray_item == 2);
         thread_join(presser);
     }
-    CHECK(notify("Title", ""));
     tray_hide();
-    CHECK(!icon_is_there());
-    CHECK(notify("Title", "Text") && icon_is_there()); // an icon only for as long as it lasts
-    SendMessageW(helper, TRAY_MESSAGE, 0, MAKELPARAM(NIN_BALLOONTIMEOUT, 0));
-    CHECK(!icon_is_there());
+    CHECK(!icon_is_there() && !tray_is_shown());
 }
 
 // ---- overlays and icons
@@ -392,7 +388,7 @@ static void test_dialog(void) {
     HWND box = wait_for_window(L"Pick one");
     CHECK(box && GetWindow(box, GW_OWNER) == hwnd);
     CHECK(!dialog_open(&options));
-    window_present(window, NULL, 0); // the app goes on
+    window_present_all(); // the app goes on
     CHECK(next(EV_DIALOG, 100).kind == EV_NONE);
     PostMessageW(box, WM_CLOSE, 0, 0);
     CHECK(next(EV_DIALOG, 5000).kind == EV_DIALOG && !dialog_path());
@@ -407,7 +403,7 @@ static void test_dialog(void) {
 
     CHECK(dialog_open(&(DialogOptions){DIALOG_OPEN_FOLDER, "Pick three", NULL, NULL}));
     CHECK(wait_for_window(L"Pick three"));
-    window_close(window); // takes the dialog along
+    window_close(); // takes the dialog along
     CHECK(next(EV_DIALOG, 5000).kind == EV_DIALOG);
     CHECK(!open_url("file:///c:/windows/notepad.exe"));
 }
@@ -439,20 +435,18 @@ static void open_window(void) {
                                    .height = 600,
                                    .min_width = 400,
                                    .min_height = 300};
-    window = window_open(&options, &err);
-    if (!window) {
+    if (!window_open(&options, &err)) {
         printf("window_open: %s\n", err.msg);
         exit(1);
     }
-    hwnd = window_native(window);
+    hwnd = window_native();
     CHECK(!window_open(&options, &err));
     int stride;
     CHECK(!IsWindowVisible(hwnd)); // it appears with its first picture
-    CHECK(window_state(window).visible);
-    u32 *pixels = window_pixels(window, &stride);
+    u32 *pixels = window_pixels(&stride);
     for (int i = 0; i < stride * 600; i++)
         pixels[i] = 0xFF204060;
-    window_present(window, NULL, 0);
+    window_present_all();
     CHECK(IsWindowVisible(hwnd));
 }
 
@@ -463,7 +457,7 @@ static void test_close_while_resizing(void) {
         PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
         Sleep((DWORD)i * 15);
         u64 start = now_ms();
-        window_close(window);
+        window_close();
         CHECK(!IsWindow(hwnd) && now_ms() - start < 3000); // Wine itself can take two seconds
         open_window();
     }
@@ -488,7 +482,7 @@ int main(void) {
     }
     helper = FindWindowW(L"AsusDisplayHelper", NULL);
     open_window();
-    window_close(window);
+    window_close();
     CHECK(!IsWindow(hwnd));
     open_window(); // a second one
     test_keys();

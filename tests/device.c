@@ -1,54 +1,19 @@
-// Light bar, ASUS Dial, ZenScreen battery care, firmware checks and factory colour reports, on
+// Light bar, ASUS Dial, firmware checks and factory colour reports, on
 // stand-ins for the devices and the server.
-#include "base/buf.h"
+#include "check.h"
 #include "base/clock.h"
 #include "base/config.h"
-#include "base/environment.h"
-#include "base/file.h"
 #include "base/sha256.h"
-#include "base/text.h"
-#include "base/utf16.h"
-#include "bus/http.h"
+#include "online/http.h"
 #include "gadgets/dial.h"
 #include "gadgets/lightbar.h"
-#include "monitor/battery_care.h"
+#include "monitor/codes.h"
 #include "monitor/dial_owner.h"
-#include "monitor/firmware_version.h"
 #include "online/color_report.h"
 #include "online/firmware.h"
-#include "saved/lightbar_presets.h"
-#include "saved/lightbar_rules.h"
 #include <math.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
-static int g_failures;
-#define CHECK(ok)                                           \
-    do {                                                    \
-        if (!(ok)) {                                        \
-            g_failures++;                                   \
-            printf("%s:%d: %s\n", __FILE__, __LINE__, #ok); \
-        }                                                   \
-    } while (0)
-#define CHECK_TEXT(got, want) check_text(__LINE__, got, want)
-static void check_text(int line, const char *got, const char *want) {
-    if (str_eq(got, want)) return;
-    g_failures++;
-    printf("%s:%d: got  %s\n  want %s\n", __FILE__, line, got ? got : "(null)",
-           want ? want : "(null)");
-}
-
-static u32 random_below(u32 n) { // the same numbers in every run
-    static u64 state = 1;
-    state = state * 6364136223846793005u + 1442695040888963407u;
-    return (u32)(state >> 33) % n;
-}
 
 // ---- stand-in: USB devices
 
@@ -108,7 +73,7 @@ bool hid_read_exact(Hid *h, u8 *buf, size_t len, u32 timeout_ms, Err *err) {
     case 0x8200: break;             // no firmware text
     case 0xC201: buf[2] = 1; break; // overpower
     case 0xB101: white_duty(80, 5000, &buf[10], &buf[11]); break;
-    case 0xB200: buf[6] = EFFECT_CYCLE; break;
+    case 0xB200: buf[6] = GLOW_CYCLE; break;
     case 0xB100:
         buf[10] = 1;
         buf[11] = 2;
@@ -143,58 +108,66 @@ bool hid_get_feature(Hid *h, u8 *report, size_t len, Err *err) {
     }
     return true;
 }
-// ---- stand-in: a monitor
 
-static struct {
-    u16 firmware, mcu;
+// ---- stand-in: the wire to a monitor that has nothing but the code for the owner of the dial
+
+struct Ddc {
     Vcp owner;
-    int owner_writes;
-    bool dead;
-} g_monitor;
-
-bool monitor_firmware(Monitor *m, u16 *version) {
-    (void)m;
-    *version = g_monitor.firmware;
-    return !g_monitor.dead;
+    int writes;
+    bool is_dead;
+};
+bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
+    *out = d->owner;
+    return (code == VCP_DIAL_OWNER && !d->is_dead) || fail(err, "no answer");
 }
-bool monitor_mcu_firmware(Monitor *m, u16 *version) {
-    (void)m;
-    *version = g_monitor.mcu;
-    return true;
-}
-bool monitor_get(Monitor *m, u8 code, Vcp *out, Err *err) {
-    (void)m;
-    CHECK(code == 0x0F);
-    *out = g_monitor.owner;
-    return !g_monitor.dead || fail(err, "no answer");
-}
-bool monitor_set(Monitor *m, u8 code, u16 value, Err *err) {
-    (void)m;
+bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
     (void)err;
-    CHECK(code == 0x0F && value == 0x0101);
-    g_monitor.owner_writes++;
+    CHECK(code == VCP_DIAL_OWNER && value == 0x0101);
+    d->writes++;
     return true;
+}
+char *ddc_caps(Ddc *d, Arena *a, Err *err) {
+    (void)d;
+    (void)a;
+    fail(err, "no capabilities");
+    return NULL;
+}
+bool ddc_is_silent(const Ddc *d) {
+    return d->is_dead;
+}
+void ddc_set_sleep_multiplier(Ddc *d, double multiplier) {
+    (void)d, (void)multiplier;
+}
+void ddc_close(Ddc *d) {
+    (void)d;
 }
 
 // ---- stand-in: the web
 
 static const char *const *g_online; // addresses that exist, up to a NULL
+static const char *g_failing;       // the one that gets no answer
 static atomic_int g_asking, g_asking_most, g_asked;
 static const char *g_answer;
 static char g_posted[256];
 
-bool http_exists(const char *url, u32 timeout_s) {
+HttpSearch http_find(const char *const *urls, size_t count, u32 timeout_s, size_t *found,
+                     Err *err) {
     (void)timeout_s;
     int now = atomic_fetch_add(&g_asking, 1) + 1, most = atomic_load(&g_asking_most);
     while (now > most && !atomic_compare_exchange_weak(&g_asking_most, &most, now)) {
     }
-    atomic_fetch_add(&g_asked, 1);
     sleep_ms(1);
-    bool found = false;
-    for (const char *const *u = g_online; u && *u; u++)
-        found |= str_eq(*u, url);
+    HttpSearch answer = HTTP_NOT_THERE;
+    for (size_t i = 0; i < count && answer == HTTP_NOT_THERE; i++) {
+        atomic_fetch_add(&g_asked, 1);
+        if (str_eq(urls[i], g_failing)) answer = HTTP_NO_ANSWER;
+        for (const char *const *u = g_online; u && *u; u++)
+            if (str_eq(*u, urls[i])) answer = HTTP_FOUND;
+        *found = i;
+    }
+    if (answer == HTTP_NO_ANSWER) fail(err, "no connection");
     atomic_fetch_sub(&g_asking, 1);
-    return found;
+    return answer;
 }
 bool http_download(const char *url, const char *dest, u32 timeout_s, Sha256 *hash, Err *err) {
     (void)url;
@@ -202,13 +175,11 @@ bool http_download(const char *url, const char *dest, u32 timeout_s, Sha256 *has
     CHECK(!hash);
     return write_text(dest, "zip", err);
 }
-char *http_post_json(Arena *a, const char *url, const char *body, const HttpHeader *headers,
-                     size_t count, u32 timeout_s, Err *err) {
-    (void)timeout_s;
+char *http_post_json(Arena *a, const HttpRequest *r, Err *err) {
     (void)err;
-    CHECK(str_starts(url, "https://proart-record.azurewebsites.net/") && count == 1
-          && str_eq(headers[0].name, "x-functions-key"));
-    snprintf(g_posted, sizeof g_posted, "%s %s", headers[0].value, body);
+    CHECK(str_starts(r->text, "https://proart-record.azurewebsites.net/") && r->header_count == 1
+          && str_eq(r->headers[0].name, "x-functions-key"));
+    snprintf(g_posted, sizeof g_posted, "%s %s", r->headers[0].value, r->body);
     return str_dup(a, g_answer);
 }
 
@@ -269,8 +240,8 @@ static void test_white_light(void) {
 static void check_write(int line, size_t i, bool front, u8 effect, u8 r, u8 g, u8 b) {
     u8 want[LIGHTBAR_REPORT_LEN] = {0xEC, 0x35, front, 0, 0, effect, 0, 0, 1, r, g, b};
     if (i < g_usb.write_count && !memcmp(want, g_usb.writes[i], sizeof want)) return;
-    g_failures++;
-    printf("%s:%d: report %zu is not what the light bar expects\n", __FILE__, line, i);
+    failures++;
+    printf("%s:%d: report %d is not what the light bar expects\n", __FILE__, line, (int)i);
 }
 
 static void test_lightbar_commands(Arena *a) {
@@ -280,7 +251,7 @@ static void test_lightbar_commands(Arena *a) {
           && g_usb.wanted.min_output_len == 65);
     LightbarZones z = lightbar_default_zones();
     z.front_on = z.rgb_on = true;
-    z.effect = EFFECT_RAINBOW;
+    z.glow = GLOW_RAINBOW;
     u8 cool, warm;
     white_duty(70, 4600, &cool, &warm);
     CHECK(lightbar_apply(&bars[0], &z, NULL) && g_usb.write_count == 2);
@@ -312,67 +283,12 @@ static void test_lightbar_commands(Arena *a) {
 
     static const struct {
         const char *text;
-        int effect;
+        int glow;
     } WORDS[] = {{" Breathing", 2}, {"STROBE", 3}, {"color-cycle", 4}, {"rain", 0}, {"", 0}};
     for (size_t i = 0; i < COUNT(WORDS); i++) {
-        Effect e = 0;
-        CHECK(effect_parse(WORDS[i].text, &e) == (WORDS[i].effect != 0)
-              && (int)e == WORDS[i].effect);
+        Glow e = 0;
+        CHECK(glow_parse(WORDS[i].text, &e) == (WORDS[i].glow != 0) && (int)e == WORDS[i].glow);
     }
-}
-
-static void test_lightbar_files(Arena *a) {
-    LightbarPresets p = lightbar_presets_load(a, "S1");
-    CHECK(p.count == 7 && str_eq(p.at[0].name, "Reading"));
-    p.count = 1;
-    CHECK(lightbar_presets_save("S1", &p, NULL) && lightbar_presets_save(NULL, &p, NULL));
-    CHECK(lightbar_presets_load(a, "S1").count == 1 && lightbar_presets_load(a, " ").count == 1
-          && lightbar_presets_load(a, "S2").count == 7);
-    static const char ONE[] =
-        "\"front_on\": true,\n      \"brightness\": 80,\n      \"kelvin\": 4500,\n      \"rgb_on\": false,\n"
-        "      \"effect\": \"Static\",\n      \"r\": 0,\n      \"g\": 0,\n      \"b\": 0\n    }\n  ]";
-    CHECK_TEXT(
-        read_text(a, config_path(a, "lightbar_presets.json")),
-        str_fmt(
-            a,
-            "{\n  \"S1\": [\n    {\n      \"name\": \"Reading\",\n      %s,\n  \"default\": [\n    {\n      \"name\": \"Reading\",\n      %s\n}",
-            ONE, ONE));
-
-    CHECK(write_text(
-        config_path(a, "lightbar_auto.json"),
-        "{\"mode\":\"schedule\",\"auto_off\":\"follow-suspend\",\"schedule_slots\":[{"
-        "\"start_hour\":22,\"start_min\":0,\"end_hour\":6,\"end_min\":30,\"preset_name\":\"Night\","
-        "\"enabled\":true}]}",
-        NULL));
-    LightbarConfig c = lightbar_config_load(a);
-    CHECK(c.mode == BAR_AUTO_SCHEDULE && c.auto_off == BAR_OFF_WITH_SUSPEND && c.slot_count == 1
-          && lightbar_config_save(&c, NULL));
-    CHECK_TEXT(
-        read_text(a, config_path(a, "lightbar_auto.json")),
-        "{\n  \"mode\": \"schedule\",\n  \"auto_off\": \"follow-suspend\",\n  \"app_rules\": [],\n"
-        "  \"schedule_slots\": [\n    {\n"
-        "      \"start_hour\": 22,\n      \"start_min\": 0,\n      \"end_hour\": 6,\n      \"end_min\": 30,\n"
-        "      \"preset_name\": \"Night\",\n      \"enabled\": true\n    }\n  ]\n}");
-    CHECK(write_text(config_path(a, "lightbar_auto.json"),
-                     "{\"mode\":\"sometimes\",\"auto_off\":\"none\"}", NULL));
-    CHECK(lightbar_config_load(a).mode == BAR_AUTO_NONE);
-}
-
-static void test_lightbar_slots(void) {
-    LightbarSlot night = {22, 0, 6, 30, "Night", true}, day = {6, 0, 7, 0, "Day", true},
-                 never = {8, 0, 8, 0, "Never", true};
-    LightbarSlot slots[] = {never, night, day};
-    LightbarConfig c = {.mode = BAR_AUTO_SCHEDULE, .slots = slots, .slot_count = COUNT(slots)};
-    bool right = true;
-    for (int now = 0; now < 1440; now++) {
-        const LightbarSlot *want = now >= 22 * 60 || now < 6 * 60 + 30 ? &slots[1]
-                                   : now < 7 * 60                      ? &slots[2]
-                                                                       : NULL;
-        right &= lightbar_active_slot(&c, now / 60, now % 60) == want;
-    }
-    CHECK(right && !slot_contains(&night, 1440) && !slot_contains(&night, -1));
-    c.mode = BAR_AUTO_APPS;
-    CHECK(!lightbar_active_slot(&c, 23, 0));
 }
 
 // ---- dial
@@ -386,8 +302,6 @@ static int bits_in(int value) {
 
 static void test_dial_reports(void) {
     static const i16 TURNS[] = {INT16_MIN, -1, 0, 1, INT16_MAX};
-    static const int KNOWN = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 8 | 1 << 10
-                             | 1 << 11;
     bool right = true;
     for (size_t t = 0; t < COUNT(TURNS); t++) {
         for (int buttons = 0; buttons < 65536; buttons++) {
@@ -397,7 +311,7 @@ static void test_dial_reports(void) {
             size_t n = dial_parse_report(report, sizeof report, actions);
             right &= (int)n == bits_in(center & 0x1F) + (TURNS[t] != 0) + bits_in(keys & 0x1E);
             for (size_t i = 0; i < n; i++)
-                right &= KNOWN >> actions[i] & 1;
+                right &= actions[i] <= DIAL_SHORTCUT_2;
             right &= dial_parse_report(report + 1, 4, same) == n
                      && !memcmp(actions, same,
                                 n * sizeof *same); // some systems leave out the report number
@@ -446,19 +360,24 @@ static void test_dial(Arena *a) {
 
 // The dial of a monitor is handed over only when the monitor offers that and has not done it yet.
 static void test_dial_owner(void) {
-    Monitor m = {0};
     static const struct {
-        Vcp owner;
+        Ddc wire;
+        bool ok;
         int writes;
-    } OWNERS[] = {{{0x0100, 0x0101}, 1}, {{0x0001, 0x0101}, 0}, {{0x0100, 0x0100}, 0}};
-    for (size_t i = 0; i < COUNT(OWNERS); i++) {
-        g_monitor.owner = OWNERS[i].owner;
-        g_monitor.owner_writes = 0;
-        CHECK(monitor_claim_dial(&m) && g_monitor.owner_writes == OWNERS[i].writes);
+    } CASES[] = {
+        {{.owner = {0x0100, 0x0101}}, true, 1},
+        {{.owner = {0x0001, 0x0101}}, true, 0},
+        {{.owner = {0x0100, 0x0100}}, true, 0},
+        {{.is_dead = true}, false, 0},
+    };
+    for (size_t i = 0; i < COUNT(CASES); i++) {
+        Ddc wire = CASES[i].wire;
+        Monitor m;
+        monitor_open(&m, &(Display){.ddc = &wire, .id = "fake"});
+        m.no_pauses = true;
+        CHECK(monitor_claim_dial(&m) == CASES[i].ok && wire.writes == CASES[i].writes);
+        monitor_close(&m);
     }
-    g_monitor.dead = true;
-    CHECK(!monitor_claim_dial(&m));
-    g_monitor.dead = false;
 }
 
 static void test_dial_actions(void) {
@@ -480,96 +399,10 @@ static void test_dial_actions(void) {
     }
 }
 
-// ---- ZenScreen
-
-static const char *step(Arena *a, const ZenConfig *c, ZenState *s, int battery, int pd_in,
-                        int brightness, HostPower host) {
-    static const u16 LEVELS[] = {0x0100, 0x0500, 0x0F00};
-    ZenAction actions[ZEN_MAX_ACTIONS];
-    OptU16 none = {0};
-    size_t n = zen_battery_step(c, s, battery < 0 ? none : SOME_U16(battery),
-                                pd_in < 0 ? none : SOME_U16(pd_in), LEVELS, COUNT(LEVELS),
-                                brightness < 0 ? none : SOME_U16(brightness), host, actions);
-    Buf b = {.arena = a};
-    static const char *const NAMES[] = {
-        [ZEN_BRIGHTNESS] = "brightness", [ZEN_PD_IN] = "in", [ZEN_PD_OUT] = "out"};
-    for (size_t i = 0; i < n; i++)
-        buf_fmt(&b, "%s%s %X", i ? ", " : "", NAMES[actions[i].what], actions[i].value);
-    return buf_str(&b);
-}
-
-static void test_zenscreen(Arena *a) {
-    const HostPower mains = {.on_ac = true}, low = {.has_battery = true, .percent = 20},
-                    half = {.has_battery = true, .percent = 45};
-    ZenState s = {0};
-    ZenConfig c = {.battery_mode = true, .battery_threshold = 25, .stop_pd_out_threshold = 20};
-    CHECK_TEXT(step(a, &c, &s, 20, 0, 80, mains), "brightness 32");
-    CHECK_TEXT(step(a, &c, &s, -1, 0, 50, mains), ""); // unreadable: nothing changes
-    CHECK_TEXT(step(a, &c, &s, 20, 0x0F00, 50, mains), "brightness 50"); // plugged in
-    CHECK_TEXT(step(a, &c, &s, 20, 0, 40, mains), "");                   // already darker than half
-    c.battery_mode = false;
-    CHECK_TEXT(step(a, &c, &s, 20, 0, 40, mains), "");
-
-    c.optimized_charging = true;
-    CHECK_TEXT(step(a, &c, &s, 81, 0x0F00, 80, mains), "in 100, in 0");
-    CHECK_TEXT(step(a, &c, &s, 75, 0, 80, mains), "");
-    CHECK_TEXT(step(a, &c, &s, 70, 0, 80, mains), "in F00");
-    c.optimized_charging = false;
-
-    c.balanced_laptop_battery = true;
-    CHECK_TEXT(step(a, &c, &s, 50, 0x0F00, 80, low), "in 0");
-    CHECK_TEXT(step(a, &c, &s, 50, 0, 80, half), "in 500");
-    CHECK_TEXT(step(a, &c, &s, 50, 0x0500, 80, mains), "in F00");
-    c.balanced_laptop_battery = false;
-
-    c.stop_pd_out = true;
-    CHECK_TEXT(step(a, &c, &s, 20, 0, 80, mains), "out 0");
-    CHECK_TEXT(step(a, &c, &s, 25, 0, 80, mains), "");
-    CHECK(s.pd_out_stopped);
-    CHECK_TEXT(step(a, &c, &s, 26, 0, 80, mains), "");
-    CHECK(!s.pd_out_stopped);
-
-    // Turning a feature off always lets go of what it changed, and the input power never gets
-    // contradicting orders.
-    for (int i = 0; i < 20000; i++) {
-        c = (ZenConfig){.battery_mode = random_below(3),
-                        .optimized_charging = random_below(3),
-                        .balanced_laptop_battery = random_below(2),
-                        .stop_pd_out = random_below(2),
-                        .battery_threshold = (u8)random_below(256),
-                        .stop_pd_out_threshold = (u8)random_below(256)};
-        static const int INPUTS[] = {-1, 0, 0x0100, 0x0500, 0x0F00};
-        const char *done = step(
-            a, &c, &s, (int)random_below(102) - 1, INPUTS[random_below(5)],
-            (int)random_below(102) - 1,
-            (HostPower){random_below(2), random_below(4), (u8)random_below(101)});
-        const char *first = strstr(done, "in "), *second = first ? strstr(first + 1, "in ") : NULL;
-        bool released = (c.battery_mode || (!s.battery_mode_active && !s.saved_brightness.ok))
-                        && (c.optimized_charging || (!s.charging_paused && !s.saved_pd_in.ok))
-                        && (c.stop_pd_out || !s.pd_out_stopped);
-        if (!released || (second && !str_starts(first, "in 100, in 0"))) {
-            CHECK(!"battery care keeps its promises");
-            return;
-        }
-    }
-}
-
-static void test_zenscreen_file(Arena *a) {
-    CHECK(write_text(config_path(a, "zenscreen.json"), "{\"battery_mode\":true}", NULL));
-    ZenConfig c = zen_config_load();
-    CHECK(c.battery_mode && c.battery_threshold == 20 && zen_config_save(&c, NULL));
-    CHECK_TEXT(
-        read_text(a, config_path(a, "zenscreen.json")),
-        "{\n  \"battery_mode\": true,\n  \"battery_threshold\": 20,\n  \"optimized_charging\": false,\n"
-        "  \"balanced_laptop_battery\": false,\n"
-        "  \"stop_pd_out\": false,\n  \"stop_pd_out_threshold\": 20,\n  \"auto_dim\": false,\n"
-        "  \"reduce_refresh_on_battery\": false\n}");
-}
-
 // ---- firmware
 
 static bool is_newer(Firmware a, Firmware b) {
-    return a.version != b.version ? a.version > b.version : a.mcu > b.mcu;
+    return a.version != b.version ? a.version > b.version : a.calibration > b.calibration;
 }
 
 static void test_firmware_candidates(Arena *a) {
@@ -603,11 +436,13 @@ static void test_firmware_candidates(Arena *a) {
 static void test_firmware_check(Arena *a) {
     static const char MODEL[] = "PA32UCXR";
     const Firmware installed = {3, 7};
-    FirmwareCheck c = firmware_check(a, MODEL, installed);
+    FirmwareCheck c;
+    Err err = {0};
+    CHECK(firmware_check(a, MODEL, installed, &c, &err));
     CHECK(c.up_to_date && !c.url && c.installed.version == 3 && atomic_load(&g_asked) == 240);
     CHECK(atomic_load(&g_asking_most) > 1 && atomic_load(&g_asking_most) <= 6);
     CHECK_TEXT(
-        json_text(a, firmware_json(a, &c, "MCE003"), false),
+        json_text(a, firmware_json(a, &c), false),
         "{\"model\":\"PA32UCXR\",\"current_fw\":3,\"current_fw_label\":\"MCE003\",\"current_mcu\":7,"
         "\"latest_fw\":null,\"latest_mcu\":null,"
         "\"download_url\":null,\"up_to_date\":true}");
@@ -618,35 +453,31 @@ static void test_firmware_check(Arena *a) {
                             firmware_url(a, MODEL, (Firmware){103, 9}), NULL};
     g_online = online;
     for (int i = 0; i < 20; i++) {
-        c = firmware_check(a, MODEL, installed);
-        CHECK(!c.up_to_date && c.newest.version == 106 && c.newest.mcu == 8
+        CHECK(firmware_check(a, MODEL, installed, &c, &err));
+        CHECK(!c.up_to_date && c.newest.version == 106 && c.newest.calibration == 8
               && str_eq(c.url, online[1]));
     }
     // Without a second controller only plain files count.
-    c = firmware_check(a, MODEL, (Firmware){.version = 3});
-    CHECK(c.newest.version == 106 && !c.newest.mcu && str_eq(c.url, online[2]));
-    CHECK_TEXT(json_text(a, firmware_json(a, &c, "MCE003"), false),
+    CHECK(firmware_check(a, MODEL, (Firmware){.version = 3}, &c, &err));
+    CHECK(c.newest.version == 106 && !c.newest.calibration && str_eq(c.url, online[2]));
+    CHECK_TEXT(json_text(a, firmware_json(a, &c), false),
                str_fmt(a,
                        "{\"model\":\"PA32UCXR\",\"current_fw\":3,\"current_fw_label\":\"MCE003\","
                        "\"current_mcu\":null,\"latest_fw\":106,\"latest_mcu\":null,"
                        "\"download_url\":\"%s\",\"up_to_date\":false}",
                        online[2]));
+    // A file nobody could ask for may be newer. A newer one that was found still counts.
+    g_online = NULL;
+    g_failing = online[1];
+    CHECK(!firmware_check(a, MODEL, installed, &c, &err) && str_eq(err.msg, "no connection"));
+    g_failing = firmware_url(a, MODEL, (Firmware){4, 0});
+    g_online = online;
+    CHECK(firmware_check(a, MODEL, installed, &c, &err) && c.newest.version == 106);
+    g_online = NULL;
+    g_failing = NULL;
 }
 
-static void test_firmware_versions(void) {
-    Monitor m = {.model = "PA32UCXR", .is_self_calibrating = true};
-    g_monitor.firmware = 3;
-    g_monitor.mcu = 7;
-    u16 version, mcu;
-    CHECK(monitor_firmware_versions(&m, &version, &mcu, NULL) && version == 3 && mcu == 7);
-    m.is_self_calibrating = false;
-    CHECK(monitor_firmware_versions(&m, &version, &mcu, NULL) && version == 3 && !mcu);
-    g_monitor.dead = true;
-    Err err;
-    CHECK(!monitor_firmware_versions(&m, &version, &mcu, &err)
-          && str_eq(err.msg, "couldn't read firmware version from PA32UCXR"));
-    g_monitor.dead = false;
-
+static void test_firmware_labels(void) {
     static const struct {
         u16 version;
         const char *label;
@@ -686,12 +517,11 @@ static void test_gamut(void) {
                 star[] = {{0.6, 0.6}, {-0.1, 0.3}, {0.3, -0.1}};
     const Point far_away[] = {{5, 5}, {6, 5}, {6, 6}}, line[] = {{0, 0}, {1, 1}, {2, 2}},
                 broken[] = {{NAN, 0.3}, {0.3, INFINITY}, {0.1, 0.1}};
-    CHECK(is_about(gamut_coverage(corner, moved), 0.25) && is_about(polygon_area(corner, 3), 0.5));
+    CHECK(is_about(gamut_coverage(corner, moved), 0.25));
     CHECK(is_about(gamut_coverage(corner, star),
                    0.4 * (1 - 1 / 25.0 - 2 / 28.0))); // each corner is cut off by another side
     CHECK(gamut_coverage(corner, far_away) == 0 && gamut_coverage(line, corner) == 0
           && gamut_coverage(corner, broken) == 0);
-    CHECK(polygon_area(broken, 3) == 0 && polygon_area(corner, 2) == 0);
     Point none = xyz_to_xy(0, 0, 0);
     CHECK(none.x == 0 && none.y == 0);
 }
@@ -815,48 +645,19 @@ static void test_color_fetch(Arena *a) {
 
 // ---- main
 
-static void use_settings_folder(const char *folder) {
-#ifdef _WIN32
-    Arena t = {0};
-    SetEnvironmentVariableW(L"APPDATA", utf16(&t, folder));
-    SetEnvironmentVariableW(L"ASUS_PROART_REPORT_KEY", NULL);
-    arena_release(&t);
-#else
-    setenv("XDG_CONFIG_HOME", folder, 1);
-    unsetenv("ASUS_PROART_REPORT_KEY");
-#endif
-}
-
-static void remove_folder(Arena *a, const char *folder) {
-    StrList files = list_dir(a, folder);
-    for (size_t i = 0; i < files.len; i++) {
-        const char *path = path_join(a, folder, files.at[i]);
-        if (path_is_dir(path))
-            remove_folder(a, path);
-        else
-            remove_file(path);
-    }
-    rmdir(folder);
-}
-
 int main(void) {
     Arena a = {0};
-    const char *folder = str_fmt(&a, "%s/asusdisplay-test-device-%llu", temp_dir(&a),
-                                 (unsigned long long)now_us());
-    use_settings_folder(folder);
+    const char *home = use_private_home(&a);
+    set_variable("ASUS_PROART_REPORT_KEY", NULL);
     test_white_light();
     test_lightbar_commands(&a);
-    test_lightbar_files(&a);
-    test_lightbar_slots();
     test_dial_reports();
     test_dial_actions();
     test_dial(&a);
     test_dial_owner();
-    test_zenscreen(&a);
-    test_zenscreen_file(&a);
     test_firmware_candidates(&a);
     test_firmware_check(&a);
-    test_firmware_versions();
+    test_firmware_labels();
     test_firmware_download(&a);
     test_gamut();
     test_color_report(&a);
@@ -864,7 +665,7 @@ int main(void) {
     test_hostile_color_report(&a);
     test_color_bars(&a);
     test_color_fetch(&a);
-    remove_folder(&a, folder);
+    remove_folder(&a, home);
     arena_release(&a);
-    return g_failures != 0;
+    return failures != 0;
 }

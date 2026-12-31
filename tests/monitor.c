@@ -1,13 +1,16 @@
-// The monitor driver on stand-in monitors: a table of values for each, and a log of what was read
-// and written.
-#include "monitor/monitor.h"
+// The monitor core on stand-in monitors: a table of values for each, and a log of what was read and
+// written.
+#include "check.h"
+#include "monitor/codes.h"
+#include "monitor/finder.h"
+#include "monitor/snapshot.h"
 #include "base/buf.h"
 #include "base/clock.h"
+#include "base/config.h"
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/text.h"
 #include "base/utf16.h"
-#include "saved/profiles.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,26 +19,6 @@
 #include <windows.h>
 #endif
 
-static int g_failures;
-#define CHECK(ok) check(__LINE__, ok, #ok)
-#define CHECK_TEXT(got, want) check_text(__LINE__, "", got, want)
-static void check(int line, bool ok, const char *what) {
-    if (ok) return;
-    g_failures++;
-    printf("%s:%d: %s\n", __FILE__, line, what);
-}
-static void check_text(int line, const char *what, const char *got, const char *want) {
-    if (str_eq(got, want)) return;
-    g_failures++;
-    printf("%s:%d: %s\n  got  %s\n  want %s\n", __FILE__, line, what, got ? got : "(null)",
-           want ? want : "(null)");
-}
-
-static u32 random_below(u32 n) { // the same numbers in every run
-    static u64 state = 1;
-    state = state * 6364136223846793005u + 1442695040888963407u;
-    return (u32)(state >> 33) % n;
-}
 static u16 random_value(void) { // often one of those that mean something to the driver
     static const u16 SPECIAL[] = {0,     1,     0x10,   0x11,   100,    0xFE,   0xFF,
                                   0x100, 0x1FE, 0x11FF, 0x12FF, 0xFE00, 0xFEFE, 0xFFFF};
@@ -55,6 +38,7 @@ struct Ddc {
     int caps_reads;
     bool takes_new_codes; // writes to codes it does not have succeed
     bool ignores_writes;  // every write fails
+    bool is_silent;       // and no read is answered
     bool closed;
     u8 reads[256];
     Write writes[64];
@@ -64,11 +48,12 @@ struct Ddc {
 bool ddc_get(Ddc *d, u8 code, Vcp *out, Err *err) {
     if (d->read_count < COUNT(d->reads)) d->reads[d->read_count++] = code;
     *out = d->values[code];
+    if (d->is_silent) return fail(err, "no answer to 0x%02X", code);
     return d->has[code] || fail(err, "0x%02X unsupported", code);
 }
 bool ddc_set(Ddc *d, u8 code, u16 value, Err *err) {
     if (d->write_count < COUNT(d->writes)) d->writes[d->write_count++] = (Write){code, value};
-    if (d->ignores_writes) return fail(err, "no answer to 0x%02X", code);
+    if (d->ignores_writes || d->is_silent) return fail(err, "no answer to 0x%02X", code);
     if (!d->has[code] && !d->takes_new_codes) return fail(err, "0x%02X unsupported", code);
     d->has[code] = true;
     d->values[code].current = value;
@@ -79,6 +64,12 @@ char *ddc_caps(Ddc *d, Arena *a, Err *err) {
     if (d->caps) return str_dup(a, d->caps);
     fail(err, "no capabilities");
     return NULL;
+}
+bool ddc_is_silent(const Ddc *d) {
+    return d->is_silent;
+}
+void ddc_set_sleep_multiplier(Ddc *d, double multiplier) {
+    (void)d, (void)multiplier;
 }
 void ddc_close(Ddc *d) {
     d->closed = true;
@@ -117,13 +108,13 @@ static Ddc g_ddc;
 static Monitor g_monitor;
 
 static Monitor *plug_by(const char *maker, const char *name, const char *caps, const char *values) {
-    if (g_monitor.ddc) monitors_close(&g_monitor, 1);
+    if (g_monitor.id) monitor_close(&g_monitor);
     g_ddc = (Ddc){.caps = caps};
     set_values(&g_ddc, values);
-    monitor_init(
+    monitor_open(
         &g_monitor,
         &(Display){.ddc = &g_ddc, .id = "fake", .has_edid = true, .edid = edid_of(maker, name)});
-    g_monitor.skip_sleeps = true;
+    g_monitor.no_pauses = true;
     return &g_monitor;
 }
 static Monitor *plug(const char *name, const char *caps, const char *values) {
@@ -144,34 +135,48 @@ static void check_writes(int line, const char *what, const char *want) {
         u32 code = (u32)strtoul(p, &p, 16);
         buf_fmt(&wanted, "%02X=%lu ", code, strtoul(p + 1, &p, 0));
     }
-    check_text(line, what, buf_str(&got), buf_str(&wanted));
+    check_text_case(__FILE__, line, buf_str(&got), buf_str(&wanted), what);
     arena_release(&t);
     forget_log();
 }
 
 // ---- settings by name
 
+static const Setting *setting(const char *key) {
+    return monitor_setting(&g_monitor, setting_by_key(key));
+}
+// Always from the monitor.
 static Reading read_setting(int line, const char *key) {
     Reading r = {0};
     Err err;
-    const Feature *f = monitor_feature(&g_monitor, key);
-    if (!f)
-        check_text(line, "no such setting", key, NULL);
-    else if (!monitor_read(&g_monitor, f, NULL, &r, &err))
-        check_text(line, key, err.msg, NULL);
+    const Setting *s = setting(key);
+    monitor_new_round(&g_monitor);
+    if (!s)
+        check_text_case(__FILE__, line, key, NULL, "no such setting");
+    else if (!monitor_read(&g_monitor, s, &r, &err))
+        check_text_case(__FILE__, line, err.msg, NULL, key);
     return r;
 }
 #define READ(key) read_setting(__LINE__, key)
-#define CHECK_SHOWN(key, want) check_text(__LINE__, key, READ(key).text, want)
+#define CHECK_SHOWN(key, want) check_shown(__LINE__, key, want)
+static void check_shown(int line, const char *key, const char *want) {
+    char text[READING_TEXT];
+    Reading r = read_setting(line, key);
+    reading_text(setting(key), &r, text);
+    check_text_case(__FILE__, line, text, want, key);
+}
 
 static bool write_setting(const char *key, const char *input, bool force, Err *err) {
-    const Feature *f = monitor_feature(&g_monitor, key);
-    return f ? monitor_write(&g_monitor, f, input, force, err) : fail(err, "no such setting");
+    const Setting *s = setting(key);
+    Edit edit;
+    if (!s) return fail(err, "no such setting");
+    return edit_parse(s, input, force, &edit, err) && monitor_edit(&g_monitor, edit, NULL, err);
 }
 #define SET(key, input) set_setting(__LINE__, key, input)
 static void set_setting(int line, const char *key, const char *input) {
     Err err;
-    if (!write_setting(key, input, false, &err)) check_text(line, key, err.msg, NULL);
+    if (!write_setting(key, input, false, &err))
+        check_text_case(__FILE__, line, err.msg, NULL, key);
 }
 // The write must fail with this error, before anything reached the monitor.
 #define CHECK_REFUSED(key, input, want) check_refused(__LINE__, key, input, want)
@@ -180,19 +185,15 @@ static void check_refused(int line, const char *key, const char *input, const ch
     size_t before = g_ddc.write_count;
     if (write_setting(key, input, false, &err))
         copy_text(err.msg, sizeof err.msg, "it was written");
-    check_text(line, key, err.msg, want);
-    check(line, g_ddc.write_count == before, "nothing was sent");
+    check_text_case(__FILE__, line, err.msg, want, key);
+    check(__FILE__, line, g_ddc.write_count == before, "nothing was sent");
 }
 
 #define NOT_LISTED(model, choice, key) \
     model " doesn't list " choice " as a value for " key ". Use --force to send it anyway."
 
 static bool offers(const char *key) {
-    const Feature *list[MAX_FEATURES];
-    size_t count = monitor_features(&g_monitor, false, list);
-    for (size_t i = 0; i < count; i++)
-        if (str_eq(list[i]->key, key)) return true;
-    return false;
+    return monitor_supported(&g_monitor, setting_by_key(key));
 }
 #define CHECK_OFFERS(keys) check_offers(__LINE__, keys, true)
 #define CHECK_HIDES(keys) check_offers(__LINE__, keys, false)
@@ -200,7 +201,7 @@ static void check_offers(int line, const char *keys, bool wanted) {
     Arena t = {0};
     StrList list = str_split(&t, keys, ' ');
     for (size_t i = 0; i < list.len; i++) {
-        check(line, offers(list.at[i]) == wanted,
+        check(__FILE__, line, offers(list.at[i]) == wanted,
               str_fmt(&t, "%s is %s", list.at[i], wanted ? "offered" : "hidden"));
     }
     arena_release(&t);
@@ -247,9 +248,9 @@ static void test_reading(void) {
     plug_oled();
     for (size_t i = 0; i < COUNT(SHOWN); i++)
         CHECK_SHOWN(SHOWN[i].key, SHOWN[i].text);
-    CHECK(READ("proximity-timer").unavailable && !READ("proximity-distance").unavailable);
-    CHECK_TEXT(READ("mode").selected, "racing");
-    CHECK(READ("auto-input").is_toggle && READ("auto-input").on && !READ("brightness").is_toggle);
+    CHECK(READ("proximity-timer").lock && !READ("proximity-distance").lock);
+    CHECK_TEXT(choice_with_value(setting("mode"), READ("mode").value)->name, "racing");
+    CHECK(READ("auto-input").value == 1 && READ("key-lock").value == 0);
 
     set_value(&g_ddc, 0xDC, 0x0105, 0x20A);
     CHECK_SHOWN("color-space", "sRGB");
@@ -260,15 +261,15 @@ static void test_reading(void) {
     CHECK_SHOWN("proximity-distance", "Up to 90 cm");
     CHECK_SHOWN("proximity-timer", "5 minutes");
     set_value(&g_ddc, 0xE9, 0xFE1E, 0x6478); // only the byte that says "not now" is locked
-    CHECK(!READ("osd-timeout").unavailable && READ("osd-transparency").unavailable);
+    CHECK(!READ("osd-timeout").lock && READ("osd-transparency").lock);
 
     Err err;
     Reading r;
-    CHECK(!monitor_read(&g_monitor, monitor_feature(&g_monitor, "reset"), NULL, &r, &err));
+    CHECK(!monitor_read(&g_monitor, setting("reset"), &r, &err));
     CHECK_TEXT(err.msg, "reset is write-only");
-    CHECK(!monitor_read(&g_monitor, monitor_feature(&g_monitor, "volume"), NULL, &r, &err));
+    CHECK(!monitor_read(&g_monitor, setting("volume"), &r, &err));
     CHECK_TEXT(err.msg, "0x62 unsupported");
-    CHECK(monitor_feature(&g_monitor, "Brightness") && !monitor_feature(&g_monitor, "bright"));
+    CHECK(setting("Brightness") && !setting("bright"));
 }
 
 static void test_information(void) {
@@ -297,25 +298,25 @@ static void test_information(void) {
 
     static const struct {
         const char *model;
-        u16 current;
-        bool known;
+        u16 current, calibration;
     } MCU[] = {
-        {"MB16AHG", 12, true},
-        {"MB16AHG", 0, false},
-        {"MB16AHG", 0xFE, false},
-        {"XG27ACDMS_D", 12, false},
+        {"PA32UCXR", 12, 12},
+        {"PA32UCXR", 0, 0},
+        {"PA32UCXR", VCP_NOT_NOW, 0},
+        {"MB16AHG", 12, 0},
     };
-    u16 version = 0;
+    Firmware firmware;
     for (size_t i = 0; i < COUNT(MCU); i++) {
         plug(MCU[i].model, NULL, "EF=0xB1/0x217 FF=0x30/103");
-        CHECK(!monitor_mcu_firmware(&g_monitor, &version));
+        CHECK(monitor_firmware(&g_monitor, &firmware, NULL) && !firmware.calibration);
         set_value(&g_ddc, VCP_MCU_FIRMWARE, MCU[i].current, 0);
-        CHECK(monitor_mcu_firmware(&g_monitor, &version) == MCU[i].known
-              && (!MCU[i].known || version == 12));
-        CHECK(monitor_firmware(&g_monitor, &version) && version == 103);
+        CHECK(monitor_firmware(&g_monitor, &firmware, NULL) && firmware.version == 103
+              && firmware.calibration == MCU[i].calibration);
     }
+    Err err;
     plug("MB16AHG", NULL, "");
-    CHECK(!monitor_firmware(&g_monitor, &version));
+    CHECK(!monitor_firmware(&g_monitor, &firmware, &err));
+    CHECK_TEXT(err.msg, "couldn't read firmware version from MB16AHG");
 }
 
 // The vendor byte and table version stay the same as long as the monitor is connected.
@@ -385,8 +386,8 @@ static void test_sliders(void) {
     for (size_t i = 0; i < COUNT(INPUTS); i++) {
         plug("XG27ACDMS", "(vcp(10 90 EF))", "10=50/100 90=50/0 EF=0xB1/0x217");
         bool ok = write_setting("brightness", INPUTS[i].input, false, NULL);
-        check(__LINE__, ok == (INPUTS[i].written >= 0) && g_ddc.write_count == ok, INPUTS[i].input);
-        check(__LINE__, !ok || g_ddc.writes[0].value == INPUTS[i].written, INPUTS[i].input);
+        CHECK_CASE(ok == (INPUTS[i].written >= 0) && g_ddc.write_count == ok, INPUTS[i].input);
+        CHECK_CASE(!ok || g_ddc.writes[0].value == INPUTS[i].written, INPUTS[i].input);
     }
     CHECK_REFUSED("brightness", " 5% ", "brightness needs a number, got '5%'");
     CHECK_REFUSED("brightness", "101", "brightness goes from 0 to 100");
@@ -417,42 +418,90 @@ static void test_what_is_read_again(void) {
         SET(CASES[i].slider, "20");
         SET(CASES[i].slider, "30");
         CHECK(!g_ddc.read_count);
-        CHECK(monitor_set(&g_monitor, CASES[i].code, CASES[i].value, NULL));
+        CHECK(monitor_write_code(&g_monitor, CASES[i].code, CASES[i].value, NULL, NULL));
         SET(CASES[i].slider, "40");
-        check(__LINE__, g_ddc.read_count == CASES[i].again, CASES[i].slider);
+        CHECK_CASE(g_ddc.read_count == CASES[i].again, CASES[i].slider);
     }
 }
 
-static void test_a_refresh_reads_each_code_once(void) {
-    static const char *const KEYS[] = {
-        "brightness", "red",         "green",     "blue",        "color-temp",
-        "vrr",        "auto-input",  "key-lock",  "osd-timeout", "osd-transparency",
-        "mode",       "color-space", "sharpness", "sharpness",
-    };
+static void test_a_round_reads_each_code_once(void) {
     plug_oled();
     set_values(&g_ddc, "14=6/11 16=50/100 18=50/100 1A=50/100");
-    monitor_feature(&g_monitor, "mode");
-    monitor_new_table(&g_monitor);
-    forget_log();
-    Arena t = {0};
-    ReadCache cache = {.arena = &t};
-    for (size_t i = 0; i < COUNT(KEYS); i++) {
-        const Feature *f = monitor_feature(&g_monitor, KEYS[i]);
-        Reading cached = {0}, fresh = {0};
-        size_t before = g_ddc.read_count;
-        bool ok = monitor_read(&g_monitor, f, &cache, &cached, NULL);
-        size_t reads = g_ddc.read_count - before;
-        CHECK(ok == monitor_read(&g_monitor, f, NULL, &fresh, NULL));
-        check_text(__LINE__, KEYS[i], cached.text, fresh.text);
-        g_ddc.read_count = before + reads;
-    }
-    for (size_t i = 0; i < g_ddc.read_count; i++)
-        CHECK(!memchr(g_ddc.reads + i + 1, g_ddc.reads[i], g_ddc.read_count - i - 1));
-    arena_release(&t);
-
     monitor_caps(&g_monitor, NULL);
     monitor_caps(&g_monitor, NULL);
     CHECK(g_ddc.caps_reads == 1);
+    for (int round = 0; round < 2; round++) {
+        monitor_new_round(&g_monitor);
+        forget_log();
+        for (SettingId id = 0; id < SETTING_COUNT; id++) {
+            const Setting *s = monitor_supported(&g_monitor, id);
+            Reading r;
+            // Twice: an error is remembered as well.
+            for (int i = 0; s && i < 2; i++)
+                CHECK(monitor_read(&g_monitor, s, &r, NULL)
+                      == (s->kind != ACTION && g_ddc.has[s->code]));
+        }
+        CHECK(g_ddc.read_count > 10);
+        for (size_t i = 0; i < g_ddc.read_count; i++)
+            CHECK(!memchr(g_ddc.reads + i + 1, g_ddc.reads[i], g_ddc.read_count - i - 1));
+    }
+}
+
+// In C a text may fill its array to the last byte and then has no end.
+// Each question to a monitor that is gone takes long, so a round ends after a few.
+static void test_a_monitor_that_stops_answering(void) {
+    Monitor *m = plug("XG27ACDMS", OLED_CAPS, "10=50/100 12=80/100 EF=177/535");
+    static const u8 CODES[] = {VCP_BRIGHTNESS, VCP_CONTRAST, VCP_RED_GAIN, VCP_GREEN_GAIN,
+                               VCP_BLUE_GAIN};
+    Vcp unused;
+    Err err;
+    g_ddc.is_silent = true;
+    g_ddc.read_count = 0;
+    monitor_new_round(m);
+    for (size_t i = 0; i < COUNT(CODES); i++)
+        CHECK(!register_look(&m->registers, CODES[i], &unused, &err));
+    CHECK(g_ddc.read_count == 3 && str_starts(err.msg, "no answer"));
+    // Whoever wants to know now asks all the same, and one answer is enough to go on.
+    g_ddc.is_silent = false;
+    CHECK(monitor_read_code(m, VCP_BRIGHTNESS, &unused, NULL) && g_ddc.read_count == 4);
+    CHECK(!register_look(&m->registers, VCP_BLUE_GAIN, &unused, NULL));
+    monitor_new_round(m);
+    CHECK(register_look(&m->registers, VCP_CONTRAST, &unused, NULL));
+
+    // That it does not have a code is an answer.
+    g_ddc.read_count = 0;
+    monitor_new_round(m);
+    for (size_t i = COUNT(CODES); i-- > 0;)
+        register_look(&m->registers, CODES[i], &unused, NULL);
+    CHECK(g_ddc.read_count == COUNT(CODES));
+}
+
+// What the rules say without a monitor has to fit what they say about one.
+static void test_rules_agree(void) {
+    Monitor *m = plug("XG27ACDMS", OLED_CAPS, "10=50/100 EF=177/535");
+    for (SettingId id = 0; id < SETTING_COUNT; id++) {
+        const Setting *s = monitor_setting(m, id);
+        if (!s || !setting_is_changeable(s)) continue;
+        Effect e = rules_effect(monitor_layout(m), m->model.line, s->code, 0, s->mask);
+        CHECK(e.reach < REACH_PICTURE || rules_outdates_picture(id));
+        CHECK(e.reach != REACH_ITSELF || !rules_outdates_picture(id));
+    }
+}
+
+static void test_texts_have_an_end(void) {
+    static const char *const MODELS[] = {"PG27AQDM", "PA32UCXR", "VG27AQ1A", "MB16AHP"};
+    for (size_t i = 0; i < COUNT(MODELS); i++)
+        for (Layout layout = 0; layout <= LAYOUT_DISPLAYWIDGET; layout++) {
+            const Setting *settings[SETTING_COUNT];
+            Model model = model_from_name(MODELS[i]);
+            catalog_settings(&model, layout, settings);
+            for (SettingId id = 0; id < SETTING_COUNT; id++)
+                for (size_t c = 0; settings[id] && c < settings[id]->choice_count; c++) {
+                    const Choice *choice = &settings[id]->choices[c];
+                    CHECK(memchr(choice->name, 0, sizeof choice->name));
+                    CHECK(memchr(choice->label, 0, sizeof choice->label));
+                }
+        }
 }
 
 static void test_choices(void) {
@@ -485,13 +534,12 @@ static void test_choices(void) {
     CHECK_WRITES("DC=3");
 }
 
-static void test_toggle_batches(void) {
-    static const u16 BITS[] = {0x0001, 0x0008, 0x4000};
+static void test_switches_at_once(void) {
     plug_oled();
-    CHECK(monitor_write_toggles(&g_monitor, BITS, (const bool[]){false, false, false}, 3, NULL));
-    CHECK_WRITES("FD=0x3820");
-    CHECK(monitor_write_toggles(&g_monitor, BITS, (const bool[]){false, false, false}, 3, NULL));
-    CHECK(monitor_write_toggles(&g_monitor, NULL, NULL, 0, NULL));
+    CHECK(monitor_write_switches(&g_monitor, 0x0002, 0x4009, NULL, NULL));
+    CHECK_WRITES("FD=0x3822");
+    CHECK(monitor_write_switches(&g_monitor, 0x0002, 0x4009, NULL, NULL));
+    CHECK(monitor_write_switches(&g_monitor, 0, 0, NULL, NULL));
     CHECK_WRITES("");
 }
 
@@ -510,7 +558,7 @@ static void test_failed_writes(void) {
         plug_oled();
         g_ddc.ignores_writes = true;
         CHECK(!write_setting(CASES[i].key, CASES[i].input, true, &err));
-        check_text(__LINE__, CASES[i].key, err.msg, CASES[i].error);
+        CHECK_TEXT_CASE(err.msg, CASES[i].error, CASES[i].key);
     }
     Err err = {0};
     plug("PA32UCXR", "(vcp(E3(11) EF))", "E3=0x5FF/0xFFFF EF=0xB1/0x217");
@@ -521,15 +569,15 @@ static void test_failed_writes(void) {
 
     static const u8 CODES[] = {0x12, 0xDC, 0xFD};
     for (size_t i = 0; i < COUNT(CODES); i++) {
-        VcpSet set = {0};
+        Snapshot values = {0};
         plug_oled();
         g_ddc.ignores_writes = true;
-        set_put(&set, CODES[i], 2);
-        CHECK(monitor_apply(&g_monitor, &set, false, &err) == -1);
+        snapshot_put(&values, CODES[i], 2);
+        CHECK(snapshot_write(&g_monitor, &values, false, &err) == -1);
     }
-    CHECK(!monitor_write_toggles(&g_monitor, (const u16[]){1}, (const bool[]){false}, 1, NULL));
-    g_ddc.has[VCP_TOGGLES] = false;
-    CHECK(!monitor_write_toggles(&g_monitor, (const u16[]){1}, (const bool[]){false}, 1, NULL));
+    CHECK(!monitor_write_switches(&g_monitor, 0, 1, NULL, NULL));
+    g_ddc.has[VCP_SWITCHES] = false;
+    CHECK(!monitor_write_switches(&g_monitor, 0, 1, NULL, NULL));
 }
 
 // A monitor that never gave its capabilities may have any choice; it is asked, not guessed.
@@ -565,10 +613,10 @@ static void test_what_is_offered(void) {
     plug_by("DEL", "U2720Q", "(vcp(10 DC(04) E6 EF))", "EF=2/3");
     CHECK_OFFERS("brightness");
     CHECK_HIDES("mode blue-light");
-    const Feature *mode = monitor_feature(&g_monitor, "mode");
-    CHECK_TEXT(monitor_unsupported(&g_monitor, mode, NULL),
-               "ASUS-only setting; this isn't an ASUS monitor");
-    CHECK(!monitor_speaks_asus(&g_monitor) && !g_monitor.is_asus);
+    char why[LACK_TEXT];
+    lack_text(monitor_lack(&g_monitor, setting("mode")), setting("mode"), why);
+    CHECK_TEXT(why, "ASUS-only setting; this isn't an ASUS monitor");
+    CHECK(!g_monitor.is_asus);
 }
 
 // Some monitors carry the brand in their name.
@@ -576,8 +624,8 @@ static void test_brand_in_the_name(void) {
     static const char *const NAMES[] = {"XG27UQ", "ROG XG27UQ", "ASUS XG27UQ", "asus  XG27UQ "};
     for (size_t i = 0; i < COUNT(NAMES); i++) {
         plug(NAMES[i], "(vcp(10 DC(01 02 03 04 05 06 07 08) EF))", "DC=4/8 EF=0xB1/0x110");
-        CHECK(g_monitor.line == LINE_GAMING);
-        CHECK_TEXT(monitor_feature(&g_monitor, "mode")->label, "GameVisual");
+        CHECK(g_monitor.model.line == LINE_GAMING);
+        CHECK_TEXT(setting("mode")->label, "GameVisual");
         CHECK_SHOWN("mode", "User");
         SET("mode", "fps");
         CHECK_WRITES("DC=7");
@@ -600,25 +648,19 @@ static void test_random_monitors(void) {
         snprintf(values, sizeof values, "EF=%u/%u", vendor, random_below(5) < 3 ? 0x217 : 0x100);
         plug(MODELS[random_below(COUNT(MODELS))], has_caps ? caps : NULL, values);
 
-        const Feature *all[MAX_FEATURES], *some[MAX_FEATURES];
-        size_t all_count = monitor_features(&g_monitor, true, all);
-        size_t some_count = monitor_features(&g_monitor, false, some), at = 0;
-        for (size_t i = 0; i < all_count; i++) {
-            const Feature *f = all[i];
+        for (SettingId id = 0; id < SETTING_COUNT; id++) {
+            const Setting *s = monitor_setting(&g_monitor, id);
+            if (!s) continue;
             Vcp v = {random_value(), random_value()};
-            bool offered = at < some_count && some[at] == f;
-            at += offered;
-            CHECK(offered == !monitor_unsupported(&g_monitor, f, NULL));
-            CHECK(!(is_locked(f, v)
-                    && (f->kind == KIND_TOGGLE || f->kind == KIND_INFO || f->kind == KIND_ACTION)));
-            CHECK(!(is_locked(f, v) && f->kind == KIND_CONTINUOUS && !f->packed && v.max > 254));
-            if (!offered) continue;
-            CHECK(is_asus_vendor(vendor) || !is_private_code(f->code));
-            CHECK(!(f->hide_oled && g_monitor.is_oled));
-            CHECK(!has_caps || f->kind != KIND_TOGGLE
-                  || (f->code == VCP_TOGGLES && switches & f->bit));
+            bool locked = reading_from(s, v).lock;
+            CHECK(!locked || s->kind == SLIDER || s->kind == CHOICE);
+            CHECK(!(locked && s->kind == SLIDER && !(s->flags & SHARES_CODE) && v.max > 254));
+            if (!monitor_supported(&g_monitor, id)) continue;
+            CHECK(rules_is_asus_vendor(vendor) || !code_is_private(s->code));
+            CHECK(!(s->flags & NOT_ON_OLED && g_monitor.model.is_oled));
+            CHECK(!has_caps || s->kind != SWITCH
+                  || (s->code == VCP_SWITCHES && switches & s->mask));
         }
-        CHECK(at == some_count);
     }
 }
 
@@ -697,18 +739,19 @@ static void test_locks(void) {
     static const u16 MAXIMA[] = {0xFE, 0xFE00, 0xFEFE, 0xFFFF, 0};
     for (size_t i = 0; i < COUNT(CASES); i++) {
         plug(CASES[i].model, NULL, CASES[i].legacy ? "EF=0xB1/0x110" : "EF=0xB1/0x217");
-        const Feature *f = monitor_feature(&g_monitor, CASES[i].key);
-        if (!f)
-            check_text(__LINE__, CASES[i].model, "no such setting", CASES[i].key);
+        const Setting *s = setting(CASES[i].key);
+        Vcp raw = {CASES[i].current, CASES[i].max};
+        if (!s)
+            CHECK_TEXT_CASE("no such setting", CASES[i].key, CASES[i].model);
         else
-            check(__LINE__, is_locked(f, (Vcp){CASES[i].current, CASES[i].max}) == CASES[i].locked,
-                  CASES[i].key);
+            CHECK_CASE(!reading_from(s, raw).lock == !CASES[i].locked, CASES[i].key);
     }
     for (size_t i = 0; i < COUNT(NEVER_BY_MAXIMUM); i++) {
         plug(NEVER_BY_MAXIMUM[i].model, NULL, "EF=0xB1/0x217");
-        const Feature *f = monitor_feature(&g_monitor, NEVER_BY_MAXIMUM[i].key);
         for (size_t k = 0; k < COUNT(MAXIMA); k++) {
-            check(__LINE__, !is_locked(f, (Vcp){NEVER_BY_MAXIMUM[i].current, MAXIMA[k]}), f->key);
+            Vcp raw = {NEVER_BY_MAXIMUM[i].current, MAXIMA[k]};
+            CHECK_CASE(!reading_from(setting(NEVER_BY_MAXIMUM[i].key), raw).lock,
+                       NEVER_BY_MAXIMUM[i].key);
         }
     }
 }
@@ -716,12 +759,12 @@ static void test_locks(void) {
 // The gains only work in the User colour temperature, except on ProArt monitors.
 static void test_gains(void) {
     plug("XG27ACDMS", "(vcp(14(05 0B) 16 EF))", "14=5/11 16=50/100 EF=0xB1/0x217");
-    CHECK(READ("red").unavailable);
+    CHECK(READ("red").lock);
     CHECK_SHOWN("red", "set Color Temperature to User");
     set_value(&g_ddc, 0x14, 0x0B, 0x0B);
     CHECK_SHOWN("red", "50 / 100");
     plug("PA32UCXR", "(vcp(14(05) 16 EF))", "14=5/11 16=50/100 EF=0xB1/0x217");
-    CHECK(!READ("red").unavailable);
+    CHECK(!READ("red").lock);
 }
 
 // ---- ProArt and docks
@@ -756,66 +799,76 @@ static void test_proart(void) {
 // ---- undo, compare and profiles
 
 // Values by code, or -1 for one that is not in the set.
-static int saved_value(const VcpSet *s, u8 code) {
-    return set_has(s, code) ? s->value[code] : -1;
+static int saved_value(const Snapshot *s, u8 code) {
+    return codes_have(&s->has, code) ? s->value[code] : -1;
+}
+static Snapshot take(SnapshotPurpose purpose) {
+    Snapshot s;
+    monitor_new_round(&g_monitor);
+    CHECK(snapshot_take(&g_monitor, purpose, &s, NULL));
+    return s;
 }
 
 static void test_undo(void) {
-    VcpSet undo, compare;
     Monitor *m = plug_oled();
     set_value(&g_ddc, 0xDC, 0x0105, 0x20A);
-    monitor_undo_snapshot(m, NULL, &undo);
-    monitor_compare_snapshot(m, NULL, &compare);
+    Snapshot undo = take(FOR_UNDO), profile = take(FOR_PROFILE);
     CHECK(saved_value(&undo, 0xDC) == 0x0105 && saved_value(&undo, 0xEE) == 0
           && saved_value(&undo, 0x10) == 40);
     static const u8 NOT_PICTURE[] = {
         0x8D, 0xE9, 0xED, 0xFC}; // undo must never lock the joystick again or change the menu
     for (size_t i = 0; i < COUNT(NOT_PICTURE); i++)
-        CHECK(!set_has(&undo, NOT_PICTURE[i]));
-    CHECK(!set_has(&compare, 0xFC) && !set_has(&compare, 0xFD)
-          && saved_value(&compare, 0x10) == 40);
+        CHECK(!codes_have(&undo.has, NOT_PICTURE[i]));
+    CHECK(saved_value(&profile, 0xFC) == -1 && saved_value(&profile, 0xE9) == 0x141E
+          && saved_value(&profile, 0x10) == 40);
 
     SET("mode", "fps");
     SET("color-space", "dci-p3");
     SET("elmb", "on");
-    CHECK(monitor_apply(m, &undo, true, NULL) > 0);
+    CHECK(snapshot_write(m, &undo, true, NULL) > 0);
     CHECK(g_ddc.values[0xDC].current == 0x0105 && g_ddc.values[0xEE].current == 0);
 
     // 0xFD: three settings this monitor has, pixel cleaning (0x10), and a bit nobody knows (0x80).
     m = plug("XG27ACDMS", "(vcp(10 60(0F 11) 62 FD(0039) EF))",
              "10=50/100 60=15/18 62=40/100 FD=0xA9/0xFF EF=0xB1/0x217");
-    monitor_undo_snapshot(m, NULL, &undo);
-    CHECK(set_count(&undo) == 2 && saved_value(&undo, 0x10) == 50
+    undo = take(FOR_UNDO);
+    CHECK(codes_count(&undo.has) == 2 && saved_value(&undo, 0x10) == 50
           && saved_value(&undo, 0xFD) == 0xA9);
-    monitor_set(m, 0x10, 80, NULL);
-    monitor_set(m, 0xFD, 0x80, NULL);
-    CHECK(monitor_apply(m, &undo, true, NULL) == 2);
+    monitor_write_code(m, 0x10, 80, NULL, NULL);
+    monitor_write_code(m, 0xFD, 0x80, NULL, NULL);
+    CHECK(snapshot_write(m, &undo, true, NULL) == 2);
     CHECK(g_ddc.values[0x10].current == 50 && g_ddc.values[0xFD].current == 0xA9);
     forget_log();
-    CHECK(monitor_apply(m, &undo, true, NULL) == 0);
+    monitor_new_round(m);
+    CHECK(snapshot_write(m, &undo, true, NULL) == 0);
     CHECK_WRITES("");
+    // The monitor's own buttons.
+    g_ddc.values[0x10].current = 20;
+    monitor_new_round(m);
+    CHECK(snapshot_write(m, &undo, true, NULL) == 1 && g_ddc.values[0x10].current == 50);
 
     // One of the two settings in 0xFB is locked, so the code as a whole cannot be put back.
     m = plug("PA32QCV", "(vcp(10 EF FB(03 0B)))", "10=200/400 FB=0x3FE/0xFE EF=0xB1/0x217");
-    monitor_compare_snapshot(m, NULL, &compare);
-    CHECK(set_count(&compare) == 1 && saved_value(&compare, 0x10) == 200);
+    undo = take(FOR_UNDO);
+    CHECK(codes_count(&undo.has) == 1 && saved_value(&undo, 0x10) == 200);
 }
 
-static const ProfileValue *profile_value(const Profile *p, const char *key) {
-    for (size_t i = 0; i < p->value_count; i++)
-        if (str_eq(p->values[i].key, key)) return &p->values[i];
-    return NULL;
-}
-static void test_profiles_leave_locks_alone(Arena *a) {
-    Profile p;
-    plug_oled();
-    CHECK(profile_capture(a, &g_monitor, "test", &p, NULL) && profile_value(&p, "0x10")
-          && !profile_value(&p, "0xFC"));
+// A profile also takes the basic values of a monitor that does not list them.
+static void test_basic_values(void) {
+    plug("XG27ACDMS", "(vcp(10 EF))", "10=50/100 12=80/100 14=0xFE/0xFE DC=4/10 EF=0xB1/0x217");
+    Snapshot s = take(FOR_PROFILE);
+    CHECK(codes_count(&s.has) == 3 && saved_value(&s, 0x12) == 80 && saved_value(&s, 0xDC) == 4);
+    plug_by("DEL", "U2720Q", "(vcp(10))", "10=50/100 DC=4/10");
+    s = take(FOR_PROFILE);
+    CHECK(codes_count(&s.has) == 1);
+    Err err;
+    plug_by("DEL", "U2720Q", "(vcp(10))", "");
+    CHECK(!snapshot_take(&g_monitor, FOR_UNDO, &s, &err));
+    CHECK_TEXT(err.msg, "0x10 unsupported");
 }
 
-static size_t position(
-    u8 code,
-    bool last) { // of the first or last write of a code; the number of writes when there is none
+// Of the first or last write of a code; the number of writes when there is none.
+static size_t position(u8 code, bool last) {
     size_t found = g_ddc.write_count;
     for (size_t i = 0; i < g_ddc.write_count; i++) {
         if (g_ddc.writes[i].code != code) continue;
@@ -824,8 +877,8 @@ static size_t position(
     }
     return found;
 }
-// Any set of values: the mode goes first, colour temperature before the gains, brightness again
-// after blue light, and nothing dangerous.
+// Any set of values: the mode goes first, colour temperature before the gains, blue light before
+// what it moves, nothing twice, and nothing dangerous.
 static void test_random_batches(void) {
     static const u8 NEVER[] = {0x04, 0x05, 0x06, 0x08, 0x0A, 0xD6, 0xE2, 0xE8, 0xEB, 0xEC};
     static const u8 GAINS[] = {0x16, 0x18, 0x1A}, AGAIN[] = {0x10, 0x1A};
@@ -840,26 +893,29 @@ static void test_random_batches(void) {
             "10=50/100 12=50/100 14=5/11 16=50/100 18=50/100 1A=50/100 DC=9/10 E3=0x1FF/0xFFFF E6=0/4 "
             "FD=0x7879/0x7879");
         g_ddc.takes_new_codes = true;
-        VcpSet set = {0};
+        Snapshot set = {0};
         for (size_t i = 0; i < COUNT(NEVER); i++)
-            if (random_below(3)) set_put(&set, NEVER[i], random_value());
+            if (random_below(3)) snapshot_put(&set, NEVER[i], random_value());
         for (size_t i = 0; i < COUNT(OTHERS); i++)
-            if (random_below(3)) set_put(&set, OTHERS[i], random_value());
+            if (random_below(3)) snapshot_put(&set, OTHERS[i], random_value());
         bool skip_unchanged = random_below(2);
-        int written = monitor_apply(m, &set, skip_unchanged, NULL);
+        int written = snapshot_write(m, &set, skip_unchanged, NULL);
 
         size_t count = g_ddc.write_count, first_mode = position(mode, false),
                blue_light = position(0xE6, true);
-        CHECK(written >= 0 && (size_t)written <= count && (first_mode == 0 || first_mode == count));
+        // An HLG preset takes two writes.
+        bool in_two_steps = count > 1 && g_ddc.writes[0].code == g_ddc.writes[1].code;
+        CHECK(written >= 0 && (size_t)written + in_two_steps == count
+              && (first_mode == 0 || first_mode == count));
         for (size_t i = 0; i < count; i++) {
             Write w = g_ddc.writes[i];
-            CHECK(!memchr(NEVER, w.code, sizeof NEVER) && !(legacy && w.code == VCP_HDR_LEGACY));
+            CHECK(!memchr(NEVER, w.code, sizeof NEVER) && !(legacy && w.code == VCP_LEGACY_HDR));
             CHECK(!(w.code == 0xFD && w.value & PIXEL_CLEANING_BIT));
         }
         for (size_t i = 0; i < COUNT(OTHERS) && !skip_unchanged; i++) {
             u8 code = OTHERS[i];
-            bool wanted = set_has(&set, code) && code != 0xFD
-                          && !(legacy && code == VCP_HDR_LEGACY);
+            bool wanted = codes_have(&set.has, code) && code != 0xFD
+                          && !(legacy && code == VCP_LEGACY_HDR);
             CHECK(!wanted || position(code, false) < count);
         }
         size_t temperature = position(0x14, false);
@@ -867,7 +923,7 @@ static void test_random_batches(void) {
             CHECK(temperature == count || temperature <= position(GAINS[i], false));
         for (size_t i = 0; i < COUNT(AGAIN) && blue_light < count; i++) {
             size_t last = position(AGAIN[i], true);
-            CHECK(!set_has(&set, AGAIN[i]) || (last > blue_light && last < count));
+            CHECK(!codes_have(&set.has, AGAIN[i]) || (last > blue_light && last < count));
         }
     }
 }
@@ -913,34 +969,34 @@ static void test_old_layout_reading(void) {
         {"timer-y", 0x98, "100 / 100"},
     };
     Monitor *m = plug_old();
-    CHECK(monitor_old_layout(m));
+    CHECK(monitor_layout(m) == LAYOUT_DISPLAYWIDGET);
     for (size_t i = 0; i < COUNT(OLD); i++) {
-        CHECK(offers(OLD[i].key) && monitor_feature(m, OLD[i].key)->code == OLD[i].code);
+        CHECK(offers(OLD[i].key) && setting(OLD[i].key)->code == OLD[i].code);
         CHECK_SHOWN(OLD[i].key, OLD[i].text);
     }
     // 0xEB is the lock of the power button here, 0xEA its light and 0xF3 the dimming: nothing may
     // write them as something else.
-    const Feature *all[MAX_FEATURES];
-    size_t count = monitor_features(m, true, all), private_count = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!is_private_code(all[i]->code)) continue;
+    size_t private_count = 0;
+    for (SettingId id = 0; id < SETTING_COUNT; id++) {
+        const Setting *s = monitor_setting(m, id);
+        if (!s || !code_is_private(s->code)) continue;
         private_count++;
         bool known = false;
         for (size_t k = 0; k < COUNT(OLD); k++)
-            known |= OLD[k].code == all[i]->code && str_eq(OLD[k].key, all[i]->key);
-        check(__LINE__, known, all[i]->key);
+            known |= OLD[k].code == s->code && setting_by_key(OLD[k].key) == id;
+        CHECK_CASE(known, setting_key(id));
     }
     CHECK(private_count == 8);
     static const char *const GONE[] = {
         "osd", "reset", "kvm", "pixel-cleaning", "hdr", "gameplus-position"};
     for (size_t i = 0; i < COUNT(GONE); i++)
-        CHECK(!monitor_feature(m, GONE[i]));
+        CHECK(!setting(GONE[i]));
 
     // 0xEF is also the vendor byte that tells layouts apart, which is remembered; Shadow Boost must
     // not be.
     SET("shadow-boost", "level3");
     CHECK_SHOWN("shadow-boost", "Level 3");
-    CHECK(monitor_old_layout(m));
+    CHECK(monitor_layout(m) == LAYOUT_DISPLAYWIDGET);
 
     plug("ROG XG27UQ", OLD_CAPS(""), XG27UQ_VALUES);
     CHECK_OFFERS("crosshair");
@@ -1041,7 +1097,7 @@ static void test_old_layout_edges(void) {
         SET(key, "+100");
         CHECK(g_ddc.values[code].current == CASES[i].end);
         Vcp raw;
-        CHECK(monitor_get(&g_monitor, code, &raw, NULL) && raw.max == CASES[i].reported);
+        CHECK(monitor_read_code(&g_monitor, code, &raw, NULL) && raw.max == CASES[i].reported);
     }
     plug_old();
     SET("crosshair", "red-crosshair");
@@ -1049,36 +1105,30 @@ static void test_old_layout_edges(void) {
     CHECK_SHOWN("crosshair-x", "3790 / 3790");
 }
 
-static void test_old_layout_profiles(Arena *a) {
+static void test_old_layout_snapshots(void) {
     Monitor *m = plug_old();
-    VcpSet undo;
-    Profile p;
     SET("crosshair", "red-dial");
-    monitor_undo_snapshot(m, NULL, &undo);
-    CHECK(profile_capture(a, m, "Mine", &p, NULL));
-    CHECK(saved_value(&undo, 0xEC) == 1 && profile_value(&p, "0xEC")->value == 1);
+    Snapshot undo = take(FOR_UNDO), profile = take(FOR_PROFILE);
+    CHECK(saved_value(&undo, 0xEC) == 1 && saved_value(&profile, 0xEC) == 1);
 
     // Codes saved from a current monitor must not reach this one.
-    static const char *const FOREIGN[] = {"0xEB", "0xFD", "0xE6", "0xF3", "0xD6"};
-    ProfileValue *values = NEW_ARRAY(a, ProfileValue, p.value_count + COUNT(FOREIGN));
-    memcpy(values, p.values, p.value_count * sizeof *values);
-    p.values = values;
+    static const u8 FOREIGN[] = {0xEB, 0xFD, 0xE6, 0xF3, 0xD6};
     for (size_t i = 0; i < COUNT(FOREIGN); i++) {
-        CHECK(!profile_value(&p, FOREIGN[i]));
-        values[p.value_count++] = (ProfileValue){FOREIGN[i], 1};
+        CHECK(!codes_have(&profile.has, FOREIGN[i]));
+        snapshot_put(&profile, FOREIGN[i], 1);
     }
     SET("crosshair", "off");
     forget_log();
-    CHECK(profile_apply(m, &p, NULL) == 3);
-    CHECK_WRITES(
-        "95=1920 96=1080 EC=1"); // the position too, as a crosshair change may have moved it
+    CHECK(snapshot_write(m, &profile, true, NULL) == 3);
+    // The position too, as a crosshair change may have moved it.
+    CHECK_WRITES("95=1920 96=1080 EC=1");
 }
 
 static bool offers_private_codes(void) {
-    const Feature *list[MAX_FEATURES];
-    size_t count = monitor_features(&g_monitor, false, list);
-    for (size_t i = 0; i < count; i++)
-        if (is_private_code(list[i]->code)) return true;
+    for (SettingId id = 0; id < SETTING_COUNT; id++) {
+        const Setting *s = monitor_supported(&g_monitor, id);
+        if (s && code_is_private(s->code)) return true;
+    }
     return false;
 }
 static void test_what_makes_an_old_layout(void) {
@@ -1091,7 +1141,8 @@ static void test_what_makes_an_old_layout(void) {
     };
     for (size_t i = 0; i < COUNT(NOTHING); i++) {
         plug_by(NOTHING[i].maker, "ROG XG27UQ", NOTHING[i].caps, NOTHING[i].values);
-        check(__LINE__, !monitor_old_layout(&g_monitor) && !offers_private_codes(), NOTHING[i].why);
+        CHECK_CASE(monitor_layout(&g_monitor) != LAYOUT_DISPLAYWIDGET && !offers_private_codes(),
+                   NOTHING[i].why);
     }
     static const char CURRENT_CAPS[] = "(vcp(10 DC(01 02 04 05 06 07 08) E3(00 01) EC(00 01) EF))";
     static const struct {
@@ -1104,11 +1155,9 @@ static void test_what_makes_an_old_layout(void) {
     };
     for (size_t i = 0; i < COUNT(CURRENT); i++) {
         Monitor *m = plug(CURRENT[i].name, CURRENT[i].caps, CURRENT[i].values);
-        check(__LINE__, !monitor_old_layout(m), CURRENT[i].why);
-        check(__LINE__,
-              monitor_feature(m, "crosshair")->code == 0xE3
-                  && monitor_feature(m, "reset")->code == 0xEC,
-              CURRENT[i].why);
+        CHECK_CASE(monitor_layout(m) != LAYOUT_DISPLAYWIDGET, CURRENT[i].why);
+        CHECK_CASE(setting("crosshair")->code == 0xE3 && setting("reset")->code == 0xEC,
+                   CURRENT[i].why);
     }
 }
 
@@ -1193,7 +1242,7 @@ static void test_selecting(Arena *a) {
         for (size_t k = 0; ok && k < picked_count; k++)
             list_push(&names, m[picked[k]].connector);
         const char *want = CASES[i].picked ? CASES[i].picked : CASES[i].error;
-        check_text(__LINE__, CASES[i].selector, ok ? list_join(a, &names, " ") : err.msg, want);
+        CHECK_TEXT_CASE(ok ? list_join(a, &names, " ") : err.msg, want, CASES[i].selector);
     }
     Err err;
     CHECK(!monitors_select(a, m, 0, "all", &picked, &picked_count, &err));
@@ -1205,7 +1254,7 @@ static void test_selecting(Arena *a) {
 static void test_saved_capabilities(void) {
     static const struct {
         const char *values;
-        bool use_cache;
+        bool keep_caps;
         int caps_reads;
     } STEPS[] = {
         {"EF=0xB1/0x217 FF=0/103", true, 1},  {"EF=0xB1/0x217 FF=0/103", true, 0},
@@ -1214,7 +1263,7 @@ static void test_saved_capabilities(void) {
     };
     for (size_t i = 0; i < COUNT(STEPS); i++) {
         plug("XG27ACDMS", "(vcp(10 EF))", STEPS[i].values);
-        g_monitor.use_cache = STEPS[i].use_cache;
+        g_monitor.keep_caps = STEPS[i].keep_caps;
         const Caps *caps = monitor_caps(&g_monitor, NULL);
         CHECK(caps && caps_has(caps, 0x10) && g_ddc.caps_reads == STEPS[i].caps_reads);
     }
@@ -1226,44 +1275,34 @@ static void test_saved_capabilities(void) {
     CHECK(monitor_caps(&g_monitor, NULL));
 }
 
+// Such text on the monitor's page or in the output would be broken everywhere.
+static void test_damaged_capabilities(Arena *a) {
+    caps_cache_save("X::1", "(vcp(10))", NULL);
+    CHECK_TEXT(caps_cache_load(a, "X::1", NULL), "(vcp(10))");
+    const char *file = config_path(a, "caps_cache.json");
+    CHECK(write_text(file, "{\"X::1\":\"(vcp(10))\xFF\"}", NULL));
+    CHECK(!caps_cache_load(a, "X::1", NULL));
+    caps_cache_clear();
+    CHECK(!path_exists(file));
+}
+
 // ---- main
-
-static void use_settings_folder(const char *folder) {
-#ifdef _WIN32
-    Arena t = {0};
-    SetEnvironmentVariableW(L"APPDATA", utf16(&t, folder));
-    arena_release(&t);
-#else
-    setenv("XDG_CONFIG_HOME", folder, 1);
-#endif
-}
-
-static void remove_folder(Arena *a, const char *folder) {
-    StrList files = list_dir(a, folder);
-    for (size_t i = 0; i < files.len; i++) {
-        const char *path = path_join(a, folder, files.at[i]);
-        if (path_is_dir(path))
-            remove_folder(a, path);
-        else
-            remove_file(path);
-    }
-    rmdir(folder);
-}
 
 int main(void) {
     Arena a = {0};
-    const char *folder = str_fmt(&a, "%s/asusdisplay-test-monitor-%llu", temp_dir(&a),
-                                 (unsigned long long)now_us());
-    use_settings_folder(folder);
+    const char *folder = use_private_home(&a);
     test_reading();
     test_information();
     test_version_is_read_once();
     test_shared_codes();
     test_sliders();
     test_what_is_read_again();
-    test_a_refresh_reads_each_code_once();
+    test_a_round_reads_each_code_once();
+    test_a_monitor_that_stops_answering();
+    test_rules_agree();
+    test_texts_have_an_end();
     test_choices();
-    test_toggle_batches();
+    test_switches_at_once();
     test_failed_writes();
     test_choices_without_capabilities();
     test_what_is_offered();
@@ -1273,19 +1312,20 @@ int main(void) {
     test_gains();
     test_proart();
     test_undo();
-    test_profiles_leave_locks_alone(&a);
+    test_basic_values();
     test_random_batches();
     test_old_layout_reading();
     test_old_layout_writing();
     test_old_layout_limits();
     test_old_layout_edges();
-    test_old_layout_profiles(&a);
+    test_old_layout_snapshots();
     test_what_makes_an_old_layout();
     test_zenscreen_duo(&a);
     test_selecting(&a);
     test_saved_capabilities();
-    monitors_close(&g_monitor, 1);
+    test_damaged_capabilities(&a);
+    monitor_close(&g_monitor);
     remove_folder(&a, folder);
     arena_release(&a);
-    return g_failures != 0;
+    return failures != 0;
 }

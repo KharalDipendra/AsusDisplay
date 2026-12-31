@@ -1,4 +1,5 @@
 // The ground everything stands on: memory, text, numbers, JSON, files, processes, threads.
+#include "check.h"
 #include "base/buf.h"
 #include "base/clock.h"
 #include "base/config.h"
@@ -6,6 +7,7 @@
 #include "base/environment.h"
 #include "base/fields.h"
 #include "base/file.h"
+#include "base/keys.h"
 #include "base/number.h"
 #include "base/process.h"
 #include "base/random.h"
@@ -23,25 +25,9 @@
 #include <unistd.h>
 #endif
 
-static int g_failed;
 static Arena g_arena;
 // Everything these tests write is in this folder.
 static char *g_box;
-
-static void check(bool ok, const char *what, const char *detail) {
-    if (ok) return;
-    err_fmt("FAILED: %s: %s\n", what, detail);
-    g_failed++;
-}
-static void check_text(const char *got, const char *want, const char *what) {
-    check(str_eq(got, want), what,
-          str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)",
-                  want ? want : "(null)"));
-}
-static void check_number(i64 got, i64 want, const char *what) {
-    check(got == want, what,
-          str_fmt(&g_arena, "got %lld, expected %lld", (long long)got, (long long)want));
-}
 
 // ---- memory
 
@@ -51,38 +37,36 @@ static void test_arena(void) {
     ArenaMark mark = arena_mark(&a);
     for (size_t size = 1; size < 300000; size = size * 3 + 1) {
         u8 *piece = arena_alloc(&a, size);
-        check((uintptr_t)piece % 16 == 0, "arena", "not aligned");
-        check(piece[0] == 0 && piece[size - 1] == 0, "arena", "not zeroed");
+        CHECK((uintptr_t)piece % 16 == 0);
+        CHECK(piece[0] == 0 && piece[size - 1] == 0);
         memset(piece, 0xFF, size);
     }
     arena_rewind(&a, mark);
     const u8 *again = arena_alloc(&a, 1000);
-    check(!again[0] && !again[999], "arena", "not zeroed when used again");
-    check_text(kept, "kept", "what came before the mark");
+    CHECK(!again[0] && !again[999]);
+    CHECK_TEXT(kept, "kept");
     arena_reset(&a);
-    check(a.head != NULL, "arena", "reset kept nothing");
+    CHECK(a.head != NULL);
     arena_release(&a);
-    check(a.head == NULL, "arena", "release kept something");
+    CHECK(a.head == NULL);
 }
 
 // ---- errors
 
 static void test_errors(void) {
     Err err;
-    check(!fail(NULL, "nobody asks"), "error", "true");
+    CHECK(!fail(NULL, "nobody asks"));
     fail(&err, "%s", "first");
     fail(&err, "%s, then %d", err.msg, 2);
-    check_text(err.msg, "first, then 2", "error made from itself");
+    CHECK_TEXT(err.msg, "first, then 2");
     fail_context(&err, "file %s", "x");
-    check_text(err.msg, "file x: first, then 2", "error with context");
+    CHECK_TEXT(err.msg, "file x: first, then 2");
     fail_system(&err, "x", 2);
-    check(str_starts(err.msg, "x: ") && str_ends(err.msg, " (os error 2)"), "error of the system",
-          err.msg);
+    CHECK_CASE(str_starts(err.msg, "x: ") && str_ends(err.msg, " (os error 2)"), err.msg);
     fail_system(&err, NULL, 2);
-    check(!str_starts(err.msg, ":") && str_ends(err.msg, " (os error 2)"), "error of the system",
-          err.msg);
+    CHECK_CASE(!str_starts(err.msg, ":") && str_ends(err.msg, " (os error 2)"), err.msg);
 #ifndef _WIN32
-    check_text(err.msg, "No such file or directory (os error 2)", "error of the system");
+    CHECK_TEXT(err.msg, "No such file or directory (os error 2)");
 #endif
 }
 
@@ -90,29 +74,27 @@ static void test_errors(void) {
 
 static void test_text(void) {
     Arena *a = &g_arena;
-    check_text(str_trim(a, " \t a b\r\n"), "a b", "trim");
-    check_text(str_trim(a, "  "), "", "trim nothing");
-    check_text(str_lower(a, "ABC É z"), "abc É z", "lower");
-    check_text(str_replace(a, "a-b--c", "-", "+-"), "a+-b+-+-c", "replace");
-    check_text(str_replace(a, "abc", "", "x"), "abc", "replace nothing");
-    check(str_dup(a, NULL) == NULL && str_eq(NULL, NULL) && !str_eq("", NULL), "NULL", "differs");
-    check(str_eqi("Ab", "aB") && !str_eqi("ab", "abc") && !str_eqi(NULL, ""), "eqi", "wrong");
-    check(str_cmpi("a", "B") < 0 && str_cmpi("b", "A") > 0 && !str_cmpi("x", "X"), "cmpi", "wrong");
-    check(str_starts("abc", "ab") && !str_starts("a", "ab") && str_startsi("ABc", "ab"), "starts",
-          "wrong");
-    check(str_ends("abc", "bc") && !str_ends("c", "bc") && str_endsi("aBC", "bc"), "ends", "wrong");
-    check_text(str_findi("one TWO two", "two"), "TWO two", "findi");
-    check(!str_findi("abc", "") && !str_findi("abc", "d"), "findi", "found nothing");
-    check(str_is(" On\n", "on") && !str_is("one", "on") && !str_is("", "on"), "is", "wrong");
-    check(is_blank(NULL) && is_blank(" \n") && !is_blank(" x"), "blank", "wrong");
-    check(hex_digit('9') == 9 && hex_digit('f') == 15 && hex_digit('A') == 10 && hex_digit('g') < 0
-              && hex_digit('/') < 0 && hex_digit('`') < 0,
-          "hex digit", "wrong");
+    CHECK_TEXT(str_trim(a, " \t a b\r\n"), "a b");
+    CHECK_TEXT(str_trim(a, "  "), "");
+    CHECK_TEXT(str_lower(a, "ABC É z"), "abc É z");
+    CHECK_TEXT(str_replace(a, "a-b--c", "-", "+-"), "a+-b+-+-c");
+    CHECK_TEXT(str_replace(a, "abc", "", "x"), "abc");
+    CHECK(str_dup(a, NULL) == NULL && str_eq(NULL, NULL) && !str_eq("", NULL));
+    CHECK(str_eqi("Ab", "aB") && !str_eqi("ab", "abc") && !str_eqi(NULL, ""));
+    CHECK(str_cmpi("a", "B") < 0 && str_cmpi("b", "A") > 0 && !str_cmpi("x", "X"));
+    CHECK(str_starts("abc", "ab") && !str_starts("a", "ab") && str_startsi("ABc", "ab"));
+    CHECK(str_ends("abc", "bc") && !str_ends("c", "bc") && str_endsi("aBC", "bc"));
+    CHECK_TEXT(str_findi("one TWO two", "two"), "TWO two");
+    CHECK(!str_findi("abc", "") && !str_findi("abc", "d"));
+    CHECK(str_is(" On\n", "on") && !str_is("one", "on") && !str_is("", "on"));
+    CHECK(is_blank(NULL) && is_blank(" \n") && !is_blank(" x"));
+    CHECK(hex_digit('9') == 9 && hex_digit('f') == 15 && hex_digit('A') == 10 && hex_digit('g') < 0
+          && hex_digit('/') < 0 && hex_digit('`') < 0);
 }
 
 static void test_growing_text(void) {
     Buf b = {.arena = &g_arena};
-    check_text(buf_str(&b), "", "empty text");
+    CHECK_TEXT(buf_str(&b), "");
     char wide[301];
     memset(wide, 'w', 300);
     wide[300] = 0;
@@ -121,24 +103,23 @@ static void test_growing_text(void) {
         buf_fmt(&b, "%s", wide);
         buf_putc(&b, ',');
     }
-    check_number((i64)b.len, 50 * 302, "length of a growing text");
-    check_number((i64)strlen(buf_str(&b)), 50 * 302, "a growing text");
+    CHECK(b.len == 50 * 302);
+    CHECK(strlen(buf_str(&b)) == 50 * 302);
     b.len = 0;
-    check_text(buf_str(&b), "", "text that is started again");
+    CHECK_TEXT(buf_str(&b), "");
 }
 
 static void test_lists(void) {
     StrList l = str_split(&g_arena, "c,,a,b", ',');
-    check_number((i64)l.len, 4, "pieces");
+    CHECK(l.len == 4);
     list_sort(&l);
-    check_text(list_join(&g_arena, &l, "|"), "|a|b|c", "sorted and joined");
-    check(list_has(&l, "b") && !list_has(&l, "d"), "list", "has the wrong things");
-    check_number((i64)str_split(&g_arena, "", ',').len, 1, "pieces of nothing");
+    CHECK_TEXT(list_join(&g_arena, &l, "|"), "|a|b|c");
+    CHECK(list_has(&l, "b") && !list_has(&l, "d"));
+    CHECK(str_split(&g_arena, "", ',').len == 1);
     StrList many = {.arena = &g_arena};
     for (int i = 0; i < 100; i++)
         list_push(&many, str_fmt(&g_arena, "%d", i));
-    check(many.len == 100 && str_eq(many.at[0], "0") && str_eq(many.at[99], "99"), "list",
-          "lost something while growing");
+    CHECK(many.len == 100 && str_eq(many.at[0], "0") && str_eq(many.at[99], "99"));
 }
 
 // Every character there is, and that nothing else is taken for one.
@@ -149,7 +130,7 @@ static void test_utf8(void) {
         int len = utf8_put(text, character);
         const char *at = text;
         if (utf8_next(&at) == character && at == text + len) continue;
-        check(false, "character", str_fmt(&g_arena, "U+%04X", character));
+        CHECK_CASE(false, str_fmt(&g_arena, "U+%04X", character));
         return;
     }
     static const struct {
@@ -167,12 +148,12 @@ static void test_utf8(void) {
     };
     for (size_t i = 0; i < COUNT(bad); i++) {
         Bytes bytes = {(u8 *)bad[i].text, strlen(bad[i].text)};
-        check(!utf8_valid(&bytes), "bad UTF-8", "was taken for good");
-        check_text(utf8_clean(&g_arena, bytes.ptr, bytes.len), bad[i].clean, "bad UTF-8");
+        CHECK(!utf8_valid(&bytes));
+        CHECK_TEXT(utf8_clean(&g_arena, bytes.ptr, bytes.len), bad[i].clean);
     }
     Bytes good = {(u8 *)"é\uFFFD€", 8}, with_nul = {(u8 *)"a\0b", 3};
-    check(utf8_valid(&good) && !utf8_valid(&with_nul), "valid UTF-8", "wrong");
-    check_number((i64)utf8_len("aé€😀"), 4, "characters");
+    CHECK(utf8_valid(&good) && !utf8_valid(&with_nul));
+    CHECK(utf8_len("aé€😀") == 4);
 }
 
 static void test_copy_text(void) {
@@ -180,11 +161,11 @@ static void test_copy_text(void) {
     for (size_t cap = 1; cap <= COUNT(cuts); cap++) {
         char text[8];
         copy_text(text, cap, "é€😀");
-        check_text(text, cuts[cap - 1], "cut text");
+        CHECK_TEXT(text, cuts[cap - 1]);
     }
     char text[4];
     copy_text(text, sizeof text, "\x80\x80\x80\x80\x80");
-    check_number((i64)strlen(text), 3, "cut text that is no UTF-8");
+    CHECK(strlen(text) == 3);
 }
 
 // ---- numbers
@@ -219,17 +200,16 @@ static void test_parse_number(void) {
     };
     for (size_t i = 0; i < COUNT(numbers); i++) {
         i64 value = 0;
-        check(parse_number(numbers[i].text, &value) == numbers[i].ok, "number", numbers[i].text);
-        check_number(value, numbers[i].value, numbers[i].text);
+        CHECK_CASE(parse_number(numbers[i].text, &value) == numbers[i].ok, numbers[i].text);
+        CHECK_CASE(value == numbers[i].value, numbers[i].text);
     }
 }
 
 static void test_parse_bool(void) {
     bool value = false;
-    check(parse_bool(" ON ", &value) && value, "bool", "on");
-    check(parse_bool("No", &value) && !value, "bool", "no");
-    check(!parse_bool("", &value) && !parse_bool("2", &value) && !parse_bool("onn", &value), "bool",
-          "took something else");
+    CHECK(parse_bool(" ON ", &value) && value);
+    CHECK(parse_bool("No", &value) && !value);
+    CHECK(!parse_bool("", &value) && !parse_bool("2", &value) && !parse_bool("onn", &value));
 }
 
 // The quick way must give the very same number as strtod().
@@ -260,8 +240,8 @@ static void test_read_double(void) {
     for (size_t i = 0; i < COUNT(numbers); i++) {
         char *end, *wanted_end;
         double got = read_double(numbers[i], &end), wanted = strtod(numbers[i], &wanted_end);
-        check(end == wanted_end && (memcmp(&got, &wanted, sizeof got) == 0 || got != got), "number",
-              numbers[i]);
+        CHECK_CASE(end == wanted_end && (memcmp(&got, &wanted, sizeof got) == 0 || got != got),
+                   numbers[i]);
     }
 }
 
@@ -305,35 +285,30 @@ static void test_json_errors(void) {
     };
     Err err;
     for (size_t i = 0; i < COUNT(bad); i++) {
-        check(!json_parse(&g_arena, bad[i].text, &err), "json", bad[i].text);
-        check_text(err.msg, bad[i].problem, bad[i].text);
+        CHECK_CASE(!json_parse(&g_arena, bad[i].text, &err), bad[i].text);
+        CHECK_TEXT_CASE(err.msg, bad[i].problem, bad[i].text);
     }
     char deep[129] = {0};
     memset(deep, '[', 128);
-    check(!json_parse(&g_arena, deep, &err), "json", "accepted 128 levels");
-    check_text(err.msg, "recursion limit exceeded at line 1 column 128", "128 levels");
+    CHECK(!json_parse(&g_arena, deep, &err));
+    CHECK_TEXT(err.msg, "recursion limit exceeded at line 1 column 128");
 }
 
 static void test_json_tree(void) {
     static const char TEXT[] =
         "{\"b\":[1,-2.5,1e300,true,null,\"\\\"\\\\\\n\\u0001é\"],\"a\":{},\"c\":[]}";
     Json *j = json_parse(&g_arena, TEXT, NULL);
-    check_text(json_text(&g_arena, j, false), str_replace(&g_arena, TEXT, "1e300", "1e+300"),
-               "read and printed");
-    Json *copy = json_copy(&g_arena, j);
+    CHECK_TEXT(json_text(&g_arena, j, false), str_replace(&g_arena, TEXT, "1e300", "1e+300"));
+    Json *copy = json_parse(&g_arena, TEXT, NULL);
     json_sort(copy);
     json_set(copy, "a", json_new_int(&g_arena, 1));
     json_set(copy, "c", json_new_str(&g_arena, NULL));
     json_set(copy, "d", json_new_bool(&g_arena, false));
     json_set(copy, "b", json_new_double(&g_arena, 3));
-    check_text(json_text(&g_arena, copy, false), "{\"a\":1,\"b\":3.0,\"c\":null,\"d\":false}",
-               "sorted and changed");
-    check_number(copy->count, 4, "members");
-    check_number(j->count, 3, "members of the original");
-    check(json_get(json_get(NULL, "x"), "y") == NULL && json_int(NULL, 5) == 5, "no JSON",
-          "is something");
-    check(json_double(json_get(copy, "a"), 0) == 1 && json_int(json_get(copy, "b"), 9) == 9,
-          "kinds", "mixed up");
+    CHECK_TEXT(json_text(&g_arena, copy, false), "{\"a\":1,\"b\":3.0,\"c\":null,\"d\":false}");
+    CHECK(copy->count == 4);
+    CHECK(json_get(json_get(NULL, "x"), "y") == NULL && json_int(NULL, 5) == 5);
+    CHECK(json_double(json_get(copy, "a"), 0) == 1 && json_int(json_get(copy, "b"), 9) == 9);
 }
 
 static void test_json_strings(void) {
@@ -347,8 +322,8 @@ static void test_json_strings(void) {
         {"\"x\\u0000y\"", "x\uFFFDy"},
     };
     for (size_t i = 0; i < COUNT(strings); i++)
-        check_text(json_str(json_parse(&g_arena, strings[i].json, NULL), NULL), strings[i].text,
-                   strings[i].json);
+        CHECK_TEXT_CASE(json_str(json_parse(&g_arena, strings[i].json, NULL), NULL),
+                        strings[i].text, strings[i].json);
 }
 
 static void test_json_numbers(void) {
@@ -368,12 +343,11 @@ static void test_json_numbers(void) {
         {123.456, "123.456"},
     };
     for (size_t i = 0; i < COUNT(printed); i++)
-        check_text(json_text(&g_arena, json_new_double(&g_arena, printed[i].number), false),
-                   printed[i].text, "printed number");
+        CHECK_TEXT(json_text(&g_arena, json_new_double(&g_arena, printed[i].number), false),
+                   printed[i].text);
     const Json *big = json_parse(&g_arena, "9223372036854775808", NULL);
-    check(json_is(big, JSON_DOUBLE), "number beyond 64 bits", "is no double");
-    check(json_int(json_parse(&g_arena, "-9223372036854775808", NULL), 0) == INT64_MIN,
-          "lowest number", "lost");
+    CHECK(json_is(big, JSON_DOUBLE));
+    CHECK(json_int(json_parse(&g_arena, "-9223372036854775808", NULL), 0) == INT64_MIN);
 }
 
 static void test_fields(void) {
@@ -381,23 +355,48 @@ static void test_fields(void) {
     const Json *j = json_parse(&g_arena,
                                "{\"yes\":true,\"n\":7,\"s\":\"on\",\"l\":[1],\"none\":null}", NULL);
     Fields f = fields_of(j);
-    check(field_bool(&f, "yes") && field_int(&f, "n", 0, 7) == 7 && str_eq(field_str(&f, "s"), "on")
-              && field_choice(&f, "s", WORDS, 2) == 1 && field_list(&f, "l")->count == 1,
-          "fields", "read wrong");
-    check(field_bool_or(&f, "x", true) && field_int_or(&f, "x", 0, 9, 5) == 5
-              && !field_list_or_none(&f, "x") && !field_optional_str(&f, "none")
-              && field_optional_u16(&f, "x") == -1 && field_optional_u16(&f, "n") == 7,
-          "missing fields", "read wrong");
-    check(f.ok, "fields", "refused");
+    CHECK(field_bool(&f, "yes") && field_int(&f, "n", 0, 7) == 7 && str_eq(field_str(&f, "s"), "on")
+          && field_choice(&f, "s", WORDS, 2) == 1 && field_list(&f, "l")->count == 1);
+    CHECK(field_bool_or(&f, "x", true) && field_int_or(&f, "x", 0, 9, 5) == 5
+          && !field_list_or_none(&f, "x") && !field_optional_str(&f, "none")
+          && field_optional_u16(&f, "x") == -1 && field_optional_u16(&f, "n") == 7);
+    CHECK(f.ok);
     field_int(&f, "n", 0, 6);
-    check(!f.ok, "number out of range", "accepted");
+    CHECK(!f.ok);
     f = fields_of(j);
     field_bool_or(&f, "n", false);
-    check(!f.ok, "field of another kind", "accepted");
+    CHECK(!f.ok);
     f = fields_of(j);
     field_choice(&f, "s", WORDS, 1);
-    check(!f.ok, "unknown word", "accepted");
-    check(!fields_of(field_list(&f, "l")).ok, "a list", "taken for an object");
+    CHECK(!f.ok);
+    CHECK(!fields_of(field_list(&f, "l")).ok);
+}
+
+// ---- keys
+
+static void test_key_names(void) {
+    for (int key = KEY_ENTER; key <= KEY_F12; key++)
+        CHECK(key_name(key) && (int)key_by_name(key_name(key)) == key);
+    for (int key = '0'; key <= 'Z'; key++) {
+        const char *name = key_name(key);
+        CHECK(!name == (key > '9' && key < 'A'));
+        CHECK(!name || (int)key_by_name(name) == key);
+    }
+    static const struct {
+        const char *name;
+        KeyCode key;
+    } KEYS[] = {
+        {" k ", 'K'},           {"ARROWUP", KEY_UP},
+        {"prior", KEY_PAGE_UP}, {"Next", KEY_PAGE_DOWN},
+        {"space", KEY_SPACE},   {"return", KEY_ENTER},
+        {"f12", KEY_F12},       {"Back\n", KEY_BACKSPACE},
+        {"F13", KEY_NONE},      {"", KEY_NONE},
+        {" ", KEY_NONE},        {"-", KEY_NONE},
+        {"kk", KEY_NONE},       {"up down", KEY_NONE},
+        {"é", KEY_NONE},
+    };
+    for (size_t i = 0; i < COUNT(KEYS); i++)
+        CHECK_CASE(key_by_name(KEYS[i].name) == KEYS[i].key, KEYS[i].name);
 }
 
 // ---- SHA-256
@@ -417,7 +416,7 @@ static void test_sha256(void) {
         sha256_init(&h);
         sha256_add(&h, known[i].text, strlen(known[i].text));
         sha256_hex(&h, hash);
-        check_text(hash, known[i].hash, "SHA-256");
+        CHECK_TEXT(hash, known[i].hash);
     }
     // In pieces of any size, and with or without the processor's instructions.
     u8 data[1000];
@@ -433,7 +432,7 @@ static void test_sha256(void) {
             sha256_add(&pieces, data + at, MIN(step, size - at));
         sha256_hex(&whole, hash);
         sha256_hex(&pieces, other);
-        check_text(hash, other, "SHA-256 in pieces");
+        CHECK_TEXT(hash, other);
     }
 }
 
@@ -445,31 +444,8 @@ static char *in_box(const char *name) {
 
 #ifdef _WIN32
 static const char *const CONFIG_BASE = "APPDATA", *const CONFIG_HOME = "USERPROFILE";
-static void set_variable(const char *name, const char *value) {
-    SetEnvironmentVariableW(utf16(&g_arena, name), value ? utf16(&g_arena, value) : NULL);
-}
-static void remove_tree(const char *path) {
-    StrList names = list_dir(&g_arena, path);
-    for (size_t i = 0; i < names.len; i++) {
-        char *entry = path_join(&g_arena, path, names.at[i]);
-        if (path_is_dir(entry))
-            remove_tree(entry);
-        else
-            remove_file(entry);
-    }
-    RemoveDirectoryW(wide_path(&g_arena, path));
-}
 #else
 static const char *const CONFIG_BASE = "XDG_CONFIG_HOME", *const CONFIG_HOME = "HOME";
-static void set_variable(const char *name, const char *value) {
-    if (value)
-        setenv(name, value, 1);
-    else
-        unsetenv(name);
-}
-static void remove_tree(const char *path) {
-    proc_run(&g_arena, (const char *[]){"/bin/rm", "-r", "--", path, NULL}, 10000);
-}
 #endif
 
 static bool make_box(void) {
@@ -482,15 +458,13 @@ static bool make_box(void) {
 
 static void test_config_dir(void) {
     set_variable(CONFIG_BASE, in_box("config é"));
-    check_text(config_dir(&g_arena), path_join(&g_arena, in_box("config é"), "asusdisplay"),
-               "config folder");
-    check(path_is_dir(config_dir(&g_arena)), "config folder", "not created");
+    CHECK_TEXT(config_dir(&g_arena), path_join(&g_arena, in_box("config é"), "asusdisplay"));
+    CHECK(path_is_dir(config_dir(&g_arena)));
     set_variable(CONFIG_BASE, "");
     set_variable(CONFIG_HOME, in_box("home"));
-    check_text(config_dir(&g_arena),
-               path_join(&g_arena, path_join(&g_arena, in_box("home"), ".config"), "asusdisplay"),
-               "config folder in the home folder");
-    check(path_is_dir(config_dir(&g_arena)), "config folder in the home folder", "not created");
+    CHECK_TEXT(config_dir(&g_arena),
+               path_join(&g_arena, path_join(&g_arena, in_box("home"), ".config"), "asusdisplay"));
+    CHECK(path_is_dir(config_dir(&g_arena)));
     set_variable(CONFIG_BASE, in_box("config"));
 }
 
@@ -512,22 +486,19 @@ static void test_json_files(void) {
     Err err = {0};
     for (size_t i = 0; i < COUNT(files); i++) {
         write_bytes(config_path(&g_arena, "file.json"), files[i].text, files[i].len, NULL);
-        check((load_json(&g_arena, "file.json") != NULL) == files[i].ok, "settings file",
-              files[i].text);
+        CHECK_CASE((load_json(&g_arena, "file.json") != NULL) == files[i].ok, files[i].text);
     }
-    check(!load_json(&g_arena, "none.json"), "settings file", "one that does not exist was read");
+    CHECK(!load_json(&g_arena, "none.json"));
 
     Json *j = json_parse(&g_arena, "{\"b\":[1,2.5,\"é\"],\"a\":{}}", NULL);
-    check(save_json("saved.json", j, &err), "save", err.msg);
-    check_text(read_text(&g_arena, config_path(&g_arena, "saved.json")),
-               "{\n  \"b\": [\n    1,\n    2.5,\n    \"é\"\n  ],\n  \"a\": {}\n}", "saved text");
-    check_text(json_text(&g_arena, load_json(&g_arena, "saved.json"), false),
-               "{\"b\":[1,2.5,\"é\"],\"a\":{}}", "saved and loaded");
-    check(write_json(in_box("new/folder/file.json"), j, &err), "write into a new folder", err.msg);
-    check(!write_json(path_join(&g_arena, config_path(&g_arena, "saved.json"), "x.json"), j, &err),
-          "write", "a file was used as a folder");
-    check(str_starts(err.msg, config_path(&g_arena, "saved.json")), "reason names the folder",
-          err.msg);
+    CHECK_CASE(save_json("saved.json", j, &err), err.msg);
+    CHECK_TEXT(read_text(&g_arena, config_path(&g_arena, "saved.json")),
+               "{\n  \"b\": [\n    1,\n    2.5,\n    \"é\"\n  ],\n  \"a\": {}\n}");
+    CHECK_TEXT(json_text(&g_arena, load_json(&g_arena, "saved.json"), false),
+               "{\"b\":[1,2.5,\"é\"],\"a\":{}}");
+    CHECK_CASE(write_json(in_box("new/folder/file.json"), j, &err), err.msg);
+    CHECK(!write_json(path_join(&g_arena, config_path(&g_arena, "saved.json"), "x.json"), j, &err));
+    CHECK_CASE(str_starts(err.msg, config_path(&g_arena, "saved.json")), err.msg);
 }
 
 // The settings people have must survive whatever happens while they are written: the old file stays
@@ -537,30 +508,27 @@ static void test_replacing_files(void) {
     Json *before = json_parse(&g_arena, "{\"a\":1}", NULL),
          *after = json_parse(&g_arena, "{\"a\":2}", NULL);
     Err err = {0};
-    check(write_json(path, before, &err) && write_json(path, after, &err), "write twice", err.msg);
-    check_text(read_text(&g_arena, path), "{\n  \"a\": 2\n}", "written twice");
+    CHECK_CASE(write_json(path, before, &err) && write_json(path, after, &err), err.msg);
+    CHECK_TEXT(read_text(&g_arena, path), "{\n  \"a\": 2\n}");
 #ifndef _WIN32
     const char *link_path = in_box("link.json");
     struct stat old_file, new_file;
     chmod(path, 0600);
-    check(stat(path, &old_file) == 0 && symlink(path, link_path) == 0, "link", "not made");
-    check(write_json(link_path, before, &err), "write through a link", err.msg);
-    check(lstat(link_path, &new_file) == 0 && S_ISLNK(new_file.st_mode), "write through a link",
-          "the link is gone");
-    check_text(read_text(&g_arena, path), "{\n  \"a\": 1\n}", "written through a link");
-    check(stat(path, &new_file) == 0 && new_file.st_ino != old_file.st_ino, "replace",
-          "the old file was written over");
-    check((new_file.st_mode & 0777) == 0600, "replace", "others may read the file now");
+    CHECK(stat(path, &old_file) == 0 && symlink(path, link_path) == 0);
+    CHECK_CASE(write_json(link_path, before, &err), err.msg);
+    CHECK(lstat(link_path, &new_file) == 0 && S_ISLNK(new_file.st_mode));
+    CHECK_TEXT(read_text(&g_arena, path), "{\n  \"a\": 1\n}");
+    CHECK(stat(path, &new_file) == 0 && new_file.st_ino != old_file.st_ino);
+    CHECK((new_file.st_mode & 0777) == 0600);
     char longest[251] = {0};
     memset(longest, 'x', sizeof longest - 1);
     for (int i = 0; i < 2; i++)
-        check(write_json(in_box(longest), after, &err), "write to a long name", err.msg);
-    check(write_json("/dev/null", after, &err) && !path_is_file("/dev/null"), "write to a device",
-          err.msg);
+        CHECK_CASE(write_json(in_box(longest), after, &err), err.msg);
+    CHECK_CASE(write_json("/dev/null", after, &err) && !path_is_file("/dev/null"), err.msg);
 #endif
     StrList names = list_dir(&g_arena, g_box);
     for (size_t i = 0; i < names.len; i++)
-        check(!str_ends(names.at[i], ".tmp"), "left behind", names.at[i]);
+        CHECK_CASE(!str_ends(names.at[i], ".tmp"), names.at[i]);
 }
 
 // Windows takes a path of more than 260 characters only in a form of its own.
@@ -569,34 +537,26 @@ static void test_long_path(void) {
     char name[NAME + 1];
     memset(name, 'n', NAME);
     name[NAME] = 0;
-    char *folder = path_join(&g_arena, g_box, name),
-         *file = path_join(&g_arena, path_join(&g_arena, folder, "."), name);
+    char *folder = path_join(&g_arena, g_box, name);
     char *deep = path_join(&g_arena, folder, str_fmt(&g_arena, "%s%s", name, name + NAME / 2));
     Err err = {0};
-    check(make_dirs(folder, &err) && write_text(file, "one", &err) && rename_file(file, deep),
-          "long path", err.msg);
-    check_text(read_text(&g_arena, deep), "one", "file with a long path");
-    check(path_is_file(deep) && remove_file(deep) && !path_exists(deep), "long path",
-          "not removed");
+    CHECK_CASE(make_dirs(folder, &err) && write_atomic(deep, "one", 3, false, &err), err.msg);
+    CHECK_TEXT(read_text(&g_arena, deep), "one");
+    CHECK(path_is_file(deep) && remove_file(deep) && !path_exists(deep));
 
     char *inner = path_join(&g_arena, path_join(&g_arena, folder, name), name);
-    check(make_dirs(inner, &err) && make_dirs(inner, &err) && path_is_dir(inner),
-          "folder with a long path", err.msg);
-    check(write_text(path_join(&g_arena, inner, "file"), "two", &err),
-          "file in a folder with a long path", err.msg);
+    CHECK_CASE(make_dirs(inner, &err) && make_dirs(inner, &err) && path_is_dir(inner), err.msg);
+    CHECK_CASE(write_text(path_join(&g_arena, inner, "file"), "two", &err), err.msg);
     StrList names = list_dir(&g_arena, inner);
-    check(names.len == 1 && str_eq(names.at[0], "file"), "folder with a long path",
-          "its file is not listed");
+    CHECK(names.len == 1 && str_eq(names.at[0], "file"));
 }
 
 static void test_make_dirs(void) {
     Err err = {0};
-    check(make_dirs(in_box("a/b/c/"), &err) && path_is_dir(in_box("a/b/c")),
-          "folders with a slash at the end", err.msg);
-    check(write_text(in_box("file"), "", &err), "file", err.msg);
-    check(!make_dirs(in_box("file"), NULL) && !make_dirs(in_box("file/a/b"), &err), "folders",
-          "made below a file");
-    check(str_starts(err.msg, in_box("file/a/b: ")), "folders below a file", err.msg);
+    CHECK_CASE(make_dirs(in_box("a/b/c/"), &err) && path_is_dir(in_box("a/b/c")), err.msg);
+    CHECK_CASE(write_text(in_box("file"), "", &err), err.msg);
+    CHECK(!make_dirs(in_box("file"), NULL) && !make_dirs(in_box("file/a/b"), &err));
+    CHECK_CASE(str_starts(err.msg, in_box("file/a/b: ")), err.msg);
 }
 
 // ---- child processes
@@ -630,45 +590,40 @@ static void test_arguments_and_output(void) {
                                              "a\"b", "c:\\x y\\", "\\\"", "back\\slash", NULL},
                             20000);
     static const char WANT[] = "[plain][][two words][é€😀][a\"b][c:\\x y\\][\\\"][back\\slash]";
-    check_number(r.code, 0, "this program run by itself");
-    check_text(str_dupn(&g_arena, r.out, MIN(strlen(r.out), strlen(WANT))), WANT, "arguments");
-    check_number((i64)strlen(r.out), (i64)strlen(WANT) + 3 * MANY, "length of a long output");
+    CHECK(r.code == 0);
+    CHECK_TEXT(str_dupn(&g_arena, r.out, MIN(strlen(r.out), strlen(WANT))), WANT);
+    CHECK(strlen(r.out) == strlen(WANT) + 3 * MANY);
     Bytes all = {(u8 *)r.out, strlen(r.out)};
-    check(utf8_valid(&all), "long output", "a character was cut");
+    CHECK(utf8_valid(&all));
 }
 
 static void test_programs(void) {
     ProcResult r = proc_run(&g_arena, HELLO, 20000);
-    check(r.code == 3, "program", "its exit code is lost");
-    check_text(r.out, HELLO_OUT, "output of a program");
-    check(proc_run(&g_arena, (const char *[]){"no-such-program", NULL}, 1000).code == -1, "program",
-          "one that does not exist was run");
+    CHECK(r.code == 3);
+    CHECK_TEXT(r.out, HELLO_OUT);
+    CHECK(proc_run(&g_arena, (const char *[]){"no-such-program", NULL}, 1000).code == -1);
     // Here the program waits for another one, which must not go on holding the pipe.
     u64 start = now_ms();
     r = proc_run(&g_arena, LASTING, 400);
-    check(r.code == -1 && now_ms() - start < 3000, "program that takes too long",
-          str_fmt(&g_arena, "%d after %d ms", r.code, (int)(now_ms() - start)));
+    CHECK_CASE(r.code == -1 && now_ms() - start < 3000,
+               str_fmt(&g_arena, "%d after %d ms", r.code, (int)(now_ms() - start)));
 #ifndef _WIN32
     char *late = in_box("late");
     proc_run(&g_arena,
              (const char *[]){"sh", "-c", "(sleep 1; echo x > \"$0\") & sleep 5", late, NULL}, 200);
     start = now_ms();
     r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 5", NULL}, 400);
-    check(r.code == -1 && now_ms() - start < 3000, "program that closes its output",
-          "it was waited for beyond the limit");
+    CHECK(r.code == -1 && now_ms() - start < 3000);
     sleep_ms(900);
-    check(!path_exists(late), "program that takes too long", "what it had started went on");
+    CHECK(!path_exists(late));
 #endif
 }
 
 #ifndef _WIN32
 static void test_run_command(void) {
-    check_text(run_command(&g_arena, (const char *[]){"printf", "\n  a b \n\n", NULL}), "a b",
-               "command output");
-    check(!run_command(&g_arena, (const char *[]){"false", NULL}), "failing command",
-          "gave a result");
-    check(!run_command(&g_arena, (const char *[]){"no-such-program-here", NULL}), "missing command",
-          "gave a result");
+    CHECK_TEXT(run_command(&g_arena, (const char *[]){"printf", "\n  a b \n\n", NULL}), "a b");
+    CHECK(!run_command(&g_arena, (const char *[]){"false", NULL}));
+    CHECK(!run_command(&g_arena, (const char *[]){"no-such-program-here", NULL}));
 }
 
 // A program that closes its output and stays must not hold us longer than one that keeps it open.
@@ -676,7 +631,7 @@ static void test_time_limit(void) {
     u64 start = now_ms();
     ProcResult r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 10", NULL},
                             200);
-    check(r.code == -1 && now_ms() - start < 5000, "time limit", "a silent program was waited for");
+    CHECK(r.code == -1 && now_ms() - start < 5000);
 }
 #endif
 
@@ -701,15 +656,14 @@ static void count_up(void *arg) {
 static void test_threads(void) {
     Shared shared = {.mutex = MUTEX_INIT, .done = COND_INIT};
     Thread first, second;
-    check(thread_start(&first, count_up, &shared) && thread_start(&second, count_up, &shared),
-          "threads", "not started");
+    CHECK(thread_start(&first, count_up, &shared) && thread_start(&second, count_up, &shared));
     mutex_lock(&shared.mutex);
     while (shared.count < 20000)
         cond_wait(&shared.done, &shared.mutex, 1000);
     mutex_unlock(&shared.mutex);
     thread_join(first);
     thread_join(second);
-    check_number(shared.count, 20000, "counted by two threads");
+    CHECK(shared.count == 20000);
 
     u64 start = now_ms();
     mutex_lock(&shared.mutex);
@@ -717,10 +671,10 @@ static void test_threads(void) {
     while (now_ms() - start < 50)
         cond_wait(&shared.done, &shared.mutex, 60);
     mutex_unlock(&shared.mutex);
-    check(now_ms() - start < 2000, "waiting with a limit", "took too long");
+    CHECK(now_ms() - start < 2000);
     start = now_us();
     sleep_ms(20);
-    check(now_us() - start >= 19000, "sleep", "ended early");
+    CHECK(now_us() - start >= 19000);
 }
 
 int main(int argc, char **argv) {
@@ -745,6 +699,7 @@ int main(int argc, char **argv) {
     test_json_strings();
     test_json_numbers();
     test_fields();
+    test_key_names();
     test_sha256();
     test_config_dir();
     test_json_files();
@@ -758,7 +713,7 @@ int main(int argc, char **argv) {
     test_time_limit();
 #endif
     test_threads();
-    remove_tree(g_box);
+    remove_folder(&g_arena, g_box);
     arena_release(&g_arena);
-    return g_failed != 0;
+    return failures != 0;
 }

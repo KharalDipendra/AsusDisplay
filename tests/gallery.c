@@ -4,6 +4,7 @@
 #include "base/text.h"
 #include "app/words.h"
 #include "saved/appearance.h"
+#include "desktop/clipboard.h"
 #include "ui/run.h"
 #include "ui/shell.h"
 #include <stdio.h>
@@ -217,7 +218,7 @@ static void fields_page(void) {
     ui_end(ui);
     ui_card(ui, "Languages");
     for (int i = 0; i < LANGUAGE_COUNT; i += 2) {
-        ui_value_row(ui, language_label((Language)i), hint(tr((Language)i, TR_SETTINGS)),
+        ui_value_row(ui, language_label((Language)i), hint(word_in((Language)i, WORD_PREFERENCES)),
                      language_id((Language)i), ui_colors(ui)->subtle);
     }
     ui_end(ui);

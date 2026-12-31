@@ -1,28 +1,21 @@
 // The shape rasteriser, the renderer and lines of text. Needs no window. The last two use whatever
 // fonts the system has.
+#include "check.h"
 #include "base/arena.h"
 #include "base/error.h"
+#include "base/utf8.h"
 #include "draw/canvas.h"
 #include "draw/path.h"
+#include "draw/text_engine.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static int failures;
-static void check(bool ok, const char *what) {
-    if (ok) return;
-    printf("FAIL %s\n", what);
-    failures++;
-}
+static Arena g_arena;
+
 static bool near(float a, float b, float within) {
     return fabsf(a - b) <= within;
-}
-
-static u32 random_state = 12345;
-static u32 random_below(u32 n) {
-    random_state = random_state * 1664525 + 1013904223;
-    return (random_state >> 8) % n;
 }
 
 // ---- coverage
@@ -48,16 +41,16 @@ static void test_coverage(void) {
     bool same = true;
     for (int i = 0; i < 16; i++)
         same &= abs(mask[i] - box[i]) <= 1;
-    check(same, "coverage of a box between pixels");
+    CHECK_CASE(same, "coverage of a box between pixels");
 
     raster_start(&r, &a, 8, 8); // half of a square
     raster_move(&r, 0, 0);
     raster_line(&r, 8, 8);
     raster_line(&r, 0, 8);
     raster_finish(&r, FILL_NONZERO, mask);
-    check(near(covered(mask, 64), 32, 0.1f) && abs(mask[0] - 128) <= 1 && mask[7] == 0
-              && mask[56] == 255,
-          "coverage of a triangle");
+    CHECK_CASE(near(covered(mask, 64), 32, 0.1f) && abs(mask[0] - 128) <= 1 && mask[7] == 0
+                   && mask[56] == 255,
+               "coverage of a triangle");
 
     static const char
         circle[] = "M16 4a12 12 0 1 1 0 24a12 12 0 1 1 0-24z",
@@ -66,12 +59,12 @@ static void test_coverage(void) {
                  32); // curves become short lines, which cut off about a fiftieth of a pixel
     raster_svg_path(&r, circle, 1, 0, 0);
     raster_finish(&r, FILL_NONZERO, mask);
-    check(near(covered(mask, 1024), 144 * 3.14159f, 2), "area of a circle");
+    CHECK_CASE(near(covered(mask, 1024), 144 * 3.14159f, 2), "area of a circle");
     raster_start(&r, &a, 32, 32);
     raster_svg_path(&r, ring, 1, 0, 0);
     raster_finish(&r, FILL_EVENODD, mask);
-    check(near(covered(mask, 1024), 108 * 3.14159f, 2) && mask[16 * 32 + 16] == 0,
-          "area of a ring");
+    CHECK_CASE(near(covered(mask, 1024), 108 * 3.14159f, 2) && mask[16 * 32 + 16] == 0,
+               "area of a ring");
 
     raster_start(&r, &a, 8, 8); // reaches out of the picture on all sides
     raster_move(&r, -100, -50);
@@ -79,7 +72,7 @@ static void test_coverage(void) {
     raster_line(&r, 200, 90);
     raster_line(&r, -100, 90);
     raster_finish(&r, FILL_NONZERO, mask);
-    check(covered(mask, 64) == 64, "a shape larger than the picture");
+    CHECK_CASE(covered(mask, 64) == 64, "a shape larger than the picture");
     arena_release(&a);
 }
 
@@ -136,11 +129,11 @@ static void test_boxes(TextEngine *engine) {
             clipped &= p[y * 16 + x]
                        == (rect_contains((Rect){4, 2, 6, 4}, x, y) ? 0xffffffff : 0xff102030);
     }
-    check(count == 1 && clipped, "nested clips");
-    check(p[10 * 16 + 10] == 0xffff0000 && p[11 * 16 + 14] == 0xffff0000
-              && p[12 * 16 + 12] == 0xff00ff00,
-          "border and fill");
-    check(p[13 * 16 + 1] == 0xff889098, "a half transparent box");
+    CHECK_CASE(count == 1 && clipped, "nested clips");
+    CHECK_CASE(p[10 * 16 + 10] == 0xffff0000 && p[11 * 16 + 14] == 0xffff0000
+                   && p[12 * 16 + 12] == 0xff00ff00,
+               "border and fill");
+    CHECK_CASE(p[13 * 16 + 1] == 0xff889098, "a half transparent box");
 
     canvas_begin(c, 16, 16);
     draw_box(c, (Rect){0, 0, 16, 16}, (BoxPaint){.fill = 0xff000000});
@@ -152,7 +145,7 @@ static void test_boxes(TextEngine *engine) {
         sum += (float)(p[i] & 255) / 255;
         symmetric &= p[i] == p[255 - i] && p[i] == p[i % 16 * 16 + i / 16];
     }
-    check(near(sum, 64 * 3.14159f, 1) && symmetric, "a box with round ends is a circle");
+    CHECK_CASE(near(sum, 64 * 3.14159f, 1) && symmetric, "a box with round ends is a circle");
     canvas_free(c);
 }
 
@@ -230,9 +223,9 @@ static void test_updates(TextEngine *engine, int frames, bool subpixel) {
         same = !memcmp(updated, complete, sizeof updated);
         text_end_frame(engine);
     }
-    check(same, "drawing only what changed gives the same picture as drawing everything");
-    check(inside, "changed areas lie inside the window");
-    check(few > 0, "a frame like the last one changes nothing");
+    CHECK_CASE(same, "drawing only what changed gives the same picture as drawing everything");
+    CHECK_CASE(inside, "changed areas lie inside the window");
+    CHECK_CASE(few > 0, "a frame like the last one changes nothing");
     canvas_free(part);
     canvas_free(all);
 }
@@ -241,48 +234,91 @@ static void test_updates(TextEngine *engine, int frames, bool subpixel) {
 
 static void test_text(TextEngine *engine) {
     const TextLine *t = text_shape(engine, "Hello wide world", WEIGHT_REGULAR, 16);
-    check(t->count == 16 && t->width > 60 && t->width < 200, "a shaped line");
-    check(text_shape(engine, "Hello wide world", WEIGHT_REGULAR, 16) == t,
-          "the same line is shaped once");
+    CHECK_CASE(t->count == 16 && t->width > 60 && t->width < 200, "a shaped line");
+    CHECK_CASE(text_shape(engine, "Hello wide world", WEIGHT_REGULAR, 16) == t,
+               "the same line is shaped once");
     bool back = true;
     for (u32 i = 0; i <= t->bytes; i++)
         back &= text_byte_at(t, text_caret_x(t, i)) == i;
-    check(back, "from a place in the text to pixels and back");
-    check(text_byte_at(t, -50) == 0 && text_byte_at(t, 5000) == t->bytes, "places beside the line");
+    CHECK_CASE(back, "from a place in the text to pixels and back");
+    CHECK_CASE(text_byte_at(t, -50) == 0 && text_byte_at(t, 5000) == t->bytes,
+               "places beside the line");
 
     TextPiece first = text_wrap(t, 0, text_caret_x(t, 10) + 1);
-    check(first.start == 0 && first.end == 10 && first.next == 11,
-          "a line breaks at a space, which is not drawn");
+    CHECK_CASE(first.start == 0 && first.end == 10 && first.next == 11,
+               "a line breaks at a space, which is not drawn");
     int pieces = 0;
     for (int at = 0; at < t->count && pieces < 100; pieces++)
         at = text_wrap(t, at, 1).next;
-    check(pieces >= 3 && pieces <= 16, "wrapping ends even when nothing fits");
+    CHECK_CASE(pieces >= 3 && pieces <= 16, "wrapping ends even when nothing fits");
 
     const TextLine *accents = text_shape(engine, "é日本", WEIGHT_REGULAR, 16);
-    check(accents->bytes == 8 && text_byte_at(accents, text_caret_x(accents, 2)) == 2,
-          "characters of several bytes");
-    check(text_shape(engine, "", WEIGHT_REGULAR, 16)->count == 0, "an empty line");
+    CHECK_CASE(accents->bytes == 8 && text_byte_at(accents, text_caret_x(accents, 2)) == 2,
+               "characters of several bytes");
+    CHECK_CASE(text_shape(engine, "", WEIGHT_REGULAR, 16)->count == 0, "an empty line");
     text_shape(engine, "\xff\xc3(\xe6", WEIGHT_REGULAR, 16); // broken UTF-8 must do no harm
     static char broken[100000];
     memset(broken, 0x80, sizeof broken - 1);
-    check(text_shape(engine, broken, WEIGHT_REGULAR, 16)->count == sizeof broken - 1,
-          "every broken byte is a character");
+    CHECK_CASE(text_shape(engine, broken, WEIGHT_REGULAR, 16)->count == sizeof broken - 1,
+               "every broken byte is a character");
     text_end_frame(engine);
+}
+
+// ---- characters that none of the usual fonts has
+
+static bool any_font_has(const FontSet *fonts, u32 codepoint) {
+    for (size_t i = 0; i < fonts->paths.len; i++) {
+        Face face;
+        if (!face_open(&face, fonts->paths.at[i], 0)) continue;
+        bool has = !face.font.italic && font_glyph(&face.font, codepoint);
+        face_close(&face);
+        if (has) return true;
+    }
+    return false;
+}
+
+// One line in many scripts. The fonts are searched after the frame, a piece at a time.
+static void test_wide_search(TextEngine *engine) {
+    enum { SCRIPTS = 100, FIRST = 0x0700, STEP = 0x20 }; // from Syriac to Ethiopic
+    const FontSet *fonts = &engine->fonts;
+    char text[SCRIPTS * 3 + 8];
+    size_t bytes = 0;
+    for (u32 i = 0; i < SCRIPTS; i++)
+        bytes += (size_t)utf8_put(text + bytes, FIRST + i * STEP);
+    bytes += (size_t)utf8_put(text + bytes, 0x10fffd); // not a character
+    text[bytes] = 0;
+
+    text_shape(engine, text, WEIGHT_REGULAR, 16);
+    CHECK_CASE(fonts->search.next == 0, "nothing is searched while a line is made");
+    int frames = 0;
+    for (; text_end_frame(engine) && frames < 100000; frames++)
+        text_shape(engine, text, WEIGHT_REGULAR, 16);
+    CHECK_CASE(frames < 100000, "the search ends");
+
+    const TextLine *line = text_shape(engine, text, WEIGHT_REGULAR, 16);
+    for (int i = 0; i < SCRIPTS; i++) {
+        u32 codepoint = FIRST + (u32)i * STEP;
+        bool found = line->glyphs[i].index != 0;
+        CHECK_CASE(found == any_font_has(fonts, codepoint) || fonts->count == MAX_FACES,
+                   str_fmt(&g_arena, "U+%04X", codepoint));
+    }
+    text_shape(engine, str_fmt(&g_arena, "%s again", text), WEIGHT_REGULAR, 16);
+    CHECK_CASE(!text_end_frame(engine), "no font is asked twice for the same character");
 }
 
 // Two engines have settings, fonts and memories of their own.
 static void test_two_engines(TextEngine *first) {
     TextEngine *second = text_engine_new(NULL);
-    check(second != NULL, "a second engine");
+    CHECK_CASE(second != NULL, "a second engine");
     if (!second) return;
     text_set_subpixel(first, true);
     text_set_subpixel(second, false);
-    check(text_subpixel(first) && !text_subpixel(second), "each engine smooths its own way");
+    CHECK_CASE(text_subpixel(first) && !text_subpixel(second), "each engine smooths its own way");
     const TextLine *line = text_shape(first, "Hi", WEIGHT_REGULAR, 16);
     const TextLine *other = text_shape(second, "Hi", WEIGHT_REGULAR, 16);
-    check(line != other && line->width == other->width, "the same line from both");
+    CHECK_CASE(line != other && line->width == other->width, "the same line from both");
     text_engine_free(second);
-    check(line->count == 2, "one goes on without the other");
+    CHECK_CASE(line->count == 2, "one goes on without the other");
 }
 
 int main(int argc, char **argv) {
@@ -297,10 +333,12 @@ int main(int argc, char **argv) {
     }
     test_boxes(engine);
     test_text(engine);
+    test_wide_search(engine);
     test_updates(engine, 300 * rounds, false);
     test_updates(engine, 100 * rounds, true);
     test_two_engines(engine);
     text_engine_free(engine);
+    arena_release(&g_arena);
     if (!failures) printf("draw: all passed\n");
     return failures != 0;
 }

@@ -1,17 +1,7 @@
-// Colours that can be read, and names that survive being stored.
-#include "saved/appearance.h"
+// Text, buttons and switches that can be read, in every palette.
+#include "check.h"
 #include "ui/theme.h"
-#include "base/text.h"
-#include "app/words.h"
 #include <math.h>
-#include <stdio.h>
-
-static int failures;
-static void check(bool ok, const char *theme, const char *what) {
-    if (ok) return;
-    printf("FAIL %s: %s\n", theme, what);
-    failures++;
-}
 
 // ---- contrast (WCAG 2.1)
 
@@ -43,84 +33,38 @@ static double contrast(Color a, Light b) {
     return (MAX(x, y) + 0.05) / (MIN(x, y) + 0.05);
 }
 
-static void test_contrast(PaletteName which) {
-    static const char *const names[PALETTE_COUNT] = {[PALETTE_ROSE_PINE] = "rose pine",
-                                                     [PALETTE_ROSE_PINE_LIGHT] = "rose pine light",
-                                                     [PALETTE_ROG] = "ROG",
-                                                     [PALETTE_STANDARD] = "standard",
-                                                     [PALETTE_PROART] = "ProArt"};
-    const Palette *p = palette_named(which);
-    const char *name = names[which];
+static bool is_readable(Color text, Light ground) {
+    return contrast(text, ground) >= 4.5;
+}
+static bool is_visible(Color part, Light ground) {
+    return contrast(part, ground) >= 3;
+}
+
+static void test_palette(const Palette *p) {
     const Color texts[] = {p->text, p->subtle, p->muted, p->accent, p->foam, p->gold, p->love};
     const Color grounds[] = {p->base, p->surface, p->overlay};
     for (size_t i = 0; i < COUNT(texts); i++) {
-        for (size_t g = 0; g < COUNT(grounds); g++) {
-            check(contrast(texts[i], channels(grounds[g])) >= 4.5, name, "text on its background");
-        }
+        for (size_t g = 0; g < COUNT(grounds); g++)
+            CHECK(is_readable(texts[i], channels(grounds[g])));
     }
+    // Buttons, below the mouse and not. They are on windows and cards.
     for (size_t g = 0; g < 2; g++) {
-        check(contrast(p->accent, on_top(p->accent_soft, grounds[g])) >= 4.5, name,
-              "primary button");
-        check(contrast(p->accent, on_top(p->accent_hover, grounds[g])) >= 4.5, name,
-              "primary button below the mouse");
-        check(contrast(p->love, on_top(p->love_soft, grounds[g])) >= 4.5, name, "danger button");
-        check(contrast(p->love, on_top(p->love_hover, grounds[g])) >= 4.5, name,
-              "danger button below the mouse");
-        check(contrast(p->border_control, channels(grounds[g])) >= 3, name, "borders of controls");
+        CHECK(is_readable(p->accent, on_top(p->accent_soft, grounds[g])));
+        CHECK(is_readable(p->accent, on_top(p->accent_hover, grounds[g])));
+        CHECK(is_readable(p->love, on_top(p->love_soft, grounds[g])));
+        CHECK(is_readable(p->love, on_top(p->love_hover, grounds[g])));
+        CHECK(is_visible(p->border_control, channels(grounds[g])));
     }
-    check(contrast(p->base, channels(p->accent)) >= 4.5, name, "a switch that is on");
-    check(contrast(p->text, channels(p->border_control)) >= 3, name, "a switch that is off");
-}
-
-// ---- names
-
-static void test_themes(void) {
-    Theme t;
-    for (int i = 0; i < THEME_COUNT; i++) {
-        check(theme_from_id(theme_id((Theme)i), &t) && t == (Theme)i && *theme_label((Theme)i),
-              theme_id((Theme)i), "id there and back");
-    }
-    check(theme_from_id("pro-art", &t) && t == THEME_PROART, "names", "the older pro-art");
-    check(theme_from_id("dawn", &t) && t == THEME_ROSE_PINE_LIGHT, "names", "the older dawn");
-    check(!theme_from_id("nonsense", &t) && t == THEME_ROSE_PINE_LIGHT, "names",
-          "an unknown theme changes nothing");
-
-    TextRendering r;
-    for (int i = 0; i < TEXT_RENDERING_COUNT; i++) {
-        check(text_rendering_from_id(text_rendering_id((TextRendering)i), &r)
-                  && r == (TextRendering)i,
-              "text rendering", "id there and back");
-    }
-}
-
-static void test_languages(void) {
-    Language found;
-    for (int i = 0; i < LANGUAGE_COUNT; i++) {
-        Language l = (Language)i;
-        const char *id = language_id(l);
-        check(language_from_id(id, &found) && found == l && *language_label(l), id,
-              "id there and back");
-        check(language_from_osd(id, &found) && found == l, id, "the monitor's name for it");
-        int translated = 0;
-        for (int key = 0; key < TR_COUNT; key++) {
-            check(!str_empty(tr(l, (TextKey)key)), id, "a missing text");
-            translated += !str_eq(tr(l, (TextKey)key), tr(LANGUAGE_EN, (TextKey)key));
-        }
-        check(l == LANGUAGE_EN || translated * 10 >= TR_COUNT * 7, id, "too little is translated");
-    }
-    check(language_from_osd("pt-br", &found) && found == LANGUAGE_PT
-              && !language_from_osd("unknown", &found),
-          "names", "the monitor's codes");
-    check(str_eq(tr(LANGUAGE_JA, TR_PICTURE), "映像")
-              && str_eq(tr(LANGUAGE_ZH_CN, TR_SETTINGS), "设置"),
-          "texts", "in the right place");
+    // A switch that is on, and one that is off.
+    CHECK(is_readable(p->base, channels(p->accent)));
+    CHECK(is_visible(p->text, channels(p->border_control)));
 }
 
 int main(void) {
-    for (int i = 0; i < PALETTE_COUNT; i++)
-        test_contrast((PaletteName)i);
-    test_themes();
-    test_languages();
-    if (!failures) printf("theme: all passed\n");
+    for (int i = 0; i < PALETTE_COUNT; i++) {
+        int before = failures;
+        test_palette(palette_named((PaletteName)i));
+        if (failures > before) printf("in palette %d\n", i);
+    }
     return failures != 0;
 }

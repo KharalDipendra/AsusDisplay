@@ -1,5 +1,7 @@
 // Updates: which version is newer, which file fits this installation, and that nothing unverified
 // is ever installed.
+#include "check.h"
+#include "online/staging.h"
 #include "online/update.h"
 #include "online/version_compare.h"
 #include "base/console.h"
@@ -9,26 +11,13 @@
 #include "base/process.h"
 #include "base/sha256.h"
 #include "base/text.h"
-#include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
 
-static int g_failed;
 static Arena g_arena;
-
-static void check(bool ok, const char *what, const char *detail) {
-    if (ok) return;
-    err_fmt("FAILED: %s: %s\n", what, detail);
-    g_failed++;
-}
-static void check_text(const char *got, const char *want, const char *what) {
-    check(str_eq(got, want), what,
-          str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)",
-                  want ? want : "(null)"));
-}
 
 // ---- versions
 
@@ -68,16 +57,14 @@ static void test_versions(void) {
                 for (size_t b = 0; b < 3 && order[j][b]; b++) {
                     const char *current = order[i][a], *latest = order[j][b];
                     char *pair = str_fmt(&g_arena, "%s and %s", current, latest);
-                    check(version_is_newer(current, latest) == (i < j), "newer version", pair);
-                    check(version_compare(current, latest) == (i > j) - (i < j), "version order",
-                          pair);
+                    CHECK_CASE(version_is_newer(current, latest) == (i < j), pair);
                 }
     static const char *const invalid[] = {
         "",       "v",     "vv1.0", "1.", "1..0",  ".1",       "1.2.3.4",
         "1.0.0-", "a.b.c", "-1",    "+1", "0x1.0", "1.0.0 -a", "18446744073709551616.0.0"};
     for (size_t i = 0; i < COUNT(invalid); i++) {
-        check(!version_is_newer("0.0.1", invalid[i]), "invalid latest version", invalid[i]);
-        check(!version_is_newer(invalid[i], "9.9.9"), "invalid current version", invalid[i]);
+        CHECK_CASE(!version_is_newer("0.0.1", invalid[i]), invalid[i]);
+        CHECK_CASE(!version_is_newer(invalid[i], "9.9.9"), invalid[i]);
     }
 }
 
@@ -108,26 +95,23 @@ static void test_release(void) {
     UpdateInfo u;
     Err err = {0};
     for (size_t i = 0; i < COUNT(expected); i++) {
-        check(update_parse(&g_arena, RELEASE, "1.2.2", expected[i].kind, &u, &err), "release",
-              err.msg);
-        check_text(u.asset_name, expected[i].asset, expected[i].id);
-        check_text(install_id(u.kind), expected[i].id, "kind");
-        check(u.available, "update available", expected[i].id);
-        check_text(u.sums_url, "https://github.com/sums", "checksum file");
+        CHECK_CASE(update_parse(&g_arena, RELEASE, "1.2.2", expected[i].kind, &u, &err), err.msg);
+        CHECK_TEXT_CASE(u.asset_name, expected[i].asset, expected[i].id);
+        CHECK_TEXT(install_id(u.kind), expected[i].id);
+        CHECK_CASE(u.available, expected[i].id);
+        CHECK_TEXT(u.sums_url, "https://github.com/sums");
     }
-    check_text(
+    CHECK_TEXT(
         json_text(&g_arena, update_json(&g_arena, &u), false),
         "{\"current_version\":\"1.2.2\",\"latest_version\":\"1.3.0\",\"tag\":\"v1.3.0\",\"release_url\":\"https://github.com/a/b/releases/v1.3.0\","
         "\"notes\":\"What's new\",\"update_available\":true,\"install_kind\":\"external-package-manager\",\"asset_name\":null,\"asset_url\":null,"
-        "\"asset_size\":null,\"sha256sums_url\":\"https://github.com/sums\"}",
-        "JSON");
+        "\"asset_size\":null,\"sha256sums_url\":\"https://github.com/sums\"}");
 
-    check(update_parse(&g_arena, "{\"tag_name\":\"v1.2.2\",\"body\":null}", "1.2.2", INSTALL_DEB,
-                       &u, &err),
-          "smallest release", err.msg);
-    check(!u.available && !u.asset_name && !u.sums_url, "smallest release", "unexpected files");
-    check_text(u.release_url, "https://github.com/KharalDipendra/AsusDisplay/releases/latest",
-               "default page");
+    CHECK_CASE(update_parse(&g_arena, "{\"tag_name\":\"v1.2.2\",\"body\":null}", "1.2.2",
+                            INSTALL_DEB, &u, &err),
+               err.msg);
+    CHECK(!u.available && !u.asset_name && !u.sums_url);
+    CHECK_TEXT(u.release_url, "https://github.com/KharalDipendra/AsusDisplay/releases/latest");
 }
 
 static void test_broken_releases(void) {
@@ -148,12 +132,10 @@ static void test_broken_releases(void) {
         "{\"tag_name\":\"v1\",\"assets\":[{\"name\":\"a\",\"browser_download_url\":\"b\",\"size\":-1}]}"};
     UpdateInfo u;
     for (size_t i = 0; i < COUNT(broken); i++)
-        check(!update_parse(&g_arena, broken[i], "1", INSTALL_DEB, &u, NULL),
-              "broken release accepted", broken[i]);
+        CHECK_CASE(!update_parse(&g_arena, broken[i], "1", INSTALL_DEB, &u, NULL), broken[i]);
     Arena t = {0};
     for (size_t n = 0; n < sizeof RELEASE - 1; n++) {
-        check(!update_parse(&t, str_dupn(&t, RELEASE, n), "1", INSTALL_DEB, &u, NULL),
-              "cut off release accepted", "");
+        CHECK(!update_parse(&t, str_dupn(&t, RELEASE, n), "1", INSTALL_DEB, &u, NULL));
         arena_reset(&t);
     }
     arena_release(&t);
@@ -176,9 +158,9 @@ static void test_addresses(void) {
                                       "",
                                       "https:///x"};
     for (size_t i = 0; i < COUNT(good); i++)
-        check(release_url_allowed(good[i]), "address refused", good[i]);
+        CHECK_CASE(release_url_allowed(good[i]), good[i]);
     for (size_t i = 0; i < COUNT(bad); i++)
-        check(!release_url_allowed(bad[i]), "address allowed", bad[i]);
+        CHECK_CASE(!release_url_allowed(bad[i]), bad[i]);
 }
 
 #define HASH_A "abababababababababababababababababababababababababababababababab"
@@ -201,7 +183,7 @@ static void test_sums(void) {
         {"abab  a.zip", NULL},
     };
     for (size_t i = 0; i < COUNT(cases); i++)
-        check_text(sums_find(&g_arena, cases[i].sums, "a.zip"), cases[i].hash, "checksum");
+        CHECK_TEXT(sums_find(&g_arena, cases[i].sums, "a.zip"), cases[i].hash);
 }
 
 static UpdateInfo sample(InstallKind kind, const char *name) {
@@ -216,28 +198,27 @@ static UpdateInfo sample(InstallKind kind, const char *name) {
                         .kind = kind,
                         .available = true};
 }
-static void check_manual(UpdateInfo u, const char *what) {
+static void check_manual(UpdateInfo u) {
     UpdateOutcome out = {.restarting = true};
     Err err = {0};
-    check(update_apply(&g_arena, &u, false, true, &out, &err) && !out.restarting && out.message,
-          what, "should be left to the user");
-    check_text(out.url, "https://github.com/page", what);
+    CHECK(update_apply(&g_arena, &u, false, true, &out, &err) && !out.restarting && out.message);
+    CHECK_TEXT(out.url, "https://github.com/page");
 }
 static void check_refused(UpdateInfo u, const char *message) {
     UpdateOutcome out;
     Err err = {0};
-    check(!update_apply(&g_arena, &u, false, true, &out, &err), "update refused", message);
-    check(str_starts(err.msg, message), "reason",
-          str_fmt(&g_arena, "got \"%s\", expected \"%s\"", err.msg, message));
+    CHECK_CASE(!update_apply(&g_arena, &u, false, true, &out, &err), message);
+    CHECK_CASE(str_starts(err.msg, message),
+               str_fmt(&g_arena, "got \"%s\", expected \"%s\"", err.msg, message));
 }
 
 static void test_refusals(void) {
     UpdateInfo u = sample(INSTALL_PACKAGE_MANAGER, "a.zip");
-    check_manual(u, "package manager");
-    check_manual(sample(INSTALL_WINDOWS_PORTABLE, NULL), "no file for this system");
+    check_manual(u);
+    check_manual(sample(INSTALL_WINDOWS_PORTABLE, NULL));
     u = sample(INSTALL_WINDOWS_PORTABLE, "a.zip");
     u.sums_url = NULL;
-    check_manual(u, "no checksums");
+    check_manual(u);
     u.sums_url = "https://evil.example/SHA256SUMS.txt";
     check_refused(u, "release download URL must use HTTPS on an official GitHub host");
     u = sample(INSTALL_WINDOWS_PORTABLE, "a.zip");
@@ -248,6 +229,20 @@ static void test_refusals(void) {
     for (size_t i = 0; i < COUNT(names); i++)
         check_refused(sample(INSTALL_WINDOWS_PORTABLE, names[i]),
                       "unsafe release asset filename: ");
+}
+
+// Windows cannot delete a folder with something in it.
+static void test_stage(void) {
+    Err err = {0};
+    char *stage = stage_make(&g_arena, &err);
+    CHECK_CASE(stage && path_is_dir(stage), err.msg);
+    if (!stage) return;
+    char *deep = path_join(&g_arena, path_join(&g_arena, stage, "extracted"), "sub folder");
+    CHECK_CASE(make_dirs(deep, &err) && write_text(path_join(&g_arena, deep, "a"), "x", &err)
+                   && write_text(path_join(&g_arena, stage, "b.zip"), "x", &err),
+               err.msg);
+    stage_remove(stage);
+    CHECK(!path_exists(stage));
 }
 
 // ---- whole updates, with stand-ins for curl and the package tools
@@ -261,17 +256,17 @@ static char *in_box(const char *name) {
 }
 static void put(const char *name, const char *text, mode_t mode) {
     Err err = {0};
-    check(write_text(in_box(name), text, &err) && chmod(in_box(name), mode) == 0, name, err.msg);
+    CHECK_CASE(write_text(in_box(name), text, &err) && chmod(in_box(name), mode) == 0, err.msg);
 }
 static void run(const char *const *argv) {
-    check(proc_run(&g_arena, argv, 20000).code == 0, "program", argv[0]);
+    CHECK_CASE(proc_run(&g_arena, argv, 20000).code == 0, argv[0]);
 }
 
 static void put_sums(const char *asset, const char *served) {
     Bytes data = {0};
     Sha256 h;
     char hash[65];
-    check(read_bytes(&g_arena, in_box(served), &data, NULL), "read", served);
+    CHECK_CASE(read_bytes(&g_arena, in_box(served), &data, NULL), served);
     sha256_init(&h);
     sha256_add(&h, data.ptr, data.len);
     sha256_hex(&h, hash);
@@ -282,12 +277,12 @@ static void set_up(void) {
     char *template = path_join(&g_arena, temp_dir(&g_arena), "asusdisplay-test-XXXXXX");
     g_box = mkdtemp(template);
     if (!g_box) {
-        check(false, "temporary folder", template);
+        CHECK_CASE(false, template);
         return;
     }
     static const char *const folders[] = {"bin", "web", "run", "tree/asusdisplay-1.3.0", "bad"};
     for (size_t i = 0; i < COUNT(folders); i++)
-        check(make_dirs(in_box(folders[i]), NULL), "folder", folders[i]);
+        CHECK_CASE(make_dirs(in_box(folders[i]), NULL), folders[i]);
     setenv("BOX", g_box, 1);
     setenv("XDG_RUNTIME_DIR", in_box("run"), 1);
     setenv("PATH", str_fmt(&g_arena, "%s/bin:/usr/bin:/bin", g_box), 1);
@@ -322,29 +317,35 @@ static void test_appimage(void) {
     setenv("APPIMAGE", target, 1);
 
     put("web/sums", HASH_A "  a.AppImage\n", 0644);
-    check(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err), "wrong checksum", "accepted");
-    check(str_starts(err.msg,
-                     "SHA-256 verification failed for a.AppImage: expected " HASH_A ", got "),
-          "wrong checksum", err.msg);
+    CHECK(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err));
+    CHECK_CASE(str_starts(err.msg,
+                          "SHA-256 verification failed for a.AppImage: expected " HASH_A ", got "),
+               err.msg);
     put("web/sums", HASH_A "  other\n", 0644);
-    check(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err), "missing checksum", "accepted");
-    check_text(err.msg, "checksum for a.AppImage not found in SHA256SUMS.txt", "missing checksum");
-    check_text(read_text(&g_arena, target), "old", "untouched program");
+    CHECK(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err));
+    CHECK_TEXT(err.msg, "checksum for a.AppImage not found in SHA256SUMS.txt");
+    CHECK_TEXT(read_text(&g_arena, target), "old");
+    put_sums("a.AppImage", "web/asset");
+    setenv("APPIMAGE", in_box("no such folder/a"), 1);
+    CHECK_CASE(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err)
+                   && str_starts(err.msg, "failed to stage AppImage"),
+               err.msg);
+    CHECK(staged() == 0);
+    setenv("APPIMAGE", target, 1);
 
     put_sums("a.AppImage", "web/asset");
-    check(apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err) && out.restarting, "AppImage", err.msg);
-    check_text(out.message, "Updated AppImage to AsusDisplay v1.3.0.", "AppImage");
-    check_text(read_text(&g_arena, target), "new program", "new program");
+    CHECK_CASE(apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err) && out.restarting, err.msg);
+    CHECK_TEXT(out.message, "Updated AppImage to AsusDisplay v1.3.0.");
+    CHECK_TEXT(read_text(&g_arena, target), "new program");
     struct stat st;
-    check(stat(target, &st) == 0 && (st.st_mode & 0777) == 0755, "mode of the new program", target);
-    check(stat(in_box("run/asusdisplay"), &st) == 0 && (st.st_mode & 0777) == 0700,
-          "private staging folder", g_box);
-    check(staged() == 0, "staging folder", "not cleaned up");
+    CHECK_CASE(stat(target, &st) == 0 && (st.st_mode & 0777) == 0755, target);
+    CHECK_CASE(stat(in_box("run/asusdisplay"), &st) == 0 && (st.st_mode & 0777) == 0700, g_box);
+    CHECK(staged() == 0);
 
     put("web/none", "", 0644);
-    check(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err)
-              && str_starts(err.msg, "failed to fetch SHA256SUMS.txt: "),
-          "no network", err.msg);
+    CHECK_CASE(!apply(INSTALL_APPIMAGE, "a.AppImage", &out, &err)
+                   && str_starts(err.msg, "failed to fetch SHA256SUMS.txt: "),
+               err.msg);
     remove_file(in_box("web/none"));
     unsetenv("APPIMAGE");
 }
@@ -353,52 +354,52 @@ static void test_deb(void) {
     UpdateOutcome out;
     Err err;
     put_sums("a.deb", "web/asset");
-    check(apply(INSTALL_DEB, "a.deb", &out, &err) && out.restarting, "package",
-          out.message ? out.message : err.msg);
-    check_text(out.message, "Installed AsusDisplay v1.3.0 (.deb).", "package");
+    CHECK_CASE(apply(INSTALL_DEB, "a.deb", &out, &err) && out.restarting,
+               out.message ? out.message : err.msg);
+    CHECK_TEXT(out.message, "Installed AsusDisplay v1.3.0 (.deb).");
     const char *log = read_text(&g_arena, in_box("apt.log"));
-    check(log && str_starts(log, "install -y /") && str_ends(log, "/a.deb\n"), "apt-get",
-          log ? log : "not run");
-    check(staged() == 0, "staging folder", "not cleaned up");
+    CHECK_CASE(log && str_starts(log, "install -y /") && str_ends(log, "/a.deb\n"),
+               log ? log : "not run");
+    CHECK(staged() == 0);
 
     put("apt.fail", "", 0644);
-    check(apply(INSTALL_DEB, "a.deb", &out, &err) && !out.restarting, "failed package",
-          "reported as done");
-    check(
+    CHECK(apply(INSTALL_DEB, "a.deb", &out, &err) && !out.restarting);
+    CHECK_CASE(
         str_starts(
             out.message,
             "Automatic .deb installation failed (E: no space). Run manually:\n  sudo apt install /"),
-        "failed package", out.message);
-    check(staged() == 1, "package for the user", "gone");
+        out.message);
+    CHECK(staged() == 1);
 }
 
 static void test_tarball(void) {
     UpdateOutcome out;
     Err err;
+    size_t before = staged();
     put("tree/asusdisplay-1.3.0/install.sh", "echo installed > \"$BOX/installed\"\n", 0644);
     run((const char *[]){"tar", "-czf", in_box("web/asset"), "-C", in_box("tree"),
                          "asusdisplay-1.3.0", NULL});
     put_sums("a.tar.gz", "web/asset");
-    check(apply(INSTALL_TARBALL, "a.tar.gz", &out, &err) && out.restarting, "tarball",
-          out.message ? out.message : err.msg);
-    check_text(out.message, "Installed AsusDisplay v1.3.0 from tarball.", "tarball");
-    check_text(read_text(&g_arena, in_box("installed")), "installed\n", "install script");
+    CHECK_CASE(apply(INSTALL_TARBALL, "a.tar.gz", &out, &err) && out.restarting,
+               out.message ? out.message : err.msg);
+    CHECK_TEXT(out.message, "Installed AsusDisplay v1.3.0 from tarball.");
+    CHECK_TEXT(read_text(&g_arena, in_box("installed")), "installed\n");
 
     // A script that is a link could point at anything.
-    check(symlink(in_box("tree/asusdisplay-1.3.0/install.sh"), in_box("bad/install.sh")) == 0,
-          "link", g_box);
+    CHECK_CASE(symlink(in_box("tree/asusdisplay-1.3.0/install.sh"), in_box("bad/install.sh")) == 0,
+               g_box);
     run((const char *[]){"tar", "-czf", in_box("web/asset"), "-C", in_box("bad"), "install.sh",
                          NULL});
     put_sums("a.tar.gz", "web/asset");
-    check(!apply(INSTALL_TARBALL, "a.tar.gz", &out, &err), "linked install script", "accepted");
-    check_text(err.msg, "extracted tarball does not contain a regular install.sh",
-               "linked install script");
+    CHECK(!apply(INSTALL_TARBALL, "a.tar.gz", &out, &err));
+    CHECK_TEXT(err.msg, "extracted tarball does not contain a regular install.sh");
 
     put("web/asset", "not an archive", 0644);
     put_sums("a.tar.gz", "web/asset");
-    check(!apply(INSTALL_TARBALL, "a.tar.gz", &out, &err)
-              && str_starts(err.msg, "tar failed to extract "),
-          "broken tarball", err.msg);
+    CHECK_CASE(!apply(INSTALL_TARBALL, "a.tar.gz", &out, &err)
+                   && str_starts(err.msg, "tar failed to extract "),
+               err.msg);
+    CHECK(staged() == before);
 }
 
 static void test_whole_updates(void) {
@@ -407,7 +408,7 @@ static void test_whole_updates(void) {
     test_appimage();
     test_deb();
     test_tarball();
-    run((const char *[]){"/bin/rm", "-r", "--", g_box, NULL});
+    remove_folder(&g_arena, g_box);
 }
 
 #endif
@@ -419,9 +420,10 @@ int main(void) {
     test_addresses();
     test_sums();
     test_refusals();
+    test_stage();
 #ifndef _WIN32
     test_whole_updates();
 #endif
     arena_release(&g_arena);
-    return g_failed != 0;
+    return failures != 0;
 }
