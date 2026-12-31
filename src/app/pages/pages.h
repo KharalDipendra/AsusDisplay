@@ -1,44 +1,41 @@
-// The window's contents. Every function here describes what is on screen right now with the widgets
-// of ui.h, from top to bottom. What the app knows comes from `App`; what a person does goes back
-// through the functions of app.h.
+// The window's contents. A page is a function that runs for every frame: it reads the views of the
+// app, says with the widgets of ui/ui.h what is on screen, and calls a function of app.h or of one
+// view when a person has used a control. It keeps nothing, sends no request itself and changes no
+// view in place: of the preferences and the like it changes a copy and hands that over.
 //
-// One rule for lists: an app_*() call may replace the list it is about, so remember what was
-// pressed and call it after the loop.
+// One rule for lists: such a call may replace the list it is about. So remember what was pressed,
+// and make the call after the loop.
 #pragma once
 #include "app/app.h"
-#include "desktop/window.h"
+#include "drafts.h"
 #include "ui/shell.h"
 
-// shell.c: title bar, navigation, the current page, footer, toast and questions.
-void draw_app(Ui *ui, App *a, bool maximized);
+// Everything in the window, for one frame (frame.c).
+void draw_app(Ui *ui, App *a, Drafts *drafts, bool maximized);
+// The message and the questions over it (dialogs.c). `above_footer`: the message is not to hide it.
+void draw_dialogs(Ui *ui, App *a, bool above_footer);
 
-// The cards of each page.
+// ---- the cards of each page. Those of a monitor are drawn only when its settings were read
 
-// monitor.c: Picture, Color, Gaming, OLED, Spatial, Inputs, System
-void feature_page_cards(Ui *ui, App *a, Page page);
-void proart_page(Ui *ui, App *a);
+void picture_page(Ui *ui, App *a);
+void oled_page(Ui *ui, App *a);
+void system_page(Ui *ui, App *a, FileErrand *errand);
+// Color, Gaming, Spatial and Inputs: nothing but settings (setting_rows.c).
+void plain_page(Ui *ui, App *a, Page page);
+
+void proart_page(Ui *ui, const App *a, FileErrand *errand);
 void zenscreen_page(Ui *ui, App *a);
-void profiles_page(Ui *ui, App *a); // profiles.c, with the schedule and the rules for apps
-void hotkeys_page(Ui *ui, App *a);
-void lightbar_page(Ui *ui, App *a);
-void settings_page(Ui *ui, App *a);
+void profiles_page(Ui *ui, App *a, Drafts *drafts);
+void shortcuts_page(Ui *ui, App *a);
+void lightbar_page(Ui *ui, LightbarView *v, LightbarDraft *draft);
+void preferences_page(Ui *ui, App *a);
 
-// What a page opens a file dialog for. The rest happens when the person has chosen, wherever the
-// app is by then.
-typedef enum {
-    FILES_FIRMWARE_FOLDER,
-    FILES_EXPORT_PROFILE,
-    FILES_EXPORT_DISPLAYWIDGET,
-    FILES_IMPORT_PROFILE,
-    FILES_SAVE_REPORT,
-    FILES_INSTALL_ICC,
-} FileTask;
-// subject: the profile's name, the firmware's address or the report's serial number. name: the file
-// to suggest. Either may be NULL.
-void files_ask(FileTask task, const char *subject, const char *name);
-void files_chosen(App *a); // at EV_DIALOG
+// ---- cards with a file of their own
 
-// Small things that several pages use.
-bool feature_usable(const FeatureState *f); // there is one, and nothing stops it from being changed
-bool update_installs_itself(const UpdateInfo *u); // no: the person has to download it
-const char *without_v(const char *version);       // "v1.2" and "1.2" both give "1.2"
+void schedule_card(Ui *ui, App *a, EntryDraft *draft);
+void program_rules_card(Ui *ui, App *a, RuleDraft *draft);
+void lightbar_rules_card(Ui *ui, LightbarView *v, LightbarDraft *draft);
+
+// About a new version of this program: above every page, and among the preferences (new_version.c).
+void new_version_banner(Ui *ui, UpdateView *v);
+void new_version_row(Ui *ui, UpdateView *v);

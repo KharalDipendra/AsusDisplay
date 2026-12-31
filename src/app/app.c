@@ -1,523 +1,350 @@
-// The running app: start and end, what the worker reports, and everything that ends by itself after
-// a while.
-#include "app_parts.h"
-#include "base/buf.h"
+// The only file that connects the views: it gives each its events, does what several of them have a
+// part in, and starts and ends it all.
+#include "app.h"
 #include "base/clock.h"
 #include "base/text.h"
+#include "desktop/clipboard.h"
 #include "desktop/overlay.h"
 #include "desktop/window.h"
+#include "gamepad_remote.h"
+#include "look.h"
+#include "monitor_rows.h"
+#include "monitors_edit.h"
+#include "service/server.h"
+#include "service/service.h"
+#include "system/autostart.h"
 
-// ---- talking to the worker and to the person
+// ---- what follows from what the views know
 
-u32 app_send(App *a, CommandKind kind) {
-    return commands_push((Command){.kind = kind, .monitor = a->active});
+// Whether enough is known to say that a page does not exist. Until then a page that was asked for
+// stays open.
+static bool is_known_to_exist_or_not(const App *a, Page page) {
+    const MonitorView *m = monitors_active(&a->monitors);
+    bool is_read = m && m->is_read;
+    if (page == PAGE_LIGHTBAR) return a->lightbar.is_known;
+    if (page == PAGE_PROART) return is_read && a->dial.is_known;
+    return is_read;
 }
 
-u32 app_send_text(App *a, CommandKind kind, const char *text) {
-    Command c = {.kind = kind, .monitor = a->active};
-    c.text = str_dup(&c.arena, text);
-    return commands_push(c);
-}
-u32 app_send_path(App *a, CommandKind kind, const char *path) {
-    Command c = {.kind = kind, .monitor = a->active};
-    c.path = str_dup(&c.arena, path);
-    return commands_push(c);
+static void find_pages(App *a) {
+    a->pages = pages_there_are(monitors_active(&a->monitors), a->lightbar.bar, a->dial.info);
+    if (!app_has_page(a, a->page) && is_known_to_exist_or_not(a, a->page)) a->page = PAGE_PICTURE;
 }
 
-static void show_toast(App *a, bool is_error, UndoKind undo, const char *fmt, va_list args) {
-    enum {
-        SHORT_MS = 4000,
-        LONG_MS = 8000
-    }; // errors take longer to read, and Undo needs time to decide
-    Arena t = {0};
-    Buf text = {.arena = &t};
-    buf_vfmt(&text, fmt, args);
-    a->toast = (Toast){.visible = true, .is_error = is_error, .undo = undo};
-    copy_text(a->toast.message, sizeof a->toast.message, buf_str(&text));
-    a->toast_until = now_ms() + (is_error || undo != UNDO_NONE ? LONG_MS : SHORT_MS);
-    a->dirty = true;
-    arena_release(&t);
-}
-void app_toast(App *a, bool is_error, UndoKind undo, const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    show_toast(a, is_error, undo, fmt, args);
-    va_end(args);
-}
-void app_message(App *a, bool is_error, const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    show_toast(a, is_error, UNDO_NONE, fmt, args);
-    va_end(args);
+// The question was about the monitor on screen.
+static void drop_old_question(App *a) {
+    const MonitorView *m = monitors_active(&a->monitors);
+    if (!m || m->info.handle != a->question.monitor) a->question.is_shown = false;
 }
 
-// ---- monitors come and go
-
-// The strings of the event become the app's own: its arena takes the place of the old one.
-static void keep_arena(Arena *own, WorkerEvent *e) {
-    arena_release(own);
-    *own = e->arena;
-    e->arena = (Arena){0};
+static void darken(App *a, Rect screen) {
+    const Rect *old = &a->veil;
+    if (screen.x == old->x && screen.y == old->y && screen.w == old->w && screen.h == old->h)
+        return;
+    a->veil = screen;
+    overlay_target_mode(screen.w ? &screen : NULL);
 }
 
-static void release_monitor(AppMonitor *m) {
-    Arena *arenas[] = {&m->features_arena, &m->baselines_arena, &m->firmware_arena,
-                       &m->report_arena};
-    for (size_t i = 0; i < COUNT(arenas); i++)
-        arena_release(arenas[i]);
+// After anything that changed what the views know.
+static void refresh(App *a) {
+    const MonitorView *m = monitors_active(&a->monitors);
+    find_pages(a);
+    drop_old_question(a);
+    a->palette = palette_for(a->preferences.theme, m);
+    darken(a, a->preferences.target_mode ? screen_to_darken(&a->computer, m) : (Rect){0});
+    a->redraw = true;
 }
 
-// A factory report never changes, so it stays with its monitor.
-static void move_report(AppMonitor *to, AppMonitor *from) {
-    to->report = from->report;
-    to->report_arena = from->report_arena;
-    from->report = NULL;
-    from->report_arena = (Arena){0};
+// ---- taking in events
+
+// The person chose another language in the monitor's own menu.
+static void follow_language(App *a) {
+    const Row *r = monitors_row(&a->monitors, SETTING_LANGUAGE);
+    if (!r || !a->preferences.sync_osd_language) return;
+    const Choice *choice = choice_with_value(r->state.setting, r->state.now.value);
+    if (!choice) return;
+    // Monitors speak two kinds of Portuguese, the app has one.
+    bool is_portuguese = str_eq(choice->name, "pt-br");
+    language_from_id(is_portuguese ? "pt-pt" : choice->name, &a->preferences.language);
 }
 
-static size_t find_monitor(const AppMonitor *list, size_t count, const char *id) {
-    size_t i = 0;
-    while (i < count && !str_eq(list[i].id, id))
-        i++;
-    return i;
-}
-
-static void on_monitors(App *a, WorkerEvent *e) {
-    const MonitorInfo *infos = e->data;
-    AppMonitor *list = NEW_ARRAY(&e->arena, AppMonitor, e->count);
-    size_t active = a->active;
-    bool still_there = false;
-    for (size_t i = 0; i < e->count; i++) {
-        const MonitorInfo *info = &infos[i];
-        list[i] = (AppMonitor){
-            .id = info->id,
-            .model = info->model,
-            .connector = info->connector,
-            .serial = info->serial,
-            .line = info->line,
-            .is_oled = info->is_oled,
-            .is_dock = info->is_dock,
-            .is_self_calibrating = info->is_self_calibrating,
-        };
-        size_t before = find_monitor(a->monitors, a->monitor_count, info->id);
-        if (before == a->monitor_count) continue;
-        move_report(&list[i], &a->monitors[before]);
-        if (before != a->active) continue;
-        active = i;
-        still_there = true;
-    }
-    for (size_t i = 0; i < a->monitor_count; i++)
-        release_monitor(&a->monitors[i]);
-    a->monitors = list;
-    a->monitor_count = e->count;
-    a->active = active < e->count ? active : 0;
-    if (!still_there) a->confirm.visible = false; // the question was about a monitor that is gone
-    a->scanning = false;
-    a->idle_dimmed = false;
-    copy_text(a->discovery_hint, sizeof a->discovery_hint, e->text ? e->text : "");
-    keep_arena(&a->monitors_arena, e);
-    app_sync_theme(a);
-    app_sync_target_mode(a);
-    a->tray_changed = true;
-    if (!a->monitor_count) return;
-    app_send(a, CMD_SET_ACTIVE);
-    app_send(a, CMD_LOAD);
-}
-
-// ---- settings of a monitor
-
-static bool is_newer(const FeatureState *f, u32 seq) {
-    return f && f->pending_seq > seq;
-}
-
-// The value as it was sent a moment ago, which this answer cannot know about yet.
-static void keep_sent_value(FeatureState *f, const FeatureState *sent) {
-    f->current = sent->current;
-    f->on = sent->on;
-    f->selected = sent->selected;
-    f->pending_seq = sent->pending_seq;
-    f->pending_since = sent->pending_since;
-    copy_text(f->text, sizeof f->text, sent->text);
-}
-
-static void follow_monitor_language(App *a) {
-    const FeatureState *f = a->settings.sync_osd_language ? app_feature(a, "language") : NULL;
-    Language l;
-    if (f && f->selected && language_from_osd(f->selected, &l)) a->settings.language = l;
-}
-
-static void on_loaded(App *a, AppMonitor *m, WorkerEvent *e) {
-    FeatureState *list = e->data;
-    bool mode_pending = false;
-    if (e->on) m->baseline_count = 0;
-    for (size_t i = 0; i < e->count; i++) {
-        if (e->on) baseline_take(m, &list[i]);
-        const FeatureState *before = monitor_feature_state(m, list[i].def.key);
-        if (!is_newer(before, e->seq)) continue;
-        keep_sent_value(&list[i], before);
-        mode_pending |= str_eq(list[i].def.key, "mode");
-    }
-    m->features = list;
-    m->feature_count = e->count;
-    m->loaded = true;
-    m->failed = false;
-    m->reloading_mode = mode_pending;
-    a->discovery_hint[0] = 0;
-    keep_arena(&m->features_arena, e);
-    if (m == app_monitor(a)) follow_monitor_language(a);
-    a->tray_changed = true;
-}
-
-static void on_features(App *a, AppMonitor *m, const WorkerEvent *e) {
-    const FeatureState *list = e->data;
-    if (e->on && !is_newer(monitor_feature_state(m, "mode"), e->seq)) m->reloading_mode = false;
-    for (size_t i = 0; i < e->count; i++) {
-        FeatureState *f = monitor_feature_state(m, list[i].def.key);
-        if (f && !is_newer(f, e->seq)) *f = list[i];
-    }
-    a->tray_changed = true;
-}
-
-static void on_write_done(AppMonitor *m, const WorkerEvent *e) {
-    FeatureState *f = monitor_feature_state(m, e->key);
-    if (!f || is_newer(f, e->seq)) return;
-    f->pending_seq = 0;
-    if (str_eq(e->key, "mode")) m->reloading_mode = false;
-}
-
-static void on_failed(App *a, AppMonitor *m, const WorkerEvent *e) {
-    m->failed = true;
-    m->reloading_mode = false;
-    for (size_t i = 0; i < m->feature_count; i++)
-        m->features[i].pending_seq = 0;
-    if (e->text) copy_text(a->discovery_hint, sizeof a->discovery_hint, e->text);
-    a->tray_changed = true;
-}
-
-static void on_baseline(AppMonitor *m, const WorkerEvent *e) {
-    const FeatureState *list = e->data;
-    if (e->kind == WE_BASELINE) m->baseline_count = 0;
-    for (size_t i = 0; i < e->count; i++)
-        baseline_take(m, &list[i]);
-}
-
-static void on_monitor_event(App *a, WorkerEvent *e) {
-    if (e->monitor >= a->monitor_count) return;
-    AppMonitor *m = &a->monitors[e->monitor];
-    switch (e->kind) {
-    case WE_LOADED: on_loaded(a, m, e); break;
-    case WE_FAILED: on_failed(a, m, e); break;
-    case WE_FEATURES: on_features(a, m, e); break;
-    case WE_WRITE_DONE: on_write_done(m, e); break;
-    case WE_BASELINE:
-    case WE_BASELINE_FEATURE: on_baseline(m, e); break;
-    case WE_COMPARING: m->comparing = e->on; break;
-    case WE_FIRMWARE:
-        m->firmware = e->data;
-        keep_arena(&m->firmware_arena, e);
-        break;
-    case WE_COLOR_REPORT:
-        m->report = e->data;
-        keep_arena(&m->report_arena, e);
-        break;
-    default: break;
-    }
-}
-
-// ---- devices and rules
-
-// What was changed here since the worker looked is kept, or a colour slider would jump back while
-// it is dragged.
-static void on_lightbar(App *a, WorkerEvent *e) {
-    LightbarView *view = e->data;
-    if (view && a->has_lightbar && e->seq < a->seq_lightbar)
-        view->state.zones = a->lightbar.state.zones;
-    if (view && a->has_lightbar && e->seq < a->seq_lightbar_auto) {
-        view->automation = lightbar_config_copy(&e->arena, &a->lightbar.automation);
-    }
-    a->lightbar_loaded = true;
-    a->has_lightbar = view != NULL;
-    a->lightbar = view ? *view : (LightbarView){0};
-    keep_arena(&a->lightbar_arena, e);
-    a->tray_changed = true;
-}
-
-static void on_appsync(App *a, WorkerEvent *e) {
-    if (e->seq < a->seq_appsync) return;
-    a->appsync = *(AppSync *)e->data;
-    a->appsync_match = e->text;
-    keep_arena(&a->appsync_arena, e);
-    app_note_ids(a);
-}
-
-static void on_schedule(App *a, WorkerEvent *e) {
-    if (e->seq < a->seq_schedule) return;
-    a->schedule = *(Schedule *)e->data;
-    a->schedule_active = e->text;
-    keep_arena(&a->schedule_arena, e);
-    app_note_ids(a);
-}
-
-static void on_dial(App *a, const WorkerEvent *e) {
-    a->dial_loaded = true;
-    a->has_dial = e->data != NULL;
-    if (e->data) a->dial = *(DialInfo *)e->data;
-}
-
-static void on_os(App *a, WorkerEvent *e) {
-    const OsInfo *info = e->data;
-    a->os_displays = info->displays;
-    a->os_display_count = info->count;
-    a->os_themes = info->themes;
-    a->has_taskbar = info->has_taskbar;
-    a->taskbar_autohide = info->taskbar_autohide;
-    keep_arena(&a->os_arena, e);
-    app_sync_target_mode(a);
-}
-
-// ---- updates, and what comes from outside
-
-static void on_update_info(App *a, WorkerEvent *e) {
-    a->has_update = true;
-    a->update = *(UpdateInfo *)e->data;
-    keep_arena(&a->update_arena, e);
-    a->update_checking = false;
-    if (!e->on) return;
-    if (a->update.available)
-        a->update_dismissed[0] = 0;
-    else
-        app_message(a, false, "AsusDisplay %s is up to date", a->update.current);
-}
-
-static void on_update_event(App *a, WorkerEvent *e) {
-    char *applying = a->update_applying;
-    switch (e->kind) {
-    case WE_UPDATE_INFO: on_update_info(a, e); break;
-    case WE_UPDATE_CHECK_FAILED:
-        if (!e->on) break; // nobody asked, so nobody needs to know
-        a->update_checking = false;
-        app_message(a, true, "Update check failed: %s", e->text);
-        break;
-    case WE_UPDATE_PROGRESS: copy_text(applying, sizeof a->update_applying, e->text); break;
-    case WE_UPDATE_FAILED:
-        applying[0] = 0;
-        app_message(a, true, "Update failed: %s", e->text);
-        break;
-    case WE_UPDATE_MANUAL:
-        applying[0] = 0;
-        app_message(a, false, "%s", e->text);
-        if (e->url) open_url(e->url);
-        break;
-    case WE_UPDATE_RESTART:
-        copy_text(applying, sizeof a->update_applying, e->text);
-        a->quit = true;
-        break;
-    default: break;
-    }
-}
-
-static void on_show(App *a, const WorkerEvent *e) {
-    Page page;
-    if (e->number >= 0) app_select_monitor(a, (size_t)e->number);
-    if (page_parse(e->text, &page)) app_show_page(a, page);
+// The program was started a second time. `tab` is NO_MONITOR when none was asked for.
+static void show_as_asked(App *a, int tab, const char *page) {
+    const MonitorsView *v = &a->monitors;
+    Page wanted;
+    if (tab >= 0 && (size_t)tab < v->count) app_show_monitor(a, v->present[tab]);
+    if (page_named(page, &wanted)) app_show_page(a, wanted);
     a->show_window = true;
 }
 
-static void on_event(App *a, WorkerEvent *e) {
+static void take(App *a, Event *e) {
     switch (e->kind) {
-    case WE_MONITORS: on_monitors(a, e); break;
-    case WE_LOADED:
-    case WE_FAILED:
-    case WE_FEATURES:
-    case WE_WRITE_DONE:
-    case WE_BASELINE:
-    case WE_BASELINE_FEATURE:
-    case WE_COMPARING:
-    case WE_FIRMWARE:
-    case WE_COLOR_REPORT: on_monitor_event(a, e); break;
-    case WE_IDLE_DIM: a->idle_dimmed = e->on; break;
-    case WE_LIGHTBAR: on_lightbar(a, e); break;
-    case WE_PROFILES:
-        a->profiles = *(Profiles *)e->data;
-        keep_arena(&a->profiles_arena, e);
-        a->tray_changed = true;
+    case EVENT_SETTINGS:
+        monitors_take(&a->monitors, e);
+        if (e->settings.is_all && e->monitor == a->monitors.active) follow_language(a);
         break;
-    case WE_APPSYNC: on_appsync(a, e); break;
-    case WE_INSTALLED_APPS:
-        a->installed_apps = e->data;
-        a->installed_app_count = e->count;
-        keep_arena(&a->apps_arena, e);
+    case EVENT_MONITORS:
+    case EVENT_IDLE_DIMMED:
+    case EVENT_LOST:
+    case EVENT_EDIT_DONE:
+    case EVENT_COMPARING:
+    case EVENT_FIRMWARE:
+    case EVENT_COLOR_REPORT: monitors_take(&a->monitors, e); break;
+    case EVENT_PROFILES: profiles_take(&a->profiles, e); break;
+    case EVENT_SCHEDULE: schedule_take(&a->schedule, e); break;
+    case EVENT_PROGRAM_RULES:
+    case EVENT_PROGRAMS: program_rules_take(&a->program_rules, e); break;
+    case EVENT_BATTERY_OPTIONS: battery_take(&a->battery, e); break;
+    case EVENT_LIGHTBAR:
+    case EVENT_LIGHTBAR_RULES: lightbar_take(&a->lightbar, e); break;
+    case EVENT_DIAL: dial_take(&a->dial, e); break;
+    case EVENT_COMPUTER:
+    case EVENT_COLOR_PROFILES: computer_take(&a->computer, e); break;
+    case EVENT_UPDATE:
+    case EVENT_UPDATE_CHECK_FAILED:
+    case EVENT_UPDATE_PROGRESS:
+    case EVENT_UPDATE_DONE:
+    case EVENT_UPDATE_FAILED:
+        app_say(a, update_take(&a->update, e));
+        a->quit |= a->update.is_restarting;
         break;
-    case WE_SCHEDULE: on_schedule(a, e); break;
-    case WE_ZENSCREEN:
-        if (e->seq >= a->seq_zenscreen) a->zenscreen = *(ZenConfig *)e->data;
-        break;
-    case WE_ICC:
-        a->icc_profiles = e->data;
-        a->icc_count = e->count;
-        keep_arena(&a->icc_arena, e);
-        break;
-    case WE_DIAL: on_dial(a, e); break;
-    case WE_OS: on_os(a, e); break;
-    case WE_REPORT:
+    case EVENT_DEVICE_REPORT:
         clipboard_set(e->text);
-        app_message(a, false, "Support report copied to the clipboard");
+        app_say(a, notice_done("Support report copied to the clipboard"));
         break;
-    case WE_READY_TO_QUIT: a->quit = true; break;
-    case WE_UPDATE_INFO:
-    case WE_UPDATE_CHECK_FAILED:
-    case WE_UPDATE_PROGRESS:
-    case WE_UPDATE_FAILED:
-    case WE_UPDATE_MANUAL:
-    case WE_UPDATE_RESTART: on_update_event(a, e); break;
-    case WE_MESSAGE: app_message(a, e->on, "%s", e->text); break;
-    case WE_SHOW: on_show(a, e); break;
-    case WE_OSD_KEY: app_osd_key(a, (u16)e->number); break;
+    case EVENT_MESSAGE:
+        app_say(a, e->message.is_error ? notice_error("%s", e->message.text)
+                                       : notice_done("%s", e->message.text));
+        break;
+    case EVENT_SHOW: show_as_asked(a, e->show.monitor, e->show.page); break;
+    case EVENT_MENU_KEYS: shortcut_keys_follow_menu(&a->shortcuts, e->menu_keys.on); break;
+    case EVENT_READY_TO_QUIT: a->quit = true; break;
     }
-}
-
-// ---- timers
-
-static bool passed(u64 *until, u64 now) {
-    if (!*until || now < *until) return false;
-    *until = 0;
-    return true;
-}
-
-// "Syncing…" appears when an answer takes long. Finds the next setting for which that time comes.
-static void rearm_badge(App *a) {
-    for (size_t m = 0; m < a->monitor_count; m++) {
-        for (size_t i = 0; i < a->monitors[m].feature_count; i++) {
-            const FeatureState *f = &a->monitors[m].features[i];
-            if (f->pending_seq && !feature_pending(f)) app_wake_for_badge(a, f->pending_since);
-        }
-    }
-}
-
-static void run_timers(App *a) {
-    u64 now = now_ms();
-    if (passed(&a->toast_until, now)) {
-        a->toast.visible = false;
-        a->dirty = true;
-    }
-    if (passed(&a->linger_until, now)) {
-        for (size_t i = 0; i < a->monitor_count; i++)
-            a->monitors[i].footer_linger = false;
-        a->dirty = true;
-    }
-    if (passed(&a->badge_at, now)) {
-        rearm_badge(a);
-        a->dirty = true;
-    }
-}
-
-int app_next_timeout(const App *a) {
-    const u64 times[] = {a->toast_until, a->linger_until, a->badge_at};
-    u64 next = 0, now = now_ms();
-    for (size_t i = 0; i < COUNT(times); i++)
-        if (times[i] && (!next || times[i] < next)) next = times[i];
-    if (!next) return -1;
-    return next > now ? (int)(next - now) : 0;
 }
 
 void app_update(App *a) {
-    WorkerEvent e;
-    bool any = false;
-    while (!a->quit && events_pop(&e)) {
-        on_event(a, &e);
+    Event e;
+    bool is_news = false;
+    while (!a->quit && event_take(&e)) {
+        take(a, &e);
         arena_release(&e.arena);
-        any = true;
+        is_news = true;
     }
-    if (any) {
-        app_sync_footer(a);
-        app_sync_pages(a);
-        a->dirty = true;
-    }
-    run_timers(a);
+    if (is_news) refresh(a);
+    u64 now = now_ms();
+    a->redraw |= toast_tick(&a->toast, now);
+    a->redraw |= monitors_tick(&a->monitors, now);
+    if (a->leaving == LEAVING_REVERTING && now >= a->give_up_at) a->quit = true;
+}
+
+int app_next_timeout(const App *a) {
+    u64 now = now_ms();
+    u64 next = MIN(toast_next_tick(&a->toast), monitors_next_tick(&a->monitors));
+    if (a->leaving == LEAVING_REVERTING) next = MIN(next, a->give_up_at);
+    if (next == UINT64_MAX) return -1;
+    return next > now ? (int)(next - now) : 0;
 }
 
 // ---- start and end
 
-void app_start(App *a, const AppOptions *o) {
+void app_start(App *a, const AppOptions *options) {
+    Preferences preferences = preferences_load();
+    Shortcuts shortcuts = shortcuts_load(preferences.shortcuts_enabled);
     *a = (App){
-        .dirty = true,
-        .tray_changed = true,
-        .show_window = !o->hidden,
-        .settings = settings_load(),
-        .autostart = autostart_enabled(),
-        .active = o->monitor > 0 ? (size_t)o->monitor : 0,
-        .scanning = true,
-        .appsync = {.default_mode = -1},
-        .next_id = 1,
+        .preferences = preferences,
+        .saved_preferences = preferences,
+        .monitors = {.active = MAX(options->monitor, 0), .is_searching = true},
+        .program_rules = {.rules = {.default_mode = KEEP_MODE}},
+        .computer = {.starts_at_sign_in = autostart_enabled()},
+        .show_window = !options->hidden,
     };
-    a->sent_settings = a->settings;
-    a->hotkeys = hotkeys_load(a->settings.hotkeys_enabled);
-    page_parse(o->page, &a->page);
-    app_sync_theme(a);
-    app_sync_pages(a);
-    events_open();
-    worker_start(&a->settings, o->all_vcp);
-    daemon_start();
-    shortcuts_apply(&a->hotkeys);
-    gamepad_enable(a->hotkeys.gamepad_osd);
+    page_named(options->page, &a->page);
+    refresh(a);
+    service_start(&a->preferences, options->list_missing, desktop_wake);
+    server_start();
+    shortcut_keys_take(&a->shortcuts, &shortcuts);
+    gamepad_enable(shortcuts.menu_gamepad);
 }
 
 void app_stop(App *a) {
     enum { PATIENCE_MS = 5000 };
-    shortcuts_stop();
+    shortcut_keys_release(&a->shortcuts);
     gamepad_enable(false);
-    overlay_target_mode(NULL);
-    worker_stop(PATIENCE_MS);
-    daemon_stop();
-    events_close();
-    for (size_t i = 0; i < a->monitor_count; i++)
-        release_monitor(&a->monitors[i]);
-    Arena *arenas[] = {&a->monitors_arena, &a->lightbar_arena, &a->profiles_arena,
-                       &a->schedule_arena, &a->appsync_arena,  &a->apps_arena,
-                       &a->icc_arena,      &a->os_arena,       &a->update_arena,
-                       &a->undo_arena};
-    for (size_t i = 0; i < COUNT(arenas); i++)
-        arena_release(arenas[i]);
+    darken(a, (Rect){0});
+    if (a->leaving != LEAVING_REVERTING) monitors_end_comparing(&a->monitors);
+    // First, so that a start in the meantime opens a new app and doesn't leave it to this one.
+    server_stop();
+    service_stop(PATIENCE_MS);
+    monitors_release(&a->monitors);
+    profiles_release(&a->profiles);
+    schedule_release(&a->schedule);
+    program_rules_release(&a->program_rules);
+    lightbar_release(&a->lightbar);
+    dial_release(&a->dial);
+    computer_release(&a->computer);
+    update_release(&a->update);
     *a = (App){.quit = true};
 }
 
-void app_window_shown(App *a, bool visible) {
-    if (a->window_visible != visible) a->tray_changed = true;
-    a->window_visible = visible;
+void app_window_shown(App *a, bool open) {
+    a->window_is_open = open;
     a->show_window = false;
-    a->dirty |= visible;
-    if (!visible) { // it opens again on the first page, without an old question
-        a->confirm.visible = false;
+    a->redraw = true;
+    if (!open) {
+        // It opens again on the first page, without an old question.
+        app_dismiss(a);
         a->page = PAGE_PICTURE;
+    } else if (!a->program_rules.program_count) {
+        // Takes a while, and only the window needs it.
+        program_rules_ask_programs();
     }
-    if (visible && !a->installed_app_count)
-        app_send(a, CMD_INSTALLED_APPS); // takes a while, and only the window needs it
 }
 
-void app_displays_changed(App *a) {
-    app_send(a, CMD_CHECK_DISPLAYS);
+// ---- messages and what they undo
+
+void app_say(App *a, Notice notice) {
+    if (!notice.kind) return;
+    toast_show(&a->toast, &notice, now_ms());
+    a->redraw = true;
 }
 
-void app_request_quit(App *a) {
-    size_t changed = 0;
-    for (size_t i = 0; i < a->monitor_count; i++)
-        changed += app_changed_count(a, i);
-    if (!changed) {
+void app_undo(App *a) {
+    switch (a->toast.notice.undo) {
+    case UNDO_NOTHING: break;
+    case UNDO_DELETED_PROFILE: app_say(a, profiles_restore(&a->profiles)); break;
+    case UNDO_SCHEDULE_ENTRY: app_say(a, schedule_restore(&a->schedule)); break;
+    case UNDO_PROGRAM_RULE: app_say(a, program_rules_restore(&a->program_rules)); break;
+    case UNDO_SHORTCUTS:
+        app_set_shortcuts(a, &a->shortcuts.before);
+        app_say(a, notice_done("Restored hotkey bindings"));
+        break;
+    }
+}
+
+// ---- what is on screen
+
+void app_show_page(App *a, Page page) {
+    a->page = page;
+    refresh(a);
+}
+
+void app_show_monitor(App *a, MonitorHandle monitor) {
+    monitors_show(&a->monitors, monitor);
+    refresh(a);
+}
+
+// ---- changing a setting
+
+static void edit(App *a, SettingId id, u16 value, bool keep) {
+    MonitorsView *v = &a->monitors;
+    if (id == SETTING_BRIGHTNESS && a->preferences.sync_brightness)
+        monitors_edit_all_brightness(v, value, keep);
+    else
+        monitors_edit(v, v->active, (Edit){.id = id, .amount = value}, keep);
+}
+
+void app_edit(App *a, SettingId id, u16 value) {
+    const Row *r = monitors_row(&a->monitors, id);
+    if (r && r->state.setting->flags & ASKS_FIRST)
+        a->question = question_about(a->monitors.active, r->state.setting, value);
+    else
+        edit(a, id, value, false);
+}
+
+void app_edit_and_keep(App *a, SettingId id, u16 value) {
+    edit(a, id, value, true);
+}
+
+void app_revert(App *a, SettingId id) {
+    const Row *r = monitors_row(&a->monitors, id);
+    if (r && r->state.has_base) edit(a, id, r->state.base, false);
+}
+
+void app_go_ahead(App *a) {
+    const Question *q = &a->question;
+    if (!q->is_shown) return;
+    a->question.is_shown = false;
+    monitors_edit(&a->monitors, q->monitor, (Edit){.id = q->id, .amount = q->value, .force = true},
+                  false);
+}
+
+void app_dismiss(App *a) {
+    a->question.is_shown = false;
+    if (a->leaving == LEAVING_ASKED) a->leaving = LEAVING_NOT;
+}
+
+// ---- preferences and shortcuts
+
+void app_set_preferences(App *a, const Preferences *new) {
+    Err err;
+    a->preferences = *new;
+    refresh(a);
+    if (preferences_are_same(new, &a->saved_preferences)) return;
+    a->saved_preferences = *new;
+    if (!preferences_save(new, &err))
+        app_say(a, notice_error("Couldn't save settings: %s", err.msg));
+    request_send((Request){.kind = REQUEST_PREFERENCES, .preferences = *new});
+}
+
+void app_set_shortcuts(App *a, const Shortcuts *new) {
+    Err err;
+    if (!shortcuts_save(new, &err)) app_say(a, notice_error("Couldn't save hotkeys: %s", err.msg));
+    shortcut_keys_take(&a->shortcuts, new);
+    gamepad_enable(new->menu_gamepad);
+    // Version 1.2 looks for it there.
+    Preferences preferences = a->preferences;
+    preferences.shortcuts_enabled = new->enabled;
+    app_set_preferences(a, &preferences);
+}
+
+void app_reset_shortcuts(App *a) {
+    Shortcuts new = shortcuts_defaults();
+    a->shortcuts.before = a->shortcuts.wanted;
+    new.enabled = a->shortcuts.wanted.enabled;
+    app_set_shortcuts(a, &new);
+    app_say(a, notice_with_undo(UNDO_SHORTCUTS, "Reset hotkeys to defaults"));
+}
+
+void app_set_language(App *a, Language language) {
+    Preferences new = a->preferences;
+    new.language = language;
+    app_set_preferences(a, &new);
+    const Row *r = monitors_row(&a->monitors, SETTING_LANGUAGE);
+    if (!r || !new.sync_osd_language) return;
+    const Choice *choice = choice_named(r->state.setting, language_id(language));
+    if (choice) app_edit(a, SETTING_LANGUAGE, choice->value);
+}
+
+// ---- leaving
+
+// Saved values are only compared with changed ones, so there are some while that goes on.
+static bool has_changes(const MonitorsView *v) {
+    for (size_t i = 0; i < v->count; i++) {
+        const MonitorView *m = v->at[v->present[i]];
+        if (m->is_comparing || monitor_changes(v, m)) return true;
+    }
+    return false;
+}
+
+void app_leave(App *a) {
+    if (!has_changes(&a->monitors)) {
         a->quit = true;
         return;
     }
-    if (a->quit_dialog == QUIT_NONE) a->quit_dialog = QUIT_ASK;
-    a->show_window = a->dirty = true;
+    if (a->leaving == LEAVING_NOT) a->leaving = LEAVING_ASKED;
+    a->show_window = true;
+    a->redraw = true;
 }
-void app_quit_cancel(App *a) {
-    if (a->quit_dialog == QUIT_ASK) a->quit_dialog = QUIT_NONE;
-    a->dirty = true;
+
+// The program ends when the service says that it is done, or when that takes too long.
+void app_leave_and_revert(App *a) {
+    // Two monitors with everything changed and the slowest timing take about ten seconds.
+    enum { PATIENCE_MS = 30000 };
+    a->leaving = LEAVING_REVERTING;
+    a->give_up_at = now_ms() + PATIENCE_MS;
+    request_send((Request){.kind = REQUEST_REVERT_AND_QUIT});
 }
-void app_quit_revert(App *a) {
-    a->quit_dialog = QUIT_REVERTING;
-    a->dirty = true;
-    app_send(a, CMD_REVERT_AND_QUIT);
-}
-void app_quit_keep(App *a) {
+
+void app_leave_and_keep(App *a) {
     a->quit = true;
 }

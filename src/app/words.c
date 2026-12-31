@@ -1,14 +1,7 @@
 #include "words.h"
-#include "base/text.h"
 
-static const char *const IDS[LANGUAGE_COUNT] = {"en", "fr", "de", "es",    "it",    "pt-pt",
-                                                "ru", "pl", "ja", "zh-cn", "zh-tw", "ko"};
-static const char *const LABELS[LANGUAGE_COUNT] = {
-    "English", "Français", "Deutsch", "Español",  "Italiano", "Português",
-    "Русский", "Polski",   "日本語",  "简体中文", "繁體中文", "한국어",
-};
-
-static const char *const TEXTS[LANGUAGE_COUNT][TR_COUNT] = {
+// The texts themselves, because pointers to texts this short would take more room than they do.
+static const char WORDS[LANGUAGE_COUNT][WORD_COUNT][25] = {
     [LANGUAGE_EN] = {"Picture", "Color", "Gaming", "OLED Care", "Spatial", "Inputs", "HotKeys",
                      "System", "Light Bar", "ProArt & Dial", "ZenScreen", "Profiles", "Settings"},
     [LANGUAGE_FR] = {"Image", "Couleur", "Jeu", "Soin OLED", "Spatial 3D", "Entrées", "Raccourcis",
@@ -43,21 +36,6 @@ static const char *const TEXTS[LANGUAGE_COUNT][TR_COUNT] = {
                      "라이트 바", "ProArt 및 다이얼", "ZenScreen", "프로필", "설정"},
 };
 
-const char *tr(Language l, TextKey key) {
-    return TEXTS[l][key];
-}
-const char *language_id(Language l) {
-    return IDS[l];
-}
-const char *language_label(Language l) {
-    return LABELS[l];
-}
-
-bool language_from_id(const char *id, Language *out) {
-    for (int i = 0; i < LANGUAGE_COUNT; i++)
-        if (str_eq(id, IDS[i])) return *out = (Language)i, true;
-    return false;
-}
-bool language_from_osd(const char *choice, Language *out) {
-    return language_from_id(str_eq(choice, "pt-br") ? "pt-pt" : choice, out);
+const char *word_in(Language language, Word word) {
+    return WORDS[language][word];
 }

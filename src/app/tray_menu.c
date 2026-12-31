@@ -1,276 +1,332 @@
 #include "tray_menu.h"
 #include "base/text.h"
-#include "desktop/tray.h"
+#include "monitor_rows.h"
+#include "monitors_edit.h"
 #include <string.h>
 
 enum { ICON_SIZE = 64 };
 
+// ---- the id of an item says what it does
+// From the highest bit: 0, 4 bits for the command, 4 for the monitor it is about, 23 for the rest.
+
 typedef enum {
-    DO_NOTHING,
-    DO_TOGGLE_WINDOW,
-    DO_SELECT_MONITOR,
-    DO_SET,
-    DO_STEP_BRIGHTNESS,
-    DO_APPLY_PROFILE,
-    DO_BAR_POWER,
-    DO_BAR_BRIGHTNESS,
-    DO_STANDBY,
-    DO_RESCAN,
-    DO_QUIT,
-} Action;
-// What an item of the menu does. The number of the item in the list is its id.
-typedef struct {
-    Action action;
-    int number;
-    const char *key, *text;
-} MenuCommand;
+    // Nothing to choose. The rest is its place, because every item needs an id of its own.
+    COMMAND_NONE,
+    COMMAND_TOGGLE_WINDOW,
+    COMMAND_STANDBY,
+    COMMAND_FIND_MONITORS,
+    COMMAND_LEAVE,
+    // The rest is a handle.
+    COMMAND_SHOW_MONITOR,
+    // 7 bits for the setting and 16 for the value.
+    COMMAND_SET,
+    // Percent.
+    COMMAND_BRIGHTNESS,
+    COMMAND_BRIGHTER,
+    COMMAND_DARKER,
+    // Of its name.
+    COMMAND_APPLY_PROFILE,
+    COMMAND_LIGHTBAR_POWER,
+    COMMAND_LIGHTBAR_BRIGHTNESS,
+} Command;
+enum { REST_BITS = 23, MONITOR_BITS = 4, VALUE_BITS = 16 };
+_Static_assert(COMMAND_LIGHTBAR_BRIGHTNESS < 16, "4 bits");
+_Static_assert(SETTING_COUNT <= 1 << (REST_BITS - VALUE_BITS), "7 bits");
 
-static struct {
-    Arena arena, icon_arena;
-    TrayItem *items;
-    MenuCommand *commands;
-    size_t count, room;
-    u64 shown; // hash of what the system shows now
-    u32 *icon;
-} menu;
+static u32 low_bits(u32 value, int bits) {
+    return value & ((1u << bits) - 1);
+}
 
-// ---- brightness in percent
+static int id_for(Command command, MonitorHandle monitor, u32 rest) {
+    return (int)((u32)command << (MONITOR_BITS + REST_BITS)
+                 | low_bits((u32)monitor, MONITOR_BITS) << REST_BITS | low_bits(rest, REST_BITS));
+}
 
-static u32 full(u16 max) {
+#define HASH_START 0xCBF29CE484222325ull
+static u64 hash(u64 h, u64 part) {
+    return (h ^ part) * 0x100000001B3;
+}
+static u64 hash_text(u64 h, const char *text) {
+    for (; *text; text++)
+        h = hash(h, (u8)*text);
+    // So that "ab" "c" is not the same as "a" "bc".
+    return hash(h, 0xFF);
+}
+
+static u32 profile_number(const Profile *p) {
+    u64 h = hash_text(HASH_START, p->name);
+    return low_bits((u32)(h ^ h >> 32), REST_BITS);
+}
+
+// ---- brightness in percent. The monitor's own steps may be others
+
+static u32 all_steps(u16 max) {
     return max ? max : 100;
 }
-static int to_percent(u16 raw, u16 max) {
-    return (int)MIN((raw * 100u + full(max) / 2) / full(max), 100u);
+static int to_percent(u16 value, u16 max) {
+    return (int)MIN((value * 100u + all_steps(max) / 2) / all_steps(max), 100u);
 }
-static int from_percent(int percent, u16 max) {
-    return (int)(((u32)percent * full(max) + 50) / 100);
-}
-static int step_of(int percent, u16 max) {
-    int size = MAX(from_percent(percent < 0 ? -percent : percent, max), 1);
-    return percent < 0 ? -size : size;
+static u16 from_percent(u32 percent, u16 max) {
+    return (u16)((percent * all_steps(max) + 50) / 100);
 }
 
-// ---- building the menu
+static u16 max_brightness(const App *a) {
+    const Row *r = monitors_row(&a->monitors, SETTING_BRIGHTNESS);
+    return r ? r->state.now.max : 100;
+}
 
-static TrayItem *add(u8 depth, const char *label, MenuCommand command) {
-    if (menu.count == menu.room) {
-        size_t room = MAX(menu.room * 2, 64);
-        TrayItem *items = NEW_ARRAY(&menu.arena, TrayItem, room);
-        MenuCommand *commands = NEW_ARRAY(&menu.arena, MenuCommand, room);
-        if (menu.count) {
-            memcpy(items, menu.items, menu.count * sizeof *items);
-            memcpy(commands, menu.commands, menu.count * sizeof *commands);
-        }
-        menu.items = items;
-        menu.commands = commands;
-        menu.room = room;
-    }
-    menu.commands[menu.count] = command;
-    menu.items[menu.count] = (TrayItem){.id = (int)menu.count + 1, .label = label, .depth = depth};
-    return &menu.items[menu.count++];
+// ---- putting items into the menu
+
+static void make_room(TrayMenu *menu) {
+    size_t room = MAX(menu->room * 2, 64);
+    TrayItem *items = NEW_ARRAY(&menu->arena, TrayItem, room);
+    if (menu->count) memcpy(items, menu->items, menu->count * sizeof *items);
+    menu->items = items;
+    menu->room = room;
 }
-static void add_line(u8 depth) {
-    add(depth, "", (MenuCommand){0})->separator = true;
+
+static TrayItem *add(TrayMenu *menu, u8 depth, const char *label, int id) {
+    if (menu->count == menu->room) make_room(menu);
+    TrayItem *item = &menu->items[menu->count++];
+    *item = (TrayItem){.id = id, .label = label, .depth = depth};
+    return item;
 }
-static void add_submenu(const char *label) {
-    add(0, label, (MenuCommand){0});
+
+// Nothing happens when it is chosen.
+static TrayItem *add_silent(TrayMenu *menu, u8 depth, const char *label) {
+    return add(menu, depth, label, id_for(COMMAND_NONE, 0, (u32)menu->count + 1));
 }
-static void add_marked(TrayMark mark, bool checked, const char *label, MenuCommand command) {
-    TrayItem *item = add(1, label, command);
+static void add_line(TrayMenu *menu, u8 depth) {
+    add_silent(menu, depth, "")->separator = true;
+}
+static void add_submenu(TrayMenu *menu, const char *label) {
+    add_silent(menu, 0, label);
+}
+static void add_marked(TrayMenu *menu, TrayMark mark, bool checked, const char *label, int id) {
+    TrayItem *item = add(menu, 1, label, id);
     item->mark = (u8)mark;
     item->checked = checked;
 }
 
-static void add_choices(const App *a, const char *label, const char *key) {
-    const Choice *choices[MAX_CHOICES];
-    const FeatureState *f = app_feature(a, key);
-    size_t offered = f ? feature_choices(f, choices) : 0, count = 0, now = 0;
-    bool is_hdr = str_eq(key, "hdr"); // monitors refuse to switch HDR off
-    for (size_t i = 0; i < offered; i++)
-        if (!is_hdr || choices[i]->raw) choices[count++] = choices[i];
-    if (!count) return;
-    for (size_t i = 0; i < count; i++)
-        if (str_eq(choices[i]->name, f->selected)) now = i;
-    add_submenu(label);
-    for (size_t i = 0; i < count; i++)
-        add_marked(MARK_RADIO, i == now, choices[i]->label,
-                   (MenuCommand){DO_SET, 0, key, choices[i]->name});
+// ---- its parts
+
+// "ASUS PG32UCDM OLED (DP-1)"
+static const char *monitor_title(TrayMenu *menu, const MonitorView *m, const char *oled) {
+    const char *name = str_fmt(&menu->arena, "ASUS %s%s", m->info.model.name,
+                               m->info.model.is_oled ? oled : "");
+    return m->info.connector ? str_fmt(&menu->arena, "%s (%s)", name, m->info.connector) : name;
 }
 
-static const AppMonitor *monitor_of(const App *a) {
-    return a->active < a->monitor_count ? &a->monitors[a->active] : NULL;
-}
-
-static const char *monitor_title(const AppMonitor *m, const char *oled) {
-    const char *name = str_fmt(&menu.arena, "ASUS %s%s", m->model, m->is_oled ? oled : "");
-    return *m->connector ? str_fmt(&menu.arena, "%s (%s)", name, m->connector) : name;
-}
-
-// A locked setting reports a value that says nothing.
-static bool is_known(const FeatureState *f) {
-    return f && !feature_locked(f);
-}
-
-static const char *header(const App *a, const FeatureState *brightness) {
-    const AppMonitor *m = monitor_of(a);
+static const char *header(TrayMenu *menu, const App *a) {
+    const MonitorView *m = monitors_active(&a->monitors);
+    const Row *r = monitors_row(&a->monitors, SETTING_BRIGHTNESS);
     if (!m) return "AsusDisplay — No monitor detected";
-    const char *percent = is_known(brightness)
-                              ? str_fmt(&menu.arena, "%d%%",
-                                        to_percent(brightness->current, brightness->max))
-                              : "--";
-    return str_fmt(&menu.arena, "%s — Brightness: %s", monitor_title(m, " OLED"), percent);
+    const char *percent = "--";
+    if (row_is_usable(r))
+        percent = str_fmt(&menu->arena, "%d%%", to_percent(r->state.now.value, r->state.now.max));
+    return str_fmt(&menu->arena, "%s — Brightness: %s", monitor_title(menu, m, " OLED"), percent);
 }
 
-static void add_monitors(const App *a) {
-    if (a->monitor_count < 2) return;
-    add_submenu("Select Monitor");
-    for (size_t i = 0; i < a->monitor_count; i++) {
-        const AppMonitor *m = &a->monitors[i];
-        const char *label = *m->connector ? str_fmt(&menu.arena, "%s (%s)", m->model, m->connector)
-                                          : m->model;
-        add_marked(MARK_RADIO, i == a->active, label,
-                   (MenuCommand){DO_SELECT_MONITOR, (int)i, NULL, NULL});
+static void add_monitors(TrayMenu *menu, const MonitorsView *v) {
+    if (v->count < 2) return;
+    add_submenu(menu, "Select Monitor");
+    for (size_t i = 0; i < v->count; i++) {
+        const MonitorHandle handle = v->present[i];
+        const MonitorInfo *info = &v->at[handle]->info;
+        const char *label = info->connector ? str_fmt(&menu->arena, "%s (%s)", info->model.name,
+                                                      info->connector)
+                                            : str_dup(&menu->arena, info->model.name);
+        add_marked(menu, MARK_RADIO, handle == v->active, label,
+                   id_for(COMMAND_SHOW_MONITOR, 0, (u32)handle));
     }
 }
 
-static void add_brightness(const FeatureState *f) {
-    int now = is_known(f) ? to_percent(f->current, f->max) : -1;
-    u16 max = f ? f->max : 100;
-    add_submenu("Brightness");
-    for (int percent = 100; percent >= 0; percent -= 20) {
-        const char *input = str_fmt(&menu.arena, "%d", from_percent(percent, max));
-        add_marked(MARK_CHECK, percent == now, str_fmt(&menu.arena, "%d%%", percent),
-                   (MenuCommand){DO_SET, 0, "brightness", input});
-    }
-    add_line(1);
-    add(1, "+10%", (MenuCommand){DO_STEP_BRIGHTNESS, step_of(10, max), NULL, NULL});
-    add(1, "-10%", (MenuCommand){DO_STEP_BRIGHTNESS, step_of(-10, max), NULL, NULL});
+static void add_brightness(TrayMenu *menu, const App *a) {
+    const Row *r = monitors_row(&a->monitors, SETTING_BRIGHTNESS);
+    const MonitorHandle active = a->monitors.active;
+    const int now = row_is_usable(r) ? to_percent(r->state.now.value, r->state.now.max) : -1;
+    add_submenu(menu, "Brightness");
+    for (int percent = 100; percent >= 0; percent -= 20)
+        add_marked(menu, MARK_CHECK, percent == now, str_fmt(&menu->arena, "%d%%", percent),
+                   id_for(COMMAND_BRIGHTNESS, active, (u32)percent));
+    add_line(menu, 1);
+    add(menu, 1, "+10%", id_for(COMMAND_BRIGHTER, active, 10));
+    add(menu, 1, "-10%", id_for(COMMAND_DARKER, active, 10));
 }
 
-static void add_profiles(const App *a) {
-    if (!a->profiles.count) return;
-    add_submenu("Saved Profiles");
-    for (size_t i = 0; i < a->profiles.count; i++) {
-        const char *name = str_dup(&menu.arena, a->profiles.at[i].name);
-        add(1, name, (MenuCommand){DO_APPLY_PROFILE, 0, NULL, name});
-    }
+static void add_choices(TrayMenu *menu, const App *a, const char *label, SettingId id) {
+    const Row *r = monitors_row(&a->monitors, id);
+    RowChoices choices = row_choices(r);
+    if (!choices.count) return;
+    const Choice *chosen = row_chosen(r);
+    size_t now = choices.count; // none
+    for (size_t i = 0; i < choices.count; i++)
+        if (choices.at[i] == chosen) now = i;
+    add_submenu(menu, label);
+    for (size_t i = 0; i < choices.count; i++)
+        add_marked(
+            menu, MARK_RADIO, i == now, choices.at[i]->label,
+            id_for(COMMAND_SET, a->monitors.active, (u32)id << VALUE_BITS | choices.at[i]->value));
 }
 
-static void add_lightbar(const App *a) {
-    static const int levels[] = {100, 50, 10};
-    if (!a->lightbar_loaded || !a->has_lightbar) return;
-    bool on = a->lightbar.state.zones.front_on || a->lightbar.state.zones.rgb_on;
-    add_submenu("Light Bar");
-    add_marked(MARK_CHECK, on, "Light Bar Power", (MenuCommand){DO_BAR_POWER, !on, NULL, NULL});
-    add_line(1);
-    for (size_t i = 0; i < COUNT(levels); i++)
-        add(1, str_fmt(&menu.arena, "%d%%", levels[i]),
-            (MenuCommand){DO_BAR_BRIGHTNESS, levels[i], NULL, NULL});
+static void add_profiles(TrayMenu *menu, const Profiles *profiles, MonitorHandle active) {
+    if (!profiles->count) return;
+    add_submenu(menu, "Saved Profiles");
+    for (size_t i = 0; i < profiles->count; i++)
+        add(menu, 1, str_dup(&menu->arena, profiles->at[i].name),
+            id_for(COMMAND_APPLY_PROFILE, active, profile_number(&profiles->at[i])));
 }
 
-static void build_menu(const App *a) {
-    const FeatureState *brightness = app_feature(a, "brightness");
-    arena_reset(&menu.arena);
-    menu.items = NULL;
-    menu.commands = NULL;
-    menu.count = menu.room = 0;
-    add(0, header(a, brightness), (MenuCommand){0})->disabled = true;
-    add(0, "Open / Hide AsusDisplay", (MenuCommand){DO_TOGGLE_WINDOW, 0, NULL, NULL});
-    add_line(0);
-    add_monitors(a);
-    add_brightness(brightness);
-    add_choices(a, "Picture Mode", "mode");
-    add_choices(a, "HDR Mode", "hdr");
-    add_choices(a, "Input Source", "input");
-    add_profiles(a);
-    add_lightbar(a);
-    add_line(0);
-    if (a->monitor_count) add(0, "Screen Standby", (MenuCommand){DO_STANDBY, 0, NULL, NULL});
-    add(0, "Rescan Monitors", (MenuCommand){DO_RESCAN, 0, NULL, NULL});
-    add(0, "Quit AsusDisplay", (MenuCommand){DO_QUIT, 0, NULL, NULL});
+static void add_lightbar(TrayMenu *menu, const LightbarInfo *bar) {
+    static const u8 PERCENTS[] = {100, 50, 10};
+    if (!bar) return;
+    bool on = bar->state.zones.front_on || bar->state.zones.rgb_on;
+    add_submenu(menu, "Light Bar");
+    add_marked(menu, MARK_CHECK, on, "Light Bar Power", id_for(COMMAND_LIGHTBAR_POWER, 0, !on));
+    add_line(menu, 1);
+    for (size_t i = 0; i < COUNT(PERCENTS); i++)
+        add(menu, 1, str_fmt(&menu->arena, "%u%%", PERCENTS[i]),
+            id_for(COMMAND_LIGHTBAR_BRIGHTNESS, 0, PERCENTS[i]));
 }
 
-static TrayText tray_text(const App *a) {
-    Arena *t = &menu.arena;
-    const AppMonitor *m = monitor_of(a);
+static void fill(TrayMenu *menu, const App *a) {
+    arena_reset(&menu->arena);
+    menu->count = menu->room = 0;
+    add_silent(menu, 0, header(menu, a))->disabled = true;
+    add(menu, 0, "Open / Hide AsusDisplay", id_for(COMMAND_TOGGLE_WINDOW, 0, 0));
+    add_line(menu, 0);
+    add_monitors(menu, &a->monitors);
+    add_brightness(menu, a);
+    add_choices(menu, a, "Picture Mode", SETTING_MODE);
+    add_choices(menu, a, "HDR Mode", SETTING_HDR);
+    add_choices(menu, a, "Input Source", SETTING_INPUT);
+    add_profiles(menu, &a->profiles.list, a->monitors.active);
+    add_lightbar(menu, a->lightbar.bar);
+    add_line(menu, 0);
+    if (a->monitors.count)
+        add(menu, 0, "Screen Standby", id_for(COMMAND_STANDBY, a->monitors.active, 0));
+    add(menu, 0, "Rescan Monitors", id_for(COMMAND_FIND_MONITORS, 0, 0));
+    add(menu, 0, "Quit AsusDisplay", id_for(COMMAND_LEAVE, 0, 0));
+}
+
+// ---- the text of the icon
+
+static TrayText icon_text(TrayMenu *menu, const App *a) {
+    Arena *t = &menu->arena;
+    const MonitorsView *v = &a->monitors;
+    const MonitorView *m = monitors_active(v);
     if (!m)
         return (TrayText){"AsusDisplay", "AsusDisplay",
-                          a->window_visible ? "AsusDisplay (Window Open)"
+                          a->window_is_open ? "AsusDisplay (Window Open)"
                                             : "AsusDisplay (Background)"};
-    const FeatureState *brightness = app_feature(a, "brightness"),
-                       *contrast = app_feature(a, "contrast"), *mode = app_feature(a, "mode");
-    const Choice *chosen = mode && mode->selected ? feature_choice_named(mode, mode->selected)
-                                                  : NULL;
-    const char *heading = str_fmt(t, "ASUS %s", m->model), *title = heading,
-               *text = monitor_title(m, " [OLED]");
-    if (is_known(brightness)) {
-        int percent = to_percent(brightness->current, brightness->max);
+    const Row *brightness = monitors_row(v, SETTING_BRIGHTNESS),
+              *contrast = monitors_row(v, SETTING_CONTRAST), *mode = monitors_row(v, SETTING_MODE);
+    const Choice *chosen = mode ? row_chosen(mode) : NULL;
+    const char *heading = str_fmt(t, "ASUS %s", m->info.model.name), *title = heading,
+               *text = monitor_title(menu, m, " [OLED]");
+    if (row_is_usable(brightness)) {
+        int percent = to_percent(brightness->state.now.value, brightness->state.now.max);
         title = str_fmt(t, "%s — %d%%", heading, percent);
         text = str_fmt(t, "%s | Brightness: %d%%", text, percent);
     }
-    if (is_known(contrast)) text = str_fmt(t, "%s | Contrast: %u%%", text, contrast->current);
+    if (row_is_usable(contrast))
+        text = str_fmt(t, "%s | Contrast: %u%%", text, contrast->state.now.value);
     if (chosen) text = str_fmt(t, "%s | Mode: %s", text, chosen->label);
     return (TrayText){title, heading, text};
 }
 
 // ---- showing it
 
-static u64 hash_text(u64 h, const char *text) {
-    for (; *text; text++)
-        h = (h ^ (u8)*text) * 0x100000001B3;
-    return (h ^ 0xFF) * 0x100000001B3; // so that "ab" "c" is not "a" "bc"
-}
-
-static u64 hash_menu(TrayText text) {
-    u64 h = hash_text(hash_text(0xCBF29CE484222325, text.title), text.text);
-    for (size_t i = 0; i < menu.count; i++) {
-        const TrayItem *item = &menu.items[i];
-        const MenuCommand *c = &menu.commands[i];
-        h = hash_text(h, item->label);
-        h = (h ^ ((u64)c->number << 8 | (u64)item->depth << 1 | item->checked)) * 0x100000001B3;
-        if (c->text) h = hash_text(h, c->text);
+// Of all that can be seen of it and of what it does.
+static u64 hash_menu(const TrayMenu *menu, TrayText text) {
+    u64 h = hash_text(hash_text(HASH_START, text.title), text.text);
+    for (size_t i = 0; i < menu->count; i++) {
+        const TrayItem *item = &menu->items[i];
+        u64 looks = (u64)item->depth << 16 | (u64)item->mark << 8 | (u64)item->disabled << 2
+                    | (u64)item->separator << 1 | item->checked;
+        h = hash(hash(hash_text(h, item->label), looks), (u32)item->id);
     }
     return h;
 }
 
-void tray_update(const App *a) {
-    build_menu(a);
-    TrayText text = tray_text(a);
-    u64 h = hash_menu(text);
-    if (h == menu.shown) return;
-    if (!menu.icon) menu.icon = app_icon(&menu.icon_arena, ICON_SIZE);
-    if (tray_show(menu.icon, ICON_SIZE, text, menu.items, menu.count)) menu.shown = h;
+void tray_menu_update(TrayMenu *menu, const App *a) {
+    fill(menu, a);
+    TrayText text = icon_text(menu, a);
+    u64 looks = hash_menu(menu, text);
+    if (looks == menu->shown) return;
+    if (!menu->icon) menu->icon = app_icon(&menu->icon_arena, ICON_SIZE);
+    if (tray_show(menu->icon, ICON_SIZE, text, menu->items, menu->count)) menu->shown = looks;
 }
 
-void tray_release(void) {
+void tray_menu_release(TrayMenu *menu) {
     tray_hide();
-    arena_release(&menu.arena);
-    arena_release(&menu.icon_arena);
-    memset(&menu, 0, sizeof menu);
+    arena_release(&menu->arena);
+    arena_release(&menu->icon_arena);
+    *menu = (TrayMenu){0};
 }
 
-// ---- what was chosen
+// ---- what a person did
 
-TrayAsk tray_menu_chosen(App *a, int id) {
-    if (id < 1 || (size_t)id > menu.count) return TRAY_NOTHING;
-    MenuCommand c = menu.commands[id - 1];
-    switch (c.action) {
-    case DO_NOTHING: break;
-    case DO_TOGGLE_WINDOW: return TRAY_TOGGLE_WINDOW;
-    case DO_SELECT_MONITOR: app_select_monitor(a, (size_t)c.number); break;
-    case DO_SET: app_set_and_keep(a, c.key, c.text); break;
-    case DO_STEP_BRIGHTNESS: app_step_brightness(a, c.number); break;
-    case DO_APPLY_PROFILE: app_apply_profile(a, c.text, true); break;
-    case DO_BAR_POWER: app_lightbar_power(a, c.number); break;
-    case DO_BAR_BRIGHTNESS: app_lightbar_brightness(a, (u8)c.number); break;
-    case DO_STANDBY: app_standby(a); break;
-    case DO_RESCAN: app_rescan(a); break;
-    case DO_QUIT: app_request_quit(a); break;
+static void apply_profile(const App *a, u32 number) {
+    const Profiles *profiles = &a->profiles.list;
+    for (size_t i = 0; i < profiles->count; i++)
+        if (profile_number(&profiles->at[i]) == number) {
+            profiles_apply(a->monitors.active, profiles->at[i].name, true);
+            return;
+        }
+}
+
+// At least one step, or nothing would happen on a monitor with few of them.
+static void change_brightness(const App *a, u32 percent, bool brighter) {
+    int steps = MAX(from_percent(percent, max_brightness(a)), 1);
+    monitors_step_brightness(&a->monitors, brighter ? steps : -steps,
+                             a->preferences.sync_brightness);
+}
+
+// What the menu offers for the active monitor.
+static void change_monitor(App *a, Command command, u32 rest) {
+    switch (command) {
+    case COMMAND_SET:
+        app_edit_and_keep(a, (SettingId)(rest >> VALUE_BITS), (u16)low_bits(rest, VALUE_BITS));
+        break;
+    case COMMAND_BRIGHTNESS:
+        app_edit_and_keep(a, SETTING_BRIGHTNESS, from_percent(rest, max_brightness(a)));
+        break;
+    case COMMAND_BRIGHTER: change_brightness(a, rest, true); break;
+    case COMMAND_DARKER: change_brightness(a, rest, false); break;
+    case COMMAND_APPLY_PROFILE: apply_profile(a, rest); break;
+    case COMMAND_STANDBY: monitors_standby(&a->monitors); break;
+    default: break;
     }
-    return TRAY_NOTHING;
 }
 
-void tray_scrolled(App *a, int direction) {
-    const FeatureState *f = app_feature(a, "brightness");
-    app_step_brightness(a, step_of(direction > 0 ? 5 : -5, f ? f->max : 100));
+bool tray_menu_chosen(App *a, int id) {
+    const Command command = (Command)((u32)id >> (MONITOR_BITS + REST_BITS));
+    const u32 monitor = low_bits((u32)id >> REST_BITS, MONITOR_BITS);
+    const u32 rest = low_bits((u32)id, REST_BITS);
+    switch (command) {
+    case COMMAND_NONE: break;
+    case COMMAND_TOGGLE_WINDOW: return true;
+    case COMMAND_FIND_MONITORS: monitors_find_again(&a->monitors); break;
+    case COMMAND_LEAVE: app_leave(a); break;
+    case COMMAND_SHOW_MONITOR: app_show_monitor(a, (MonitorHandle)rest); break;
+    case COMMAND_LIGHTBAR_POWER: lightbar_set_power(&a->lightbar, rest); break;
+    case COMMAND_LIGHTBAR_BRIGHTNESS: lightbar_set_brightness(&a->lightbar, (u8)rest); break;
+    case COMMAND_SET:
+    case COMMAND_BRIGHTNESS:
+    case COMMAND_BRIGHTER:
+    case COMMAND_DARKER:
+    case COMMAND_APPLY_PROFILE:
+    case COMMAND_STANDBY:
+        // Another one may be active by now, and the person did not mean that one.
+        if (monitor == low_bits((u32)a->monitors.active, MONITOR_BITS))
+            change_monitor(a, command, rest);
+        break;
+    }
+    a->redraw = true;
+    return false;
+}
+
+void tray_menu_scrolled(App *a, int direction) {
+    change_brightness(a, 5, direction > 0);
 }
