@@ -1,7 +1,10 @@
 #include "lightbar.h"
+#include "base/config.h"
 #include "base/fields.h"
-#include "base/folders.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <math.h>
+#include <string.h>
 
 static const char PRESETS_FILE[] = "lightbar_presets.json", AUTO_FILE[] = "lightbar_auto.json";
 enum {

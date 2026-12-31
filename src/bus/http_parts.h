@@ -1,6 +1,9 @@
 // What http.c hands to the system's half. Only http.c, http_linux.c and http_windows.c need it.
 #pragma once
 #include "http.h"
+#include "base/arena.h"
+#include "base/error.h"
+#include "version.h"
 
 typedef struct {
     const char *method, *text; // the address as it was given

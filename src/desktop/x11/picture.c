@@ -1,9 +1,11 @@
 // The window's pixels. Best case: memory shared with the display server through a file descriptor.
 // Failing that, a System V segment; failing that too, as over a network, the pixels travel through
 // the socket.
+#include "base/types.h"
 #include "desktop/desktop_linux.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <sys/shm.h>

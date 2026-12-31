@@ -1,19 +1,22 @@
 // A dxva2.dll that answers from the files README.md describes, so the Windows programs can run
 // under Wine without a monitor.
 //
-//   x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -DUNICODE -D_WIN32_WINNT=0x0A00
-//   -D__USE_MINGW_ANSI_STDIO=1 -shared -static
-//       tests/fake/dxva2.c src/base/base.c src/base/os_windows.c -lbcrypt -luser32 -ladvapi32 -o
-//       DIR/dxva2.dll
+//   make OS=windows
+//   x86_64-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -DUNICODE -D_WIN32_WINNT=0x0A00 -Isrc
+//       -shared -static tests/fake/dxva2.c build/windows/libasusdisplay.a -o DIR/dxva2.dll
 //   FAKE_MONITORS=/tmp/desk WINEDLLOVERRIDES=dxva2=n wine DIR/asusdisplay.exe status
 //
 // Wine has one screen, so every .mon file is a clone on it. Windows keeps one EDID per screen: that
 // of the first file in the folder.
-#include "base/base.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/number.h"
+#include "base/text.h"
 #include <windows.h>
 #include <lowlevelmonitorconfigurationapi.h>
 #include <physicalmonitorenumerationapi.h>
 #include <stdio.h>
+#include <string.h>
 
 // What dxva2 reports when the monitor's reply is damaged, missing or a refusal.
 enum {

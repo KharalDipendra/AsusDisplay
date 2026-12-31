@@ -1,6 +1,7 @@
 // The app's own preferences, kept in settings.json. The names and values in the file are those of
 // version 1.2.x.
 #pragma once
+#include "base/error.h"
 #include "app/words.h"
 #include "ui/theme.h"
 

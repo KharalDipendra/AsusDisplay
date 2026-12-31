@@ -1,4 +1,5 @@
 #include "win_display.h"
+#include "base/utf16.h"
 
 typedef struct {
     HMONITOR *at;

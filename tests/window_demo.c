@@ -5,6 +5,10 @@
 //   window's edges the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste; Ctrl+O,
 //   Ctrl+S and Ctrl+F open dialogs; Ctrl+N notifies; Ctrl+H hides the window (click the tray icon
 //   to get it back); Ctrl+U opens a link; Ctrl+Q quits; Ctrl+Alt+K is system-wide
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "desktop/window.h"
 #include <stdio.h>
 #include <stdlib.h>

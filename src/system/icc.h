@@ -1,6 +1,7 @@
 // ICC colour profiles, and starting ASUS ProArt Calibration.
 #pragma once
-#include "base/base.h"
+#include "base/error.h"
+#include "base/str_list.h"
 
 StrList icc_directories(Arena *a);
 StrList icc_list(Arena *a);

@@ -4,6 +4,7 @@
 #include "service/worker.h"
 #include "ui/theme.h"
 #include "windows_desktop.h"
+#include <string.h>
 
 enum { OVERLAY_STYLE = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE };
 enum { TIMER_ID = 1 };

@@ -1,9 +1,14 @@
 // What the desktop does for us over the session bus: notifications, the light or dark preference,
 // file dialogs and opening links.
+#include "base/process.h"
+#include "base/str_list.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "desktop/desktop_linux.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const char PORTAL[] = "org.freedesktop.portal.Desktop",
                   PORTAL_PATH[] = "/org/freedesktop/portal/desktop";

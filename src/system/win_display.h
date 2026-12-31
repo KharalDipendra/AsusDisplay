@@ -1,7 +1,7 @@
 // Win32 lists of the attached displays. Both the DDC transport and the HDR and rotation controls
 // start from these.
 #pragma once
-#include "base/base.h"
+#include "base/arena.h"
 #include <windows.h>
 
 // An active output: the GDI name its desktop area goes by ("\\.\DISPLAY1") and the path that names

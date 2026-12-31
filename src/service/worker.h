@@ -9,6 +9,7 @@
 // seen. While a slider is being dragged the app ignores answers older than its latest change: the
 // slider would jump back otherwise.
 #pragma once
+#include "base/json.h"
 #include "app/app.h"
 
 // ---- commands

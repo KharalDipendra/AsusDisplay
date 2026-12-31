@@ -1,7 +1,8 @@
 // HTTP for the three things that need it: updates, firmware checks and factory colour reports.
 // Windows uses WinHTTP. Linux runs curl, so TLS stays the system's job and no library is linked.
 #pragma once
-#include "base/base.h"
+#include "base/arena.h"
+#include "base/error.h"
 
 typedef struct {
     const char *name, *value;

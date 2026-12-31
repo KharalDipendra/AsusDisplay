@@ -1,6 +1,8 @@
 // The text field: one line, edited with the usual keys. The page owns the TextField with the text
 // in it.
 #include "core.h"
+#include "base/text.h"
+#include <string.h>
 
 // ---- places in the text
 

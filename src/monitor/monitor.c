@@ -2,7 +2,12 @@
 // monitor_set, which keep `shadow`, the last value seen for each code. A write that makes the
 // monitor change other settings by itself forgets those.
 #include "monitor_parts.h"
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/number.h"
+#include "base/text.h"
 #include <stdlib.h>
+#include <string.h>
 
 enum { UNKNOWN, YES, NO };                      // the *_state fields
 enum { CACHE_EMPTY, CACHE_VALUE, CACHE_ERROR }; // ReadCache.state

@@ -1,5 +1,10 @@
 #include "icc.h"
-#include "base/folders.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/text.h"
+#include "base/utf16.h"
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <icm.h>

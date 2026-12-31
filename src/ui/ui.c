@@ -2,6 +2,9 @@
 // them. What can be clicked is remembered while painting, so the next events are matched against
 // the picture that is on the screen.
 #include "core.h"
+#include "base/buf.h"
+#include "base/error.h"
+#include <string.h>
 
 #define MAX_DEPTH 64
 #define MAX_FLOATING 16

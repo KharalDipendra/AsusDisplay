@@ -1,6 +1,6 @@
 // The app's 12 languages. They cover the page names; everything else on the pages is English.
 #pragma once
-#include "base/base.h"
+#include "base/types.h"
 
 // The order of the language menu. The ids are what settings.json holds and also what the monitor's
 // own menu calls them (VCP 0xCC).

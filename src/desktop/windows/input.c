@@ -1,5 +1,6 @@
 // Keys and the mouse.
 #include "windows_desktop.h"
+#include "base/types.h"
 #include <imm.h>
 
 static struct {

@@ -1,4 +1,6 @@
 #include "hid.h"
+#include "base/text.h"
+#include <string.h>
 
 bool hid_caps_match(const HidFilter *f, u16 page, u16 usage, u16 output_len, u16 feature_len) {
     if (output_len < f->min_output_len || feature_len < f->min_feature_len) return false;

@@ -1,10 +1,16 @@
 // DDC/CI over /dev/i2c-N: plain writes and reads on the monitor's I2C bus, with the pauses the VESA
 // standard asks for.
 #include "ddc_parts.h"
+#include "base/clock.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/i2c-dev.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>

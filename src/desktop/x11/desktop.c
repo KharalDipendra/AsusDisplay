@@ -1,7 +1,10 @@
 // The connection to the X server: signing on, the keyboard layout, and handing every event to the
 // file that it concerns. Under Wayland this runs too, but only once the app wants a global
 // shortcut.
+#include "base/error.h"
+#include "base/text.h"
 #include "desktop/desktop_linux.h"
+#include <string.h>
 
 static const char *const ATOM_NAMES[ATOM_COUNT_OURS] = {
     [A_UTF8_STRING] = "UTF8_STRING",

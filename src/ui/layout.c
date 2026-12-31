@@ -1,6 +1,7 @@
 // Sizes and places. Widths go first, because the width of a text decides how many lines it takes.
 // Everything is in whole pixels, so edges are always sharp.
 #include "core.h"
+#include "base/types.h"
 
 #define EACH_CHILD(child, node) (Node *child = (node)->first; child; child = child->next)
 static bool in_flow(const Node *n) {

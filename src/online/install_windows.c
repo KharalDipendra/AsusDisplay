@@ -1,6 +1,12 @@
-#include "base/folders.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/text.h"
+#include "base/utf16.h"
+#include "base/utf8.h"
 #include "install.h"
 #include <windows.h>
+#include <string.h>
 
 // Windows cannot replace a program while it runs, so a small batch file waits for us to leave, does
 // the work and deletes itself. Every path reaches it through the environment: nothing is pasted
@@ -48,8 +54,10 @@ static bool create_folder(const char *path, Err *err) {
 // ---- staging folder
 
 bool stage_make(const char *dir, bool *exists, Err *err) {
-    bool ok = CreateDirectoryW(wide_path(dir), NULL);
+    Arena t = {0};
+    bool ok = CreateDirectoryW(wide_path(&t, dir), NULL);
     DWORD code = GetLastError();
+    arena_release(&t);
     *exists = !ok && code == ERROR_ALREADY_EXISTS;
     return ok || fail_system(err, NULL, (int)code);
 }
@@ -63,7 +71,7 @@ void stage_remove(const char *dir) {
     StrList names = list_dir(&t, dir);
     for (size_t i = 0; i < names.len; i++)
         remove_file(path_join(&t, dir, names.at[i]));
-    RemoveDirectoryW(wide_path(dir));
+    RemoveDirectoryW(wide_path(&t, dir));
     arena_release(&t);
 }
 

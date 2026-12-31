@@ -2,6 +2,8 @@
 // list. Two things on one page must not share an id: a click on one would press the other as well.
 // Also checks what is left without a monitor and after closing the window.
 #include "app/pages/pages.h"
+#include "base/arena.h"
+#include "base/error.h"
 #include "ui/input.c" // rather than linked, because the test looks at what can be clicked
 #include <stdio.h>
 #include <stdlib.h>

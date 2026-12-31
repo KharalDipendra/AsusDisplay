@@ -2,6 +2,7 @@
 // keyboard, scrolling), ui.c (building and painting a frame) and the widgets themselves
 // (ui_widgets.c, ui_field.c, ui_window.c). Pages only need ui.h.
 #pragma once
+#include "base/types.h"
 #include "draw/draw.h"
 #include "ui.h"
 

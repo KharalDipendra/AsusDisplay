@@ -5,7 +5,8 @@
 // (!r.ok) ignore it; Messages come from other programs, so a reader checks every length and simply
 // stops being ok when something is off.
 #pragma once
-#include "base/base.h"
+#include "base/arena.h"
+#include "base/error.h"
 
 typedef struct {
     u8 *ptr;

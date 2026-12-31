@@ -1,6 +1,7 @@
 // The ROG light bar: white light to the front, coloured light on the wall behind the monitor,
 // presets and when to switch them.
 #include "pages.h"
+#include "base/text.h"
 #include <stdlib.h>
 
 enum { WARMEST = 2700, KELVIN_RANGE = 3800 };

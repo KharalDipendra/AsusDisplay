@@ -2,6 +2,7 @@
 // with the last frame tile by tile and paints only the tiles that changed. Colours are 0xAARRGGBB
 // (see theme.h), the picture is premultiplied.
 #pragma once
+#include "base/types.h"
 #include "desktop/window.h"
 #include "icons.h"
 #include "text.h"

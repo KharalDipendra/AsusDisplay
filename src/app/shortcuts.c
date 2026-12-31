@@ -3,6 +3,7 @@
 // After the shortcut for the monitor's own menu, Ctrl with the arrow keys, Enter and Backspace
 // moves in that menu, until the shortcut is pressed again. Those keys are taken only in between,
 // since other programs use them too.
+#include "base/text.h"
 #include "desktop/window.h"
 #include "service/worker.h"
 

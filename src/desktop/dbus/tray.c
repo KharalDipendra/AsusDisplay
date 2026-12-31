@@ -1,7 +1,9 @@
 // The tray icon as desktops want it: we publish a StatusNotifierItem and a com.canonical.dbusmenu
 // on the session bus, and the panel reads both and calls us back.
+#include "base/text.h"
 #include "desktop/desktop_linux.h"
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 static const char ITEM_PATH[] = "/StatusNotifierItem", MENU_PATH[] = "/MenuBar";

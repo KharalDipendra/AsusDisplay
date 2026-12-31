@@ -1,6 +1,8 @@
 // ProArt: factory report, colour profiles, the CaliContrO dial. ZenScreen: battery and power over
 // USB-C.
 #include "pages.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <stdlib.h>
 
 enum { MOST_ICC_NAMES = 8 };

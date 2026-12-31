@@ -2,6 +2,9 @@
 #define COBJMACROS
 #define INITGUID
 #include "windows_desktop.h"
+#include "base/text.h"
+#include "base/thread.h"
+#include "base/utf16.h"
 #include <knownfolders.h>
 #include <shellapi.h>
 #include <shlobj.h>

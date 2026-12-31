@@ -21,6 +21,7 @@
 //   }
 //   app_stop(&app);
 #pragma once
+#include "base/arena.h"
 #include "draw/icons.h"
 #include "gadgets/dial.h"
 #include "gadgets/lightbar.h"

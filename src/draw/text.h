@@ -2,7 +2,7 @@
 // a line and keeps their pictures.
 #pragma once
 #include "app/words.h"
-#include "base/base.h"
+#include "base/error.h"
 
 typedef enum { WEIGHT_REGULAR, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD, WEIGHT_COUNT } Weight;
 

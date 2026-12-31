@@ -1,5 +1,6 @@
 // The two message buses: the session's for the tray, notifications, dialogs and the dark-mode
 // preference, and the system's for sleep.
+#include "base/text.h"
 #include "desktop/desktop_linux.h"
 
 static DBus session = {.fd = -1}, computer = {.fd = -1};

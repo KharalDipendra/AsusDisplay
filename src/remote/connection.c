@@ -1,6 +1,14 @@
 #include "connection.h"
-#include "base/folders.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/config.h"
+#include "base/file.h"
+#include "base/random.h"
+#include "base/text.h"
+#include "base/thread.h"
+#include "base/utf8.h"
 #include <stdio.h>
+#include <string.h>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>

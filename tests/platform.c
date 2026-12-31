@@ -1,11 +1,20 @@
-// Settings files, the connection between the app and the command-line tool, colour profiles and
-// display settings.
-#include "base/folders.h"
+// The connection between the app and the command-line tool, colour profiles and display settings.
+#include "base/clock.h"
+#include "base/config.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/random.h"
+#include "base/text.h"
+#include "base/thread.h"
+#include "base/utf16.h"
 #include "monitor/catalog.h"
 #include "remote/connection.h"
 #include "system/icc.h"
 #include "system/os_controls.h"
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -15,7 +24,8 @@
 
 static int g_failed;
 static Arena g_arena;
-static char *g_box; // everything these tests write is in here
+// Everything these tests write is in this folder.
+static char *g_box;
 
 static void check(bool ok, const char *what, const char *detail) {
     if (ok) return;
@@ -27,15 +37,7 @@ static void check_text(const char *got, const char *want, const char *what) {
           str_fmt(&g_arena, "got \"%s\", expected \"%s\"", got ? got : "(null)",
                   want ? want : "(null)"));
 }
-static char *in_box(const char *name) {
-    return path_join(&g_arena, g_box, name);
-}
-
 #ifdef _WIN32
-static const char *const CONFIG_BASE = "APPDATA", *const CONFIG_HOME = "USERPROFILE";
-static void set_variable(const char *name, const char *value) {
-    SetEnvironmentVariableW(utf16(&g_arena, name), value ? utf16(&g_arena, value) : NULL);
-}
 static void remove_tree(const char *path) {
     StrList names = list_dir(&g_arena, path);
     for (size_t i = 0; i < names.len; i++) {
@@ -45,15 +47,11 @@ static void remove_tree(const char *path) {
         else
             remove_file(entry);
     }
-    RemoveDirectoryW(wide_path(path));
+    RemoveDirectoryW(wide_path(&g_arena, path));
 }
 #else
-static const char *const CONFIG_BASE = "XDG_CONFIG_HOME", *const CONFIG_HOME = "HOME";
-static void set_variable(const char *name, const char *value) {
-    if (value)
-        setenv(name, value, 1);
-    else
-        unsetenv(name);
+static char *in_box(const char *name) {
+    return path_join(&g_arena, g_box, name);
 }
 static void remove_tree(const char *path) {
     proc_run(&g_arena, (const char *[]){"/bin/rm", "-r", "--", path, NULL}, 10000);
@@ -66,244 +64,6 @@ static bool make_box(void) {
     g_box = path_join(&g_arena, temp_dir(&g_arena),
                       str_fmt(&g_arena, "asusdisplay-test-%08x", number));
     return !path_exists(g_box) && make_dirs(g_box, NULL);
-}
-
-// ---- settings files
-
-static void test_config_dir(void) {
-    set_variable(CONFIG_BASE, in_box("config é"));
-    check_text(config_dir(&g_arena), path_join(&g_arena, in_box("config é"), "asusdisplay"),
-               "config folder");
-    check(path_is_dir(config_dir(&g_arena)), "config folder", "not created");
-    set_variable(CONFIG_BASE, "");
-    set_variable(CONFIG_HOME, in_box("home"));
-    check_text(config_dir(&g_arena),
-               path_join(&g_arena, path_join(&g_arena, in_box("home"), ".config"), "asusdisplay"),
-               "config folder in the home folder");
-    check(path_is_dir(config_dir(&g_arena)), "config folder in the home folder", "not created");
-    set_variable(CONFIG_BASE, in_box("config"));
-}
-
-static void test_json_files(void) {
-    static const struct {
-        const char *text;
-        size_t len;
-        bool ok;
-    } files[] = {
-        {"{\"a\":1}", 7, true},
-        {"[1,2]\n\n", 7, true},
-        {"{\"a\":\"\xEF\xBF\xBD\"}", 11, true},
-        {"{\"a\":1", 6, false},
-        {"", 0, false},
-        {"{\"a\":\"\xFF\"}", 9, false},
-        {"{\"a\":1}\0", 8, false},
-        {"\xEF\xBB\xBF{}", 5, false},
-    };
-    Err err = {0};
-    for (size_t i = 0; i < COUNT(files); i++) {
-        write_bytes(config_path(&g_arena, "file.json"), files[i].text, files[i].len, NULL);
-        check((load_json(&g_arena, "file.json") != NULL) == files[i].ok, "settings file",
-              files[i].text);
-    }
-    check(!load_json(&g_arena, "none.json"), "settings file", "one that does not exist was read");
-
-    Json *j = json_parse(&g_arena, "{\"b\":[1,2.5,\"é\"],\"a\":{}}", NULL);
-    check(save_json("saved.json", j, &err), "save", err.msg);
-    check_text(read_text(&g_arena, config_path(&g_arena, "saved.json")),
-               "{\n  \"b\": [\n    1,\n    2.5,\n    \"é\"\n  ],\n  \"a\": {}\n}", "saved text");
-    check_text(json_text(&g_arena, load_json(&g_arena, "saved.json"), false),
-               "{\"b\":[1,2.5,\"é\"],\"a\":{}}", "saved and loaded");
-    check(write_json(in_box("new/folder/file.json"), j, &err), "write into a new folder", err.msg);
-    check(!write_json(path_join(&g_arena, config_path(&g_arena, "saved.json"), "x.json"), j, &err),
-          "write", "a file was used as a folder");
-    check(str_starts(err.msg, config_path(&g_arena, "saved.json")), "reason names the folder",
-          err.msg);
-}
-
-// The settings people have must survive whatever happens while they are written: the old file stays
-// until the new one is complete.
-static void test_replacing_files(void) {
-    const char *path = in_box("replaced.json");
-    Json *before = json_parse(&g_arena, "{\"a\":1}", NULL),
-         *after = json_parse(&g_arena, "{\"a\":2}", NULL);
-    Err err = {0};
-    check(write_json(path, before, &err) && write_json(path, after, &err), "write twice", err.msg);
-    check_text(read_text(&g_arena, path), "{\n  \"a\": 2\n}", "written twice");
-#ifndef _WIN32
-    const char *link_path = in_box("link.json");
-    struct stat old_file, new_file;
-    chmod(path, 0600);
-    check(stat(path, &old_file) == 0 && symlink(path, link_path) == 0, "link", "not made");
-    check(write_json(link_path, before, &err), "write through a link", err.msg);
-    check(lstat(link_path, &new_file) == 0 && S_ISLNK(new_file.st_mode), "write through a link",
-          "the link is gone");
-    check_text(read_text(&g_arena, path), "{\n  \"a\": 1\n}", "written through a link");
-    check(stat(path, &new_file) == 0 && new_file.st_ino != old_file.st_ino, "replace",
-          "the old file was written over");
-    check((new_file.st_mode & 0777) == 0600, "replace", "others may read the file now");
-    char longest[251] = {0};
-    memset(longest, 'x', sizeof longest - 1);
-    for (int i = 0; i < 2; i++)
-        check(write_json(in_box(longest), after, &err), "write to a long name", err.msg);
-    check(write_json("/dev/null", after, &err) && !path_is_file("/dev/null"), "write to a device",
-          err.msg);
-#endif
-    StrList names = list_dir(&g_arena, g_box);
-    for (size_t i = 0; i < names.len; i++)
-        check(!str_ends(names.at[i], ".tmp"), "left behind", names.at[i]);
-}
-
-// What is wrong and where, in the words of serde_json, which 1.2.x used: people may have looked
-// them up.
-static void test_json_errors(void) {
-    static const struct {
-        const char *text, *problem;
-    } bad[] = {
-        {"", "EOF while parsing a value at line 1 column 0"},
-        {"\n\n", "EOF while parsing a value at line 3 column 0"},
-        {"tru", "EOF while parsing a value at line 1 column 3"},
-        {"-", "EOF while parsing a value at line 1 column 1"},
-        {"1.", "EOF while parsing a value at line 1 column 2"},
-        {"{\"a\":1,", "EOF while parsing a value at line 1 column 7"},
-        {"[1", "EOF while parsing a list at line 1 column 2"},
-        {"{\"a\"", "EOF while parsing an object at line 1 column 4"},
-        {"\"abc", "EOF while parsing a string at line 1 column 4"},
-        {"\"a\\u12\"", "EOF while parsing a string at line 1 column 7"},
-        {"[1,]", "trailing comma at line 1 column 4"},
-        {"{\"a\":1,}", "trailing comma at line 1 column 8"},
-        {"[1 2]", "expected `,` or `]` at line 1 column 4"},
-        {"[\n1,\n2\n3]", "expected `,` or `]` at line 4 column 1"},
-        {"{\"a\":1]", "expected `,` or `}` at line 1 column 7"},
-        {"{a:1}", "key must be a string at line 1 column 2"},
-        {"+1", "expected value at line 1 column 1"},
-        {"{\"a\"::1}", "expected value at line 1 column 6"},
-        {"[é]", "expected value at line 1 column 2"},
-        {"01", "invalid number at line 1 column 2"},
-        {"1e999", "number out of range at line 1 column 5"},
-        {"truex", "trailing characters at line 1 column 5"},
-        {"[1]\nx", "trailing characters at line 2 column 1"},
-        {"\"é\\q\"", "invalid escape at line 1 column 5"},
-        {"\"\\u12g4\"", "invalid escape at line 1 column 7"},
-        {"\"\\ud800\"", "unexpected end of hex escape at line 1 column 8"},
-        {"\"\\udc00\"", "lone leading surrogate in hex escape at line 1 column 7"},
-        {"\"a\nb\"",
-         "control character (\\u0000-\\u001F) found while parsing a string at line 2 column 0"},
-    };
-    Err err;
-    for (size_t i = 0; i < COUNT(bad); i++) {
-        check(!json_parse(&g_arena, bad[i].text, &err), "json", bad[i].text);
-        check_text(err.msg, bad[i].problem, bad[i].text);
-    }
-    char deep[129] = {0};
-    memset(deep, '[', 128);
-    check(!json_parse(&g_arena, deep, &err), "json", "accepted 128 levels");
-    check_text(err.msg, "recursion limit exceeded at line 1 column 128", "128 levels");
-}
-
-static void test_numbers(void) { // the quick way must give the very same number as strtod
-    static const char *const numbers[] = {"0",
-                                          "-0",
-                                          "-0.0",
-                                          "0.4124",
-                                          "6505",
-                                          "0.1",
-                                          "123456789012345",
-                                          "1234567890123456",
-                                          "0.123456789012345678",
-                                          "9007199254740993",
-                                          "1.",
-                                          ".5",
-                                          "1.5e3x",
-                                          "0x10",
-                                          "1..2",
-                                          "-",
-                                          "",
-                                          "+1",
-                                          "nan",
-                                          "inf",
-                                          "1e5",
-                                          "0.000000000000001",
-                                          "99999.9999999999"};
-    for (size_t i = 0; i < COUNT(numbers); i++) {
-        char *end, *wanted_end;
-        double got = read_double(numbers[i], &end), wanted = strtod(numbers[i], &wanted_end);
-        check(end == wanted_end && (memcmp(&got, &wanted, sizeof got) == 0 || got != got), "number",
-              numbers[i]);
-    }
-}
-
-// Windows takes a path of more than 260 characters only in a form of its own.
-static void test_long_path(void) {
-    enum { NAME = 120 };
-    char name[NAME + 1];
-    memset(name, 'n', NAME);
-    name[NAME] = 0;
-    char *folder = path_join(&g_arena, g_box, name),
-         *file = path_join(&g_arena, path_join(&g_arena, folder, "."), name);
-    char *deep = path_join(&g_arena, folder, str_fmt(&g_arena, "%s%s", name, name + NAME / 2));
-    Err err = {0};
-    check(make_dirs(folder, &err) && write_text(file, "one", &err) && rename_file(file, deep),
-          "long path", err.msg);
-    check_text(read_text(&g_arena, deep), "one", "file with a long path");
-    check(path_is_file(deep) && remove_file(deep) && !path_exists(deep), "long path",
-          "not removed");
-
-    char *inner = path_join(&g_arena, path_join(&g_arena, folder, name), name);
-    check(make_dirs(inner, &err) && make_dirs(inner, &err) && path_is_dir(inner),
-          "folder with a long path", err.msg);
-    check(write_text(path_join(&g_arena, inner, "file"), "two", &err),
-          "file in a folder with a long path", err.msg);
-    StrList names = list_dir(&g_arena, inner);
-    check(names.len == 1 && str_eq(names.at[0], "file"), "folder with a long path",
-          "its file is not listed");
-}
-
-static void test_make_dirs(void) {
-    Err err = {0};
-    check(make_dirs(in_box("a/b/c/"), &err) && path_is_dir(in_box("a/b/c")),
-          "folders with a slash at the end", err.msg);
-    check(write_text(in_box("file"), "", &err), "file", err.msg);
-    check(!make_dirs(in_box("file"), NULL) && !make_dirs(in_box("file/a/b"), &err), "folders",
-          "made below a file");
-    check(str_starts(err.msg, in_box("file/a/b: ")), "folders below a file", err.msg);
-}
-
-// ---- child processes
-
-#ifdef _WIN32
-static const char *const HELLO[] = {"cmd", "/c", "echo hello&exit 3", NULL},
-                         *const LASTING[] = {"cmd", "/c", "ping -n 6 127.0.0.1", NULL};
-static const char *const HELLO_OUT = "hello\r\n";
-#else
-static const char *const HELLO[] = {"sh", "-c", "echo hello; exit 3", NULL}, *const LASTING[] = {
-                                                                                 "sh", "-c",
-                                                                                 "sleep 5; true",
-                                                                                 NULL};
-static const char *const HELLO_OUT = "hello\n";
-#endif
-
-static void test_programs(void) {
-    ProcResult r = proc_run(&g_arena, HELLO, 20000);
-    check(r.code == 3, "program", "its exit code is lost");
-    check_text(r.out, HELLO_OUT, "output of a program");
-    check(proc_run(&g_arena, (const char *[]){"no-such-program", NULL}, 1000).code == -1, "program",
-          "one that does not exist was run");
-    // Here the program waits for another one, which must not go on holding the pipe.
-    u64 start = now_ms();
-    r = proc_run(&g_arena, LASTING, 400);
-    check(r.code == -1 && now_ms() - start < 3000, "program that takes too long",
-          str_fmt(&g_arena, "%d after %d ms", r.code, (int)(now_ms() - start)));
-#ifndef _WIN32
-    char *late = in_box("late");
-    proc_run(&g_arena,
-             (const char *[]){"sh", "-c", "(sleep 1; echo x > \"$0\") & sleep 5", late, NULL}, 200);
-    start = now_ms();
-    r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 5", NULL}, 400);
-    check(r.code == -1 && now_ms() - start < 3000, "program that closes its output",
-          "it was waited for beyond the limit");
-    sleep_ms(900);
-    check(!path_exists(late), "program that takes too long", "what it had started went on");
-#endif
 }
 
 // ---- daemon.addr and the token
@@ -564,7 +324,7 @@ static void test_icc(void) {
     static const char *const names[] = {"b.icc", "A.ICM", ".icc", "notes.txt", "c.icc.bak"};
     Err err = {0};
     make_dirs(in_box("source"), NULL);
-    set_variable("HOME", in_box("home"));
+    setenv("HOME", in_box("home"), 1);
     for (size_t i = 0; i < COUNT(names); i++) {
         char *source = path_join(&g_arena, in_box("source"), names[i]);
         write_text(source, names[i], NULL);
@@ -584,23 +344,6 @@ static void test_icc(void) {
     check_text(err.msg, "ICC profile not found: /dev/null", "profile");
 }
 
-static void test_commands(void) {
-    check_text(run_command(&g_arena, (const char *[]){"printf", "\n  a b \n\n", NULL}), "a b",
-               "command output");
-    check(!run_command(&g_arena, (const char *[]){"false", NULL}), "failing command",
-          "gave a result");
-    check(!run_command(&g_arena, (const char *[]){"no-such-program-here", NULL}), "missing command",
-          "gave a result");
-}
-
-// A program that closes its output and stays must not hold us longer than one that keeps it open.
-static void test_time_limit(void) {
-    u64 start = now_ms();
-    ProcResult r = proc_run(&g_arena, (const char *[]){"sh", "-c", "exec >&-; exec sleep 10", NULL},
-                            200);
-    check(r.code == -1 && now_ms() - start < 5000, "time limit", "a silent program was waited for");
-}
-
 #endif
 
 int main(void) {
@@ -608,26 +351,16 @@ int main(void) {
         err_fmt("FAILED: no temporary folder\n");
         return 1;
     }
-    test_config_dir();
-    test_json_files();
-    test_replacing_files();
-    test_json_errors();
-    test_numbers();
-    test_long_path();
-    test_make_dirs();
-    test_programs();
     test_endpoint();
     test_token();
     test_connection();
     test_orientation();
 #ifndef _WIN32
     make_dirs(in_box("bin"), NULL);
-    set_variable("PATH", str_fmt(&g_arena, "%s:/usr/bin:/bin", in_box("bin")));
+    setenv("PATH", str_fmt(&g_arena, "%s:/usr/bin:/bin", in_box("bin")), 1);
     test_displays();
     test_desktop_tools();
     test_icc();
-    test_commands();
-    test_time_limit();
 #endif
     remove_tree(g_box);
     arena_release(&g_arena);

@@ -1,6 +1,11 @@
 // Commands that work on a monitor: reading and changing settings, reports, saving and applying
 // profiles.
 #include "commands.h"
+#include "base/console.h"
+#include "base/json.h"
+#include "base/number.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include "monitor/battery_care.h"
 #include "online/color_report.h"
 #include "online/firmware.h"

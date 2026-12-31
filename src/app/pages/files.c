@@ -1,5 +1,6 @@
 // File dialogs that the pages open.
 #include "pages.h"
+#include "base/text.h"
 
 static struct {
     FileTask task;

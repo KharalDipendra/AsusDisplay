@@ -1,7 +1,7 @@
 // The icon set: single-colour shapes on a 16 by 16 grid (the logo on 24 by 24), kept as SVG path
 // data.
 #pragma once
-#include "base/base.h"
+#include "base/types.h"
 
 typedef enum {
     ICON_NONE,

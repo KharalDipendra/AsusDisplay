@@ -1,11 +1,15 @@
 // Fonts, the shape rasteriser and the renderer. Needs no window. The font checks use a small font
 // made here; the damage test also uses whatever fonts the system has.
 #include "draw/draw.h"
+#include "base/error.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include "draw/font.h"
 #include "draw/path.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int failures;
 static void check(bool ok, const char *what) {

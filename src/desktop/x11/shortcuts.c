@@ -1,5 +1,6 @@
 // System-wide shortcuts: keys grabbed on the root window, so they reach us whichever window has the
 // keyboard.
+#include "base/error.h"
 #include "desktop/desktop_linux.h"
 
 typedef struct {

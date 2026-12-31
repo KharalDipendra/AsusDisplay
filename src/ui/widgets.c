@@ -1,6 +1,7 @@
 // Texts, cards, rows, buttons, sliders and menus. All of them are made of boxes and what ui_touch()
 // says about them.
 #include "core.h"
+#include "base/text.h"
 #include <stdlib.h>
 
 #define DIMMED_OPACITY 0.45f

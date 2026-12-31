@@ -1,6 +1,9 @@
 // asusdisplay, the command-line tool. Exit codes: 0 done, 1 failed, 2 the command line makes no
 // sense.
 #include "commands.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/json.h"
 #include <math.h>
 
 static bool no_monitors(Arena *a, Err *err) {

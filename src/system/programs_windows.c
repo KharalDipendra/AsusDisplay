@@ -1,6 +1,11 @@
 // Windows half of appsync.h: the process list, the foreground window and the Start menu.
 #include "programs.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include <windows.h>
+#include <string.h>
 #include <tlhelp32.h>
 
 // ---- running programs

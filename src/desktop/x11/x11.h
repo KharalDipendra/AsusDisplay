@@ -6,7 +6,8 @@
 // Only for little-endian machines, which is all we run on. The connection belongs to one thread.
 // Another part of the program that needs its own can open a second one.
 #pragma once
-#include "base/base.h"
+#include "base/error.h"
+#include <string.h>
 
 typedef struct {
     u8 *ptr;

@@ -2,6 +2,7 @@
 // text made from them.
 #pragma once
 #include "args.h"
+#include "base/arena.h"
 
 typedef enum { VALUE_TEXT, VALUE_PATH, VALUE_U8, VALUE_U16, VALUE_U32, VALUE_REAL } ValueKind;
 

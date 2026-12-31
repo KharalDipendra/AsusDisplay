@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "base/text.h"
 
 #define RGB(hex) (0xff000000u | (hex))
 #define RGBA(hex) ((u32)(hex) >> 8 | (u32)(hex) << 24) // written as 0xRRGGBBAA, like on the web

@@ -1,6 +1,9 @@
 // The worker thread: takes commands one by one, and in between reads monitors, starts devices and
 // runs what has a timer.
 #include "worker.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/thread.h"
 #include <stdio.h>
 
 // ---- reporting back

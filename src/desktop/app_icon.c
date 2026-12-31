@@ -1,5 +1,6 @@
 // The app's icon, drawn at whatever size the tray or the window needs: a screen on a stand with an
 // A on it.
+#include "base/arena.h"
 #include "draw/path.h"
 #include "tray.h"
 

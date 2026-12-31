@@ -1,6 +1,9 @@
 #include "protocol.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 double sane_sleep_multiplier(double mult) {
     return isfinite(mult) && mult > 0 ? CLAMP(mult, 0.1, 20.0) : 1.0;

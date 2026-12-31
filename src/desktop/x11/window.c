@@ -1,9 +1,12 @@
 // The app's window under X11, without a frame from the window manager, which is asked for
 // everything else: moving, resizing, maximising and bringing to the front all go through the
 // messages of the "Extended Window Manager Hints".
+#include "base/arena.h"
+#include "base/error.h"
 #include "desktop/desktop_linux.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 static u32 atom(AtomIndex i) {

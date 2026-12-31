@@ -1,4 +1,5 @@
 #include "words.h"
+#include "base/text.h"
 
 static const char *const IDS[LANGUAGE_COUNT] = {"en", "fr", "de", "es",    "it",    "pt-pt",
                                                 "ru", "pl", "ja", "zh-cn", "zh-tw", "ko"};

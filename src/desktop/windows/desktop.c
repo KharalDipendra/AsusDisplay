@@ -1,6 +1,12 @@
 // Start-up, the window thread, the event queue, news from the system, shortcuts and the clipboard.
 #include "windows_desktop.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/thread.h"
+#include "base/utf16.h"
 #include <stdio.h>
+#include <string.h>
 
 enum { WM_RUN = WM_APP + 1, WM_LEAVE }; // messages to the helper window
 

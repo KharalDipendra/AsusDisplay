@@ -4,6 +4,16 @@
 // The app's files are included rather than linked, because the library holds none of them and some
 // tests look inside.
 #include "app/app.c"
+#include "base/clock.h"
+#include "base/config.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/random.h"
+#include "base/text.h"
+#include "base/thread.h"
+#include "base/utf16.h"
 #include "app/app_actions.c"
 #include "app/app_rules.c"
 #include "app/app_state.c"
@@ -32,6 +42,7 @@
 #endif
 #include "system/programs.h"
 #include <stdlib.h>
+#include <string.h>
 
 // ---- checks
 

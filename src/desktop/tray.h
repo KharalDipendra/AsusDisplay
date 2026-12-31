@@ -1,5 +1,6 @@
 // The tray icon: its picture, its tooltip and what its menu offers.
 #pragma once
+#include "base/arena.h"
 #include "app/app.h"
 
 u32 *app_icon(Arena *a, int size); // size * size pixels, 0xAARRGGBB, not premultiplied

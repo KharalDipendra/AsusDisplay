@@ -4,6 +4,9 @@
 // Each configuration is edited here and sent to the worker as a whole; it saves the file and
 // answers with what is in effect.
 #include "app_parts.h"
+#include "base/number.h"
+#include "base/text.h"
+#include <string.h>
 
 // ---- lists
 

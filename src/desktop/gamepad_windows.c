@@ -1,6 +1,8 @@
 // Reads all four XInput gamepads as if they were one.
 #include "gamepad.h"
+#include "base/clock.h"
 #include <windows.h>
+#include <string.h>
 #include <xinput.h>
 
 // Asking for a gamepad that is not there takes long, so those are asked for less often.

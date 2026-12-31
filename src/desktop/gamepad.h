@@ -1,7 +1,7 @@
 // A gamepad as a remote control for the monitor's own menu: LB+RB+LT+RT switches that on, Start
 // opens the menu.
 #pragma once
-#include "base/base.h"
+#include "base/types.h"
 
 typedef struct {
     bool toggle, start, back, a, b, up, down, left, right;

@@ -3,7 +3,8 @@
 // server's socket, and D-Bus for the tray and dialogs. Windows uses Win32. All of it belongs to the
 // main thread, except desktop_wake().
 #pragma once
-#include "base/base.h"
+#include "base/arena.h"
+#include "base/error.h"
 
 typedef struct {
     int x, y, w, h;

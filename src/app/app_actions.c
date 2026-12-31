@@ -1,6 +1,9 @@
 // What a person can do to monitors, devices and the app itself. The result is shown at once and
 // sent to the worker.
 #include "app_parts.h"
+#include "base/error.h"
+#include "base/number.h"
+#include "base/text.h"
 #include "desktop/window.h"
 #include <stdio.h>
 

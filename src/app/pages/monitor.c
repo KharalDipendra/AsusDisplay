@@ -1,7 +1,9 @@
 // The pages made of a monitor's own settings. The catalog says which there are; a row shows
 // whichever control suits the kind of setting.
 #include "pages.h"
+#include "base/text.h"
 #include <stdlib.h>
+#include <string.h>
 
 enum {
     SEGMENTS_MAX = 4,

@@ -1,6 +1,9 @@
 // The two queues between the app and its worker thread. See worker.h.
+#include "base/text.h"
+#include "base/thread.h"
 #include "desktop/window.h"
 #include "worker.h"
+#include <string.h>
 
 // The list grows inside an arena. That wastes the smaller versions, which together are never larger
 // than the current one.

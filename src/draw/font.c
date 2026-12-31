@@ -1,5 +1,7 @@
 #include "font.h"
+#include "base/text.h"
 #include <math.h>
+#include <string.h>
 
 #define MAX_COMPONENTS 128 // in one composite glyph, nested ones included
 #define MAX_POINTS 20000

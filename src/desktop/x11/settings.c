@@ -1,7 +1,11 @@
 // The desktop's scale, cursor theme and light or dark look, from the XSETTINGS manager and the X
 // resource database.
+#include "base/number.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include "desktop/desktop_linux.h"
 #include <stdlib.h>
+#include <string.h>
 
 void x_settings_watch(void) {
     X11 *x = &desktop.x;

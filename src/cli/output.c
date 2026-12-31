@@ -1,4 +1,8 @@
-#include "base/folders.h"
+#include "base/console.h"
+#include "base/json.h"
+#include "base/number.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include "commands.h"
 
 void print_json(Arena *a, const Json *j) {

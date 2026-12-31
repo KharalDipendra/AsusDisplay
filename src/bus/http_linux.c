@@ -1,11 +1,18 @@
 // curl does the transfer. Its output comes through a pipe; the request body and its error messages
 // travel in memory files, so neither side can block the other.
 #include "http_parts.h"
+#include "base/buf.h"
+#include "base/error.h"
+#include "base/fd.h"
+#include "base/str_list.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>

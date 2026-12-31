@@ -1,10 +1,16 @@
 // The monitor driver on stand-in monitors: a table of values for each, and a log of what was read
 // and written.
 #include "monitor/monitor.h"
-#include "base/folders.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include "saved/profiles.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <windows.h>

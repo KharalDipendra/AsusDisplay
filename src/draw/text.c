@@ -1,8 +1,12 @@
 #include "text.h"
 #include "font.h"
 #include "path.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 // ---- which fonts
 

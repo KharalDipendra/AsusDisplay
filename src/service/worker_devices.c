@@ -1,5 +1,10 @@
 // The worker's half of everything that is not a monitor setting: light bar, dial, factory report,
 // ICC, operating system, updates.
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/str_list.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "system/icc.h"
 #include "worker.h"
 

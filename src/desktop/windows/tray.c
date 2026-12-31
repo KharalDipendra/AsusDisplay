@@ -1,6 +1,8 @@
 // The icon in the notification area with its menu, and notifications. Notifications hang on an icon
 // there, so without a tray icon one is added for as long as the notification lasts.
 #include "windows_desktop.h"
+#include "base/buf.h"
+#include "base/utf16.h"
 #include <shellapi.h>
 
 enum { WM_TRAY = WM_APP + 100, ICON_ID = 1 };

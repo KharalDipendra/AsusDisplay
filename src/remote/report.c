@@ -1,5 +1,9 @@
 #include "report.h"
+#include "base/buf.h"
+#include "base/error.h"
+#include "base/text.h"
 #include <stdio.h>
+#include <string.h>
 
 // Text from the monitor may not break the Markdown table it is put into.
 static void put_escaped(Buf *b, const char *s) {

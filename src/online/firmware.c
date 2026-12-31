@@ -1,6 +1,11 @@
 #include "firmware.h"
+#include "base/buf.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "bus/http.h"
 #include <stdatomic.h>
+#include <string.h>
 
 // ASUS publishes no list of versions. The file names follow a pattern, so the only way to find out
 // is to ask for the next ones.

@@ -1,5 +1,8 @@
 #include "ddc_parts.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <stdlib.h>
+#include <string.h>
 
 int bus_number(const char *name) {
     if (!str_starts(name, "i2c-")) return NO_BUS;

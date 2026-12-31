@@ -1,4 +1,5 @@
 #include "path.h"
+#include "base/text.h"
 #include <math.h>
 
 #define FLATNESS 0.03f // pixels a straight piece may stray from the curve

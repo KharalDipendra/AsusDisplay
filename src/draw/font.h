@@ -2,7 +2,8 @@
 // widths and kerning. Font files may be damaged. Every read is checked against the file's length
 // and gives 0 outside, and all loops are bounded.
 #pragma once
-#include "base/base.h"
+#include "base/error.h"
+#include "base/str_list.h"
 
 typedef struct {
     const u8 *ptr;

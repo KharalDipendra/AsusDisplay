@@ -1,6 +1,6 @@
 // What travels between the computer and the monitor: VCP values, DDC/CI packets and EDID.
 #pragma once
-#include "base/base.h"
+#include "base/types.h"
 
 typedef struct {
     u16 current, max;

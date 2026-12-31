@@ -1,5 +1,9 @@
 #include "dial.h"
+#include "base/clock.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <stdio.h>
+#include <string.h>
 
 // ---- modes
 

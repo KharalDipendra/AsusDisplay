@@ -1,3 +1,4 @@
+#include "base/types.h"
 #include "service/worker.h"
 #include <windows.h>
 

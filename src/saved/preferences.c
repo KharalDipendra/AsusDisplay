@@ -1,6 +1,7 @@
 #include "preferences.h"
+#include "base/config.h"
 #include "base/fields.h"
-#include "base/folders.h"
+#include "base/text.h"
 
 static const char FILE_NAME[] = "settings.json";
 

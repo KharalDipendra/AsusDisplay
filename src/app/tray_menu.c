@@ -1,5 +1,7 @@
+#include "base/text.h"
 #include "desktop/tray.h"
 #include "desktop/window.h"
+#include <string.h>
 
 enum { ICON_SIZE = 64 };
 

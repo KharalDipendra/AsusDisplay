@@ -1,5 +1,6 @@
 // Does what the command-line tool asks for, with the monitors the app has open already.
 #include "base/fields.h"
+#include "base/text.h"
 #include "worker.h"
 
 static const char *const CLI_COMMANDS[] = {

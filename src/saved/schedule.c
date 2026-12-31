@@ -1,6 +1,8 @@
 #include "schedule.h"
+#include "base/config.h"
 #include "base/fields.h"
-#include "base/folders.h"
+#include "base/text.h"
+#include <string.h>
 
 static const char FILE_NAME[] = "schedule.json";
 

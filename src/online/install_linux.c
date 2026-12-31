@@ -1,4 +1,10 @@
-#include "base/folders.h"
+#include "base/buf.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include "install.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -6,6 +12,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>

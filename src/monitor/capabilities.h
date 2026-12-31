@@ -1,6 +1,7 @@
 // The capabilities string a monitor advertises: which VCP codes it has and which values each
 // accepts.
 #pragma once
+#include "base/arena.h"
 #include "bus/protocol.h"
 
 typedef struct {

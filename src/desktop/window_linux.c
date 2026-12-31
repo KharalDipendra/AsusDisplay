@@ -1,6 +1,8 @@
 // The window for the app: every call goes to Wayland or to X11, whichever the program found when it
 // started.
 #include "desktop_linux.h"
+#include "base/error.h"
+#include "base/text.h"
 
 struct Window the_window;
 

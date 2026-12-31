@@ -1,7 +1,11 @@
 // What happens by itself: rules for apps, the schedule, dimming when nobody is there, rotation,
 // light bar and battery care.
 #include "worker.h"
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/text.h"
 #include <stdio.h>
+#include <string.h>
 
 // ---- what needs watching
 

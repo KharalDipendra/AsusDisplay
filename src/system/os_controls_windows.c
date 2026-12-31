@@ -1,6 +1,9 @@
 #include "os_controls.h"
 #include "win_display.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include <shellapi.h>
+#include <string.h>
 
 // ---- HDR
 

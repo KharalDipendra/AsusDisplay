@@ -1,5 +1,6 @@
 // What appsync.c needs from each system: appsync_linux.c and appsync_windows.c.
 #pragma once
+#include "base/str_list.h"
 #include "saved/program_rules.h"
 
 // Distinct names in the order they were added. Zero-initialise with an arena: NameSet s = {.names =

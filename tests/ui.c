@@ -1,9 +1,12 @@
 // What the widgets do when they are clicked, dragged and typed into. Events are made here and the
 // picture goes to plain memory.
+#include "base/error.h"
+#include "base/text.h"
 #include "desktop/desktop.h"
 #include "ui/core.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { WIDTH = 900, HEIGHT = 600 };
 static u32 pixels[WIDTH * HEIGHT];

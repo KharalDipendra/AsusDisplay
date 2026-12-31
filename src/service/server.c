@@ -6,9 +6,16 @@
 //   AUTH token SHOW [m=1] [p=page]  brings the window to the front, answered with OK
 //   AUTH token CLI {"cmd": ...}     passed to the worker, answered with one line of JSON
 // Anything else gets no answer.
-#include "base/folders.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/json.h"
+#include "base/number.h"
+#include "base/str_list.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "remote/connection.h"
 #include "worker.h"
+#include <string.h>
 
 enum { LINE_LIMIT_MS = 500, REPLY_LIMIT_MS = 8000, LONG_REPLY_LIMIT_MS = 20000 };
 // The server may be busy with a command of the tool. Giving up on it early would start a second app

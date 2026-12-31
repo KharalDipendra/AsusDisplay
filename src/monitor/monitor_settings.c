@@ -1,6 +1,10 @@
 // One setting: turning the monitor's raw number into something to show, and what was typed into the
 // number to send.
 #include "monitor_parts.h"
+#include "base/buf.h"
+#include "base/error.h"
+#include "base/number.h"
+#include "base/text.h"
 #include <stdio.h>
 
 static bool one_of(const char *key, const char *const *list, size_t count) {

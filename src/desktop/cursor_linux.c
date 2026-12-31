@@ -1,7 +1,12 @@
 // Mouse pointers from the user's cursor theme. Theme files come from the user's folders, so every
 // offset in them is checked.
 #include "desktop_linux.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/number.h"
+#include "base/text.h"
 #include <stdlib.h>
+#include <string.h>
 
 // Names to look for, the current ones first.
 static const struct {

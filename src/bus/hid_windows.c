@@ -1,6 +1,8 @@
 // The file handle is overlapped, because a plain ReadFile on a HID device waits for ever. Every
 // transfer finishes or is cancelled before the function returns, so one event per device is enough.
 #include "hid.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include <windows.h>
 #include <hidsdi.h>
 #include <setupapi.h>

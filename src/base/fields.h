@@ -14,22 +14,30 @@ typedef struct {
     const Json *object;
     bool ok;
 } Fields;
-Fields fields_of(const Json *j); // ok is false unless `j` is an object
 
-// Required.
+// `ok` is false from the start unless `j` is an object.
+Fields fields_of(const Json *j);
+
+// ---- must be there
+
 bool field_bool(Fields *f, const char *key);
 i64 field_int(Fields *f, const char *key, i64 min, i64 max);
 const char *field_str(Fields *f, const char *key);
-int field_choice(Fields *f, const char *key, const char *const *names,
-                 size_t count); // index of the name
 const Json *field_list(Fields *f, const char *key);
+// One of a few words. Returns its index in `names`.
+int field_choice(Fields *f, const char *key, const char *const *names, size_t count);
 
-// May be missing, but must be right when present.
+// ---- may be missing, but must be right when present
+
 bool field_bool_or(Fields *f, const char *key, bool fallback);
 i64 field_int_or(Fields *f, const char *key, i64 min, i64 max, i64 fallback);
-const Json *field_list_or_none(Fields *f, const char *key); // NULL when missing
+// NULL when missing.
+const Json *field_list_or_none(Fields *f, const char *key);
 
-// May be missing or null.
-const char *field_optional_str(Fields *f, const char *key); // NULL when not set
-i32 field_optional_u16(Fields *f, const char *key);         // -1 when not set
-Json *json_optional_u16(Arena *a, i32 value);               // and back: null for -1
+// ---- may be missing or null
+
+// NULL when not set.
+const char *field_optional_str(Fields *f, const char *key);
+// A number of 16 bits, or -1 when not set; and the way back, with null for -1.
+i32 field_optional_u16(Fields *f, const char *key);
+Json *json_optional_u16(Arena *a, i32 value);

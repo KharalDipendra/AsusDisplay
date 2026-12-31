@@ -2,8 +2,10 @@
 // may answer to, so a quick click is never lost and always meets the picture that the person saw.
 // Moves that change nothing do not cost a frame.
 #include "core.h"
+#include "base/text.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_HITS 1024
 #define MAX_SCROLL_AREAS 32

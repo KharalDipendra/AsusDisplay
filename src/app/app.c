@@ -1,6 +1,9 @@
 // The running app: start and end, what the worker reports, and everything that ends by itself after
 // a while.
 #include "app_parts.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/text.h"
 #include "desktop/window.h"
 
 // ---- talking to the worker and to the person

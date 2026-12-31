@@ -1,5 +1,6 @@
 // Mouse pointers for the X server: from the user's cursor theme, or the server's built-in cursor
 // font when the theme lacks one.
+#include "base/arena.h"
 #include "desktop/desktop_linux.h"
 
 // ---- X cursors

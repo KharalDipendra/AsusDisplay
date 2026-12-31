@@ -2,6 +2,8 @@
 // monitor_settings.c (one setting), monitor_batch.c.
 #pragma once
 #include "monitor.h"
+#include "base/error.h"
+#include "base/text.h"
 
 bool monitor_known(const Monitor *m,
                    u8 code); // has this code been read or written since the last mode change?

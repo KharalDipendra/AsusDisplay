@@ -1,11 +1,15 @@
 // The X11 protocol: finding and opening the display, sending requests, telling replies, errors and
 // events apart. Everything the server sends is checked for length before it is read.
 #include "x11.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <errno.h>
 #include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>

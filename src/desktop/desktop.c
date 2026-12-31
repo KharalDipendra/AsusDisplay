@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "base/text.h"
 #include <stdio.h>
 
 // ---- the queue

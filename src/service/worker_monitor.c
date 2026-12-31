@@ -1,5 +1,8 @@
 // The worker's half of a monitor: finding it and reading its settings.
 #include "worker_parts.h"
+#include "base/error.h"
+#include "base/text.h"
+#include <stdarg.h>
 #include <stdio.h>
 
 bool is_any(const char *s, ...) {

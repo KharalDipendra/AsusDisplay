@@ -1,8 +1,16 @@
 // Reads the command line. Answers, complaints and suggestions are worded like those of version 1.2,
 // so scripts that look at them keep working.
 #include "grammar.h"
+#include "base/buf.h"
+#include "base/console.h"
+#include "base/file.h"
+#include "base/number.h"
+#include "base/text.h"
+#include "base/utf8.h"
+#include "version.h"
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     Arena *a;

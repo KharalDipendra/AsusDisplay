@@ -1,12 +1,18 @@
 // Profiles, schedule, program rules and keyboard shortcuts. The settings files are compared with
 // what version 1.2 wrote.
-#include "base/folders.h"
+#include "base/clock.h"
+#include "base/config.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include "saved/profiles.h"
 #include "saved/program_rules.h"
 #include "saved/schedule.h"
 #include "saved/shortcuts.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <windows.h>

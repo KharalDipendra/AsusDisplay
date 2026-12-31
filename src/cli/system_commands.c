@@ -1,12 +1,17 @@
 // Commands that need no monitor: light bar, dial, colour profiles, saved profiles, the operating
 // system and updates.
 #include "commands.h"
+#include "base/console.h"
+#include "base/json.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include "gadgets/dial.h"
 #include "gadgets/lightbar.h"
 #include "online/update.h"
 #include "saved/profiles.h"
 #include "system/icc.h"
 #include "system/os_controls.h"
+#include <string.h>
 
 // Prints `result` with --json, or else one line of text.
 static void answer(Arena *a, const Args *args, Json *result, const char *text) {

@@ -1,5 +1,7 @@
 // The app's own settings.
 #include "pages.h"
+#include "base/types.h"
+#include "version.h"
 #include <stdlib.h>
 
 bool update_installs_itself(const UpdateInfo *u) {

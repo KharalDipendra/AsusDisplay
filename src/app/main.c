@@ -1,7 +1,14 @@
 // asusdisplay-gui: options, the window and the main loop.
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/error.h"
+#include "base/number.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include "app/pages/pages.h"
 #include "desktop/tray.h"
 #include "service/worker.h"
+#include "version.h"
 #ifdef _WIN32
 #include <windows.h>
 #undef MOD_ALT

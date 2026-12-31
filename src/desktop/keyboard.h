@@ -2,6 +2,7 @@
 // as text, and accents.
 #pragma once
 #include "window.h"
+#include "base/arena.h"
 
 enum {
     STATE_SHIFT = 1,

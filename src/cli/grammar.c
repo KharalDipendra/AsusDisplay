@@ -1,4 +1,7 @@
 #include "grammar.h"
+#include "base/buf.h"
+#include "base/text.h"
+#include <string.h>
 
 // ---- options
 

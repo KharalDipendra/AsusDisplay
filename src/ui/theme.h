@@ -1,6 +1,6 @@
 // Colours, sizes and the two appearance settings: App Theme and Text Rendering.
 #pragma once
-#include "base/base.h"
+#include "base/types.h"
 #include "monitor/catalog.h"
 
 typedef u32 Color; // 0xAARRGGBB, not premultiplied

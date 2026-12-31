@@ -1,8 +1,10 @@
 // Reads a keyboard layout in the text form of the X Keyboard extension, which Wayland compositors
 // send. Only what decides which symbol a key gives is read: the keycodes' names, the types (which
 // modifiers pick which level), the symbols and which modifier each key is.
+#include "base/text.h"
 #include "desktop/wayland/wayland.h"
 #include <stdlib.h>
+#include <string.h>
 
 enum {
     MAX_TYPES = 255,

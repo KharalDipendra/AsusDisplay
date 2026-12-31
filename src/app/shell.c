@@ -1,5 +1,6 @@
 // What surrounds the pages: title bar, navigation, banners, the footer for changes, the toast and
 // the two questions.
+#include "base/types.h"
 #include "app/pages/pages.h"
 
 // ---- title bar

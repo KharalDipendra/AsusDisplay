@@ -1,5 +1,6 @@
 #include "icons.h"
 #include "path.h"
+#include "base/arena.h"
 #include <stdlib.h>
 
 typedef struct {

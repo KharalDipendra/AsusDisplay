@@ -1,5 +1,7 @@
 #include "catalog.h"
+#include "base/text.h"
 #include <stdio.h>
+#include <string.h>
 
 // ---- models
 

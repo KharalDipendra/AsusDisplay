@@ -1,5 +1,9 @@
 // Writing a setting, and reading back what else that changed in the monitor.
 #include "worker_parts.h"
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/number.h"
+#include "base/text.h"
 
 // ---- reading back what a write changed
 

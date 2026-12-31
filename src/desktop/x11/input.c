@@ -1,6 +1,8 @@
 // Keys and the mouse. Smooth scrolling comes from the X Input extension, which reports how far a
 // wheel or touchpad moved; servers without it send a click of button 4 to 7 for each step.
+#include "base/types.h"
 #include "desktop/desktop_linux.h"
+#include <string.h>
 
 static Press last_press;
 Press x_last_press(void) {

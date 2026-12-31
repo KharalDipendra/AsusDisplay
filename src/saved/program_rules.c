@@ -1,8 +1,11 @@
 #include "program_rules.h"
+#include "base/buf.h"
+#include "base/config.h"
 #include "base/fields.h"
-#include "base/folders.h"
+#include "base/text.h"
 #include "system/programs.h"
 #include <stdlib.h>
+#include <string.h>
 
 static const char FILE_NAME[] = "appsync.json";
 enum { DEFAULT_POLL_MS = 2000 };

@@ -58,6 +58,8 @@
 // text_set_language(), text_set_subpixel() and theme_apply() take effect with the next frame; call
 // ui_refresh() after them.
 #pragma once
+#include "base/arena.h"
+#include "base/error.h"
 #include "desktop/window.h"
 #include "draw/icons.h"
 #include "draw/text.h"

@@ -1,6 +1,9 @@
 // Start-up and the loop: one poll() on the display server's socket, the message buses and a wake-up
 // descriptor.
 #include "desktop_linux.h"
+#include "base/clock.h"
+#include "base/error.h"
+#include "base/text.h"
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>

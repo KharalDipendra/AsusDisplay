@@ -2,6 +2,7 @@
 // shortcuts.
 #pragma once
 #include "window.h"
+#include "base/error.h"
 
 typedef struct {
     Event at[256];

@@ -2,6 +2,8 @@
 // update.c decides and verifies; apply_linux.c and apply_windows.c do the work.
 #pragma once
 #include "update.h"
+#include "base/arena.h"
+#include "base/error.h"
 
 char *stage_base(Arena *a, Err *err); // the folder that staging folders go in; made if missing
 bool stage_make(const char *dir, bool *exists, Err *err); // one new folder, private to this user

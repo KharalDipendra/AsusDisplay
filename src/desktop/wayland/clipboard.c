@@ -1,11 +1,15 @@
 // The clipboard under Wayland: whoever copied last is asked to write the text into a pipe. We do
 // both sides.
 #include "wayland.h"
+#include "base/buf.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 

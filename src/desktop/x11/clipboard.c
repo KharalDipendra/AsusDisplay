@@ -1,6 +1,11 @@
 // The clipboard: whoever copied last owns it and hands the text over on request. We do both sides.
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include "desktop/desktop_linux.h"
 #include <stdlib.h>
+#include <string.h>
 
 static char *owned; // our text while we own the clipboard
 

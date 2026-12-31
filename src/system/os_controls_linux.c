@@ -1,8 +1,12 @@
 // Linux has no single interface for these, so each one asks the desktop's own tool: Hyprland, X11,
 // KDE Plasma or GNOME.
-#include "base/folders.h"
+#include "base/number.h"
+#include "base/process.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include "os_controls.h"
 #include <math.h>
+#include <string.h>
 
 static bool command_works(const char *const *argv) {
     Arena t = {0};

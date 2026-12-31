@@ -1,8 +1,16 @@
 #include "update.h"
-#include "base/folders.h"
+#include "base/clock.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/process.h"
+#include "base/random.h"
 #include "base/sha256.h"
+#include "base/text.h"
+#include "base/thread.h"
 #include "bus/http.h"
 #include "install.h"
+#include "version.h"
+#include <string.h>
 
 #define REPOSITORY "KharalDipendra/AsusDisplay"
 static const char LATEST_API[] = "https://api.github.com/repos/" REPOSITORY "/releases/latest";

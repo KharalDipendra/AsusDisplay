@@ -1,6 +1,12 @@
 // DDC/CI through dxva2: Windows frames the messages itself, so only retries, spacing and names are
 // left to do here.
 #include "ddc_parts.h"
+#include "base/clock.h"
+#include "base/console.h"
+#include "base/error.h"
+#include "base/str_list.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include "system/win_display.h"
 #include <highlevelmonitorconfigurationapi.h>
 #include <lowlevelmonitorconfigurationapi.h>

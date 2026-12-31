@@ -1,4 +1,7 @@
 #include "hid.h"
+#include "base/fd.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>

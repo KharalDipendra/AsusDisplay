@@ -1,6 +1,9 @@
 #include "battery_care.h"
+#include "base/config.h"
 #include "base/fields.h"
-#include "base/folders.h"
+#include "base/file.h"
+#include "base/number.h"
+#include "base/text.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif

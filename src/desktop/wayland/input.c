@@ -1,6 +1,9 @@
 // Keys, the mouse and its pointer picture under Wayland.
 #include "wayland.h"
+#include "base/clock.h"
+#include "base/text.h"
 #include <math.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 

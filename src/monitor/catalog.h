@@ -1,6 +1,7 @@
 // Every setting the program knows: its name, its VCP code, its choices, and which monitors it
 // applies to.
 #pragma once
+#include "base/types.h"
 #include "bus/protocol.h"
 
 // Most codes below 0xE0 are those of the VESA MCCS standard. The others are ASUS's own;

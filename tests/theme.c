@@ -1,5 +1,6 @@
 // Colours that can be read, and names that survive being stored.
 #include "ui/theme.h"
+#include "base/text.h"
 #include "app/words.h"
 #include <math.h>
 #include <stdio.h>

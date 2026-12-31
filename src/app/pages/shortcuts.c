@@ -1,5 +1,6 @@
 // Global shortcuts and the on-screen menu keys.
 #include "pages.h"
+#include "base/text.h"
 
 static const char *const keys[] = {
     "Up", "Down", "Left", "Right",  "0",        "1",     "2",   "3",     "4",

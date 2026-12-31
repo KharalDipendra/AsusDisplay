@@ -1,6 +1,8 @@
 // The part of the gamepad remote that is the same everywhere: buttons to menu actions, and the
 // thread. See gamepad.h.
 #include "gamepad.h"
+#include "base/clock.h"
+#include "base/thread.h"
 #include "service/worker.h"
 #include <stdatomic.h>
 

@@ -1,8 +1,14 @@
 #include "color_report.h"
-#include "base/folders.h"
+#include "base/buf.h"
+#include "base/config.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/number.h"
+#include "base/text.h"
 #include "bus/http.h"
 #include <float.h>
 #include <math.h>
+#include <string.h>
 
 const Point SRGB_PRIMARIES[3] = {{0.64, 0.33}, {0.30, 0.60}, {0.15, 0.06}};
 

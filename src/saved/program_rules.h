@@ -1,6 +1,7 @@
 // Switches picture mode or profile when a given program is in use.
 #pragma once
 #include "base/json.h"
+#include "base/str_list.h"
 
 typedef struct {
     const char *id, *name, *process, *profile, *monitor;

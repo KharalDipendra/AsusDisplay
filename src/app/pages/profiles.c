@@ -1,5 +1,7 @@
 // Saved profiles, the day and night schedule, and the picture mode for each app.
 #include "pages.h"
+#include "base/number.h"
+#include "base/text.h"
 
 enum { MOST_APPS_OFFERED = 80 };
 

@@ -1,7 +1,10 @@
 // Hands a command to the running app and prints what it answers.
+#include "base/console.h"
 #include "base/fields.h"
+#include "base/text.h"
 #include "commands.h"
 #include "remote/connection.h"
+#include <string.h>
 
 static Json *request_for(Arena *a, const Args *args) {
     static const char *const names[] = {

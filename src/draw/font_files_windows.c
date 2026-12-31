@@ -1,4 +1,7 @@
 #include "font.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/utf16.h"
 #include <windows.h>
 
 void font_files(Arena *a, StrList *out) {

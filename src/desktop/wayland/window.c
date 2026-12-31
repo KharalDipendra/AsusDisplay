@@ -2,7 +2,9 @@
 // picture; the app draws into memory of its own, and what changed is copied into a buffer that the
 // compositor is not reading at the moment.
 #include "wayland.h"
+#include "base/error.h"
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     WlMemory memory;

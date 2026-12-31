@@ -1,5 +1,6 @@
 // The parts that make up the window: title bar, sidebar, page, footer, messages and dialogs.
 #include "core.h"
+#include "base/text.h"
 
 #define PAGE_WIDTH 860.0f
 #define CLOSE_RED 0xffc42b1cu

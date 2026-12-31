@@ -1,5 +1,10 @@
 #include "http_parts.h"
+#include "base/buf.h"
+#include "base/error.h"
+#include "base/text.h"
+#include "base/utf16.h"
 #include <windows.h>
+#include <string.h>
 #include <winhttp.h>
 
 typedef struct {

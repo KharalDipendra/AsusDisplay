@@ -1,7 +1,9 @@
 #include "draw.h"
 #include "path.h"
+#include "base/arena.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif

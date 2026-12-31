@@ -1,6 +1,10 @@
 #include "font.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <dirent.h>
 #include <fcntl.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>

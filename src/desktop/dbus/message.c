@@ -1,9 +1,15 @@
 // The D-Bus wire protocol: signing in, framing messages, and reading and writing values.
 #include "dbus.h"
+#include "base/buf.h"
+#include "base/clock.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>

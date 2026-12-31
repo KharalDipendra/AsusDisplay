@@ -1,6 +1,11 @@
 // Starts the app at login with an entry in ~/.config/autostart.
+#include "base/buf.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include "service/worker.h"
 #include <errno.h>
+#include <string.h>
 #include <unistd.h>
 
 static const char ENTRY[] = "[Desktop Entry]\n"

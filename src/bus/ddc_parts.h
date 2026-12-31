@@ -2,6 +2,7 @@
 // tests need them.
 #pragma once
 #include "ddc.h"
+#include "base/arena.h"
 
 enum { NO_BUS = -1 };
 

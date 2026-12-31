@@ -1,5 +1,7 @@
 // The settings that Revert goes back to and Compare shows, profiles, and the commands for one
 // monitor.
+#include "base/arena.h"
+#include "base/error.h"
 #include "remote/report.h"
 #include "worker_parts.h"
 #include <stdio.h>

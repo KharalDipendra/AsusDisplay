@@ -1,6 +1,9 @@
 // Keyboard layouts, symbols and accents. No tables are loaded from disk: the layout comes from the
 // display server and the rest is below.
 #include "keyboard.h"
+#include "base/text.h"
+#include "base/utf8.h"
+#include <string.h>
 
 enum {
     SYM_MULTI_KEY = 0xFF20,

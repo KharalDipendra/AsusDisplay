@@ -6,6 +6,8 @@
 //   to read its keyboard layouts bus, tray, portal, keyboard, cursor for both
 #pragma once
 #include "desktop.h"
+#include "base/arena.h"
+#include "base/error.h"
 #include "desktop/dbus/dbus.h"
 #include "desktop/x11/x11.h"
 #include "keyboard.h"

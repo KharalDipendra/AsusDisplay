@@ -1,6 +1,8 @@
 // One monitor: reads and writes settings by name, remembers what it last saw, and knows the quirks
 // of ASUS hardware.
 #pragma once
+#include "base/arena.h"
+#include "base/error.h"
 #include "bus/ddc.h"
 #include "capabilities.h"
 #include "catalog.h"

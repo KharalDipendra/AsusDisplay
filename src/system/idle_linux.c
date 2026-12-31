@@ -1,6 +1,10 @@
 // How long nobody has touched the keyboard or the mouse. There is no common way to ask on Linux, so
 // the first one that answers is used from then on: xprintidle on X11, the screen saver service
 // (KDE), GNOME's idle monitor, or the login manager.
+#include "base/clock.h"
+#include "base/number.h"
+#include "base/process.h"
+#include "base/text.h"
 #include "desktop/dbus/dbus.h"
 #include "service/worker.h"
 

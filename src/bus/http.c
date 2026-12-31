@@ -1,4 +1,8 @@
 #include "http_parts.h"
+#include "base/file.h"
+#include "base/text.h"
+#include "base/utf8.h"
+#include <string.h>
 
 // ---- addresses
 

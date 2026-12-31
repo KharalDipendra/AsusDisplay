@@ -4,8 +4,12 @@
 // corners, snapping and animations, but the app's picture reaches up over the title bar. The
 // invisible borders at the other three sides stay the system's.
 #include "windows_desktop.h"
+#include "base/error.h"
+#include "base/thread.h"
+#include "base/utf16.h"
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <string.h>
 
 enum { WM_BEGIN_DRAG = WM_APP + 1, WM_CHANGE_CURSOR }; // from the main thread
 

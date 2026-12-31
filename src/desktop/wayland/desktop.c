@@ -1,5 +1,7 @@
 // Finds out what the Wayland compositor offers and hands every event to the file that it concerns.
 #include "wayland.h"
+#include "base/error.h"
+#include "base/text.h"
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>

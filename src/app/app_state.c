@@ -1,7 +1,11 @@
 // Reading the state: settings against their baseline, the footer, which pages exist, and names to
 // show.
 #include "app_parts.h"
+#include "base/clock.h"
+#include "base/str_list.h"
+#include "base/text.h"
 #include <stdio.h>
+#include <string.h>
 
 enum { BADGE_DELAY_MS = 120, LINGER_MS = 2500 };
 

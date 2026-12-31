@@ -1,6 +1,6 @@
 // USB HID devices: hidraw on Linux, SetupAPI and overlapped reads on Windows.
 #pragma once
-#include "base/base.h"
+#include "base/error.h"
 
 typedef struct {
     u16 page, usage;

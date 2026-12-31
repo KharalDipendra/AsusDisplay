@@ -1,5 +1,6 @@
 // Shared by the app_*.c files.
 #pragma once
+#include "base/types.h"
 #include "service/worker.h"
 
 // ---- app.c

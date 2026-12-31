@@ -1,5 +1,6 @@
 // The 13 pages: their names, when they are shown, and which setting goes where.
 #include "app.h"
+#include "base/text.h"
 
 typedef struct {
     const char *name, *other_names[3];

@@ -1,7 +1,7 @@
 // Turns outlines into anti-aliased masks. Every pixel gets the exact share of its area that the
 // shape covers.
 #pragma once
-#include "base/base.h"
+#include "base/arena.h"
 
 typedef enum { FILL_NONZERO, FILL_EVENODD } FillRule;
 

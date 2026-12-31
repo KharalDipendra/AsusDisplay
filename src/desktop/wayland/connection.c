@@ -1,10 +1,14 @@
 // The Wayland wire protocol: messages of 32-bit words, with descriptors alongside.
 #include "wayland.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>

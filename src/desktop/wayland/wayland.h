@@ -7,6 +7,7 @@
 //            wl_begin(toplevel, TOPLEVEL_SET_TITLE); wl_put_text("x"); wl_end();
 // Reading:   for (WlEvent e; wl_next(&e);) { u32 serial = wl_u32(&e); int x = wl_i32(&e); ... }
 #pragma once
+#include "base/error.h"
 #include "desktop/desktop_linux.h"
 
 // What an object of ours is, to find out whom an event concerns.

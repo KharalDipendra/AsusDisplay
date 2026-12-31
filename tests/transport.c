@@ -1,8 +1,14 @@
 // The parts of the transports that need no hardware: which buses to try, HID matching, addresses
 // and headers.
+#include "base/buf.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/text.h"
 #include "bus/ddc_parts.h"
 #include "bus/hid.h"
 #include "bus/http.h"
+#include <string.h>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <stdlib.h>

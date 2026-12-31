@@ -3,6 +3,8 @@
 // between.
 #pragma once
 #include "protocol.h"
+#include "base/arena.h"
+#include "base/error.h"
 
 typedef struct {
     int bus;                 // Linux: only this I2C bus; -1 looks at every connector

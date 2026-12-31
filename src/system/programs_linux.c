@@ -1,9 +1,16 @@
 // Linux half of appsync.h: /proc, the window manager and .desktop files.
-#include "base/folders.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/json.h"
+#include "base/number.h"
+#include "base/process.h"
+#include "base/text.h"
+#include "base/utf8.h"
 #include "programs.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 // ---- running programs

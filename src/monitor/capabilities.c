@@ -1,8 +1,11 @@
 #include "capabilities.h"
-#include "base/folders.h"
+#include "base/config.h"
+#include "base/file.h"
 #include "base/json.h"
+#include "base/text.h"
 #include "catalog.h"
 #include <stdio.h>
+#include <string.h>
 
 // ---- parser
 

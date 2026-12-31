@@ -1,5 +1,6 @@
 // What each global shortcut does to a monitor.
 #include "worker.h"
+#include "base/text.h"
 #include <stdio.h>
 
 // Shortcuts that only move a value up or down.

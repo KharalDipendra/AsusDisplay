@@ -1,5 +1,7 @@
 // The names of keyboard symbols, as the text form of a keyboard layout uses them.
+#include "base/text.h"
 #include "desktop/wayland/wayland.h"
+#include <string.h>
 
 enum { UNICODE = 0x01000000 }; // added to the code of characters that came late
 

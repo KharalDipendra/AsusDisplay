@@ -5,6 +5,8 @@
 // meanwhile. That thread turns messages into events for the queue; the functions of window.h run on
 // the main thread and use run_on_window_thread() for what only the owner of a window may do.
 #pragma once
+#include "base/arena.h"
+#include "base/error.h"
 #include "desktop/desktop.h"
 #include <windows.h>
 #include <windowsx.h>

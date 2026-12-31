@@ -1,8 +1,13 @@
 // Updates: which version is newer, which file fits this installation, and that nothing unverified
 // is ever installed.
 #include "online/update.h"
-#include "base/folders.h"
+#include "base/console.h"
+#include "base/environment.h"
+#include "base/file.h"
+#include "base/json.h"
+#include "base/process.h"
 #include "base/sha256.h"
+#include "base/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32

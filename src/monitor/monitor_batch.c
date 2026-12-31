@@ -1,6 +1,8 @@
 // Several settings at once: applying a profile, undo, and the snapshots that undo and compare are
 // made of.
 #include "monitor_parts.h"
+#include "base/error.h"
+#include "base/text.h"
 
 // ---- applying
 
