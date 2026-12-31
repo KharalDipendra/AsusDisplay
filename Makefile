@@ -112,7 +112,8 @@ tests: $(TEST_BIN)
 check: tests $(PROGRAMS)
 	python3 tests/repo_hygiene.py $(RUN) $(BUILD)/asusdisplay$(EXE)
 	python3 tools/check_parts.py $(BUILD)
-	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $(RUN) $$t; done
+	@failed=; for t in $(TEST_BIN); do echo "== $$t"; $(RUN) $$t || failed="$$failed $$t"; done; \
+	if [ -n "$$failed" ]; then echo "failed:$$failed"; exit 1; fi
 
 # The layout of the code is .clang-format's business, so nobody has to discuss it.
 SOURCES := $(shell git ls-files 'src/*.c' 'src/*.h' 'tests/*.[ch]' 2>/dev/null)

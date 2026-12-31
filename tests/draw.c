@@ -288,8 +288,10 @@ static void test_wide_search(TextEngine *engine) {
     bytes += (size_t)utf8_put(text + bytes, 0x10fffd); // not a character
     text[bytes] = 0;
 
+    // Earlier text may already have started a search, which depends on the fonts of the computer.
+    size_t reached = fonts->search.next;
     text_shape(engine, text, WEIGHT_REGULAR, 16);
-    CHECK_CASE(fonts->search.next == 0, "nothing is searched while a line is made");
+    CHECK_CASE(fonts->search.next == reached, "nothing is searched while a line is made");
     int frames = 0;
     for (; text_end_frame(engine) && frames < 100000; frames++)
         text_shape(engine, text, WEIGHT_REGULAR, 16);
