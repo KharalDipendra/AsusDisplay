@@ -1,125 +1,130 @@
-// The local server. The command-line tool sends its work here while the app runs, and a second
-// start of the app asks to be shown.
-//
-// One thread, one caller at a time. A caller sends one line:
-//   AUTH token PING                 answered with OK
-//   AUTH token SHOW [m=1] [p=page]  brings the window to the front, answered with OK
-//   AUTH token CLI {"cmd": ...}     passed to the worker, answered with one line of JSON
-// Anything else gets no answer.
+// See server.h.
+#include "server.h"
 #include "base/buf.h"
 #include "base/clock.h"
-#include "base/json.h"
 #include "base/number.h"
 #include "base/str_list.h"
 #include "base/text.h"
 #include "base/thread.h"
 #include "remote/connection.h"
-#include "worker.h"
 #include <string.h>
 
-enum { LINE_LIMIT_MS = 500, REPLY_LIMIT_MS = 8000, LONG_REPLY_LIMIT_MS = 20000 };
-// The server may be busy with a command of the tool. Giving up on it early would start a second app
-// on the same monitors.
-enum { SECOND_START_LIMIT_MS = LONG_REPLY_LIMIT_MS + 1000 };
+// ---- questions of the tool
 
-// ---- work for the worker
-
-// Both threads know the call. Whoever is done with it last releases it.
-struct DaemonCall {
+// Known to two threads. The last one that is done with it releases it.
+struct Call {
+    // The call itself lives in it too.
     Arena arena;
-    CliRequest request;
-    const Json *reply;
-    bool answered, abandoned;
+    Query query;
+    // One line of JSON, or NULL.
+    const char *answer;
+    bool is_answered;
+    // Nobody waits for the answer any more.
+    bool is_abandoned;
 };
 
+// One for the program, like the file that tells others where to reach it.
 static struct {
     Mutex lock;
-    Cond changed; // a call was answered, or the server has to end
-    bool stopping, running;
+    // A call was answered, or the thread has to end.
+    Cond changed;
+    bool is_running, is_stopping;
     Thread thread;
     Socket listener;
     u16 port;
-    char token[33];
+    char token[TOKEN_TEXT];
 } server = {.lock = MUTEX_INIT, .changed = COND_INIT};
 
-const CliRequest *daemon_call_request(const DaemonCall *c) {
-    return &c->request;
-}
-Arena *daemon_call_arena(DaemonCall *c) {
-    return &c->arena;
-}
-
-static void release_call(DaemonCall *c) {
-    Arena arena = c->arena; // the call itself lives in it
+static void release_call(Call *call) {
+    Arena arena = call->arena;
     arena_release(&arena);
 }
 
-void daemon_call_answer(DaemonCall *c, const Json *reply) {
+const Query *call_query(const Call *call) {
+    return &call->query;
+}
+
+bool call_is_abandoned(const Call *call) {
     mutex_lock(&server.lock);
-    bool abandoned = c->abandoned;
-    c->reply = reply;
-    c->answered = true;
+    bool is_abandoned = call->is_abandoned;
+    mutex_unlock(&server.lock);
+    return is_abandoned;
+}
+
+void call_answer(Call *call, const Json *answer) {
+    if (answer) call->answer = json_text(&call->arena, answer, false);
+    mutex_lock(&server.lock);
+    bool is_abandoned = call->is_abandoned;
+    call->is_answered = true;
     cond_signal(&server.changed);
     mutex_unlock(&server.lock);
-    if (abandoned) release_call(c);
+    if (is_abandoned) release_call(call);
 }
 
-static DaemonCall *new_call(void) {
-    Arena arena = {0};
-    DaemonCall *c = NEW(&arena, DaemonCall);
-    c->arena = arena;
-    return c;
-}
-
-static bool wait_for_answer(DaemonCall *c, u32 limit_ms) {
+// False when there is none in time. The call then belongs to whoever answers it.
+static bool wait_for_answer(Call *call, u32 limit_ms) {
     u64 now = now_ms(), deadline = now + limit_ms;
     mutex_lock(&server.lock);
-    for (; !c->answered && !server.stopping && now < deadline; now = now_ms()) {
+    while (!call->is_answered && !server.is_stopping && now < deadline) {
         cond_wait(&server.changed, &server.lock, (u32)(deadline - now));
+        now = now_ms();
     }
-    bool answered = c->answered;
-    c->abandoned = !answered;
+    bool is_answered = call->is_answered;
+    call->is_abandoned = !is_answered;
     mutex_unlock(&server.lock);
-    return answered;
+    return is_answered;
 }
 
-static void send_reply(Socket s, const Json *reply) {
+static void send_line(Socket s, const char *text) {
     Arena t = {0};
-    char *line = str_fmt(&t, "%s\n", json_text(&t, reply, false));
+    const char *line = str_fmt(&t, "%s\n", text);
     socket_write(s, line, strlen(line));
     arena_release(&t);
 }
-static void send_error(Socket s, const char *text) {
+static void send_error(Socket s, const char *message) {
     Arena t = {0};
-    send_reply(s, cli_error(&t, text));
+    send_line(s, json_text(&t, answer_error_json(&t, message), false));
     arena_release(&t);
 }
 
-static bool takes_long(const CliRequest *r) {
-    return r->kind == CLI_STATUS || r->kind == CLI_APPLY_PROFILE;
+// NULL, with the reason, when it is no question of the tool.
+static Call *new_call(const char *text, Err *err) {
+    Arena arena = {0};
+    Call *call = NEW(&arena, Call);
+    Json *json = json_parse(&arena, text, err);
+    if (!json || !query_from_json(json, &call->query, err)) {
+        arena_release(&arena);
+        fail_context(err, "invalid CLI request");
+        return NULL;
+    }
+    call->arena = arena;
+    return call;
 }
 
-static void answer_cli(Socket s, const char *text) {
-    DaemonCall *c = new_call();
+static void answer_question(Socket s, const char *text) {
+    static const char NO_ANSWER[] = "daemon timed out";
     Err err;
-    Json *json = json_parse(&c->arena, text, &err);
-    if (!json || !cli_request_parse(json, &c->request, &err)) {
-        fail_context(&err, "invalid CLI request");
+    Call *call = new_call(text, &err);
+    if (!call) {
         send_error(s, err.msg);
-        release_call(c);
         return;
     }
-    u32 limit = takes_long(&c->request) ? LONG_REPLY_LIMIT_MS : REPLY_LIMIT_MS;
-    commands_push((Command){.kind = CMD_CLI, .call = c});
-    if (!wait_for_answer(c, limit)) {
-        send_error(s, "daemon timed out");
+    // The caller may have given up while others were served.
+    if (socket_was_left(s)) {
+        release_call(call);
         return;
     }
-    if (c->reply)
-        send_reply(s, c->reply);
+    u32 limit_ms = query_time_limit_ms(call->query.kind);
+    bool was_sent = request_send((Request){.kind = REQUEST_CALL, .call = call});
+    if (was_sent && !wait_for_answer(call, limit_ms)) {
+        send_error(s, NO_ANSWER);
+        return;
+    }
+    if (call->answer)
+        send_line(s, call->answer);
     else
-        send_error(s, "daemon timed out");
-    release_call(c);
+        send_error(s, NO_ANSWER);
+    release_call(call);
 }
 
 // ---- a second start of the app
@@ -131,10 +136,8 @@ static bool parse_index(const char *text, int *out) {
     return true;
 }
 
-// "SHOW", "SHOW 2" or "SHOW m=2 p=profiles".
-static bool parse_show(Arena *a, const char *command, int *monitor, const char **page) {
-    bool any = false;
-    *monitor = -1;
+bool show_command_parse(Arena *a, const char *command, MonitorHandle *monitor, const char **page) {
+    *monitor = NO_MONITOR;
     *page = NULL;
     if (str_eq(command, "SHOW")) return true;
     if (!str_starts(command, "SHOW ")) return false;
@@ -143,12 +146,13 @@ static bool parse_show(Arena *a, const char *command, int *monitor, const char *
     for (char *c = rest; *c; c++)
         if (is_space((u8)*c)) *c = ' ';
     StrList words = str_split(a, rest, ' ');
+    bool any = false;
     for (size_t i = 0; i < words.len; i++) {
         const char *word = words.at[i];
         if (!*word) continue;
         if (str_starts(word, "p="))
-            *page = word + 2;
-        else if (!str_starts(word, "m=") || !parse_index(word + 2, monitor))
+            *page = word + strlen("p=");
+        else if (!str_starts(word, "m=") || !parse_index(word + strlen("m="), monitor))
             return false;
         any = true;
     }
@@ -156,24 +160,27 @@ static bool parse_show(Arena *a, const char *command, int *monitor, const char *
 }
 
 static void answer_show(Socket s, const char *command) {
-    WorkerEvent e = {.kind = WE_SHOW};
-    if (!parse_show(&e.arena, command, &e.number, &e.text)) {
+    Event e = {.kind = EVENT_SHOW};
+    if (!show_command_parse(&e.arena, command, &e.show.monitor, &e.show.page)) {
         arena_release(&e.arena);
         return;
     }
-    socket_write(s, "OK\n", 3);
-    events_push(e);
+    send_line(s, "OK");
+    event_send(e);
 }
 
-bool daemon_activate_existing(int monitor, const char *page, bool show) {
+bool server_show_running(int monitor, const char *page, bool show) {
+    // The running app may be busy with a question of the tool. Giving up on it early would start a
+    // second one on the same monitors.
+    u32 limit_ms = query_time_limit_ms(QUERY_STATUS) + IPC_MARGIN_MS;
     Arena t = {0};
     Buf line = {.arena = &t};
-    char *name = page ? str_trim(&t, page) : NULL;
+    const char *name = page ? str_trim(&t, page) : NULL;
     buf_puts(&line, show ? "SHOW" : "PING");
     if (show && monitor >= 0) buf_fmt(&line, " m=%d", monitor);
     if (show && !str_empty(name)) buf_fmt(&line, " p=%s", name);
-    char *reply = ipc_send_line(&t, buf_str(&line), SECOND_START_LIMIT_MS);
-    bool is_running = reply && str_starts(reply, "OK");
+    const char *answer = ipc_send_line(&t, buf_str(&line), limit_ms);
+    bool is_running = answer && str_starts(answer, "OK");
     arena_release(&t);
     return is_running;
 }
@@ -181,15 +188,16 @@ bool daemon_activate_existing(int monitor, const char *page, bool show) {
 // ---- the thread
 
 static void serve(Socket s) {
+    enum { LINE_LIMIT_MS = 500 };
     Arena t = {0};
-    char *line = socket_read_line(&t, s, LINE_LIMIT_MS);
+    const char *line = socket_read_line(&t, s, IPC_MAX_QUESTION, LINE_LIMIT_MS);
     const char *command = line ? auth_strip(line, server.token) : NULL;
     if (!command) {
-        // No answer: neither for a stranger nor for a silent caller.
+        // Neither strangers nor those who say nothing get an answer.
     } else if (str_starts(command, "CLI ")) {
-        answer_cli(s, command + strlen("CLI "));
+        answer_question(s, command + strlen("CLI "));
     } else if (str_eq(command, "PING")) {
-        socket_write(s, "OK\n", 3);
+        send_line(s, "OK");
     } else {
         answer_show(s, command);
     }
@@ -198,12 +206,12 @@ static void serve(Socket s) {
 
 static bool is_stopping(void) {
     mutex_lock(&server.lock);
-    bool stopping = server.stopping;
+    bool stopping = server.is_stopping;
     mutex_unlock(&server.lock);
     return stopping;
 }
 
-static void server_loop(void *unused) {
+static void serve_callers(void *unused) {
     (void)unused;
     while (!is_stopping()) {
         Socket s = ipc_accept(server.listener);
@@ -213,14 +221,14 @@ static void server_loop(void *unused) {
     }
 }
 
-void daemon_start(void) {
-    if (server.running || !token_make(server.token)) return;
+void server_start(void) {
+    if (server.is_running || !token_make(server.token)) return;
     server.listener = ipc_listen(&server.port);
     if (server.listener == NO_SOCKET) return;
-    server.stopping = false;
-    server.running = endpoint_write(server.port, server.token, NULL)
-                     && thread_start(&server.thread, server_loop, NULL);
-    if (!server.running) socket_close(server.listener);
+    server.is_stopping = false;
+    server.is_running = endpoint_write(server.port, server.token, NULL)
+                        && thread_start(&server.thread, serve_callers, NULL);
+    if (!server.is_running) socket_close(server.listener);
 }
 
 // The thread waits for a caller, so the way to wake it is to be one.
@@ -230,15 +238,15 @@ static void call_own_server(void) {
     if (s != NO_SOCKET) socket_close(s);
 }
 
-void daemon_stop(void) {
-    if (!server.running) return;
+void server_stop(void) {
+    if (!server.is_running) return;
     mutex_lock(&server.lock);
-    server.stopping = true;
+    server.is_stopping = true;
     cond_signal(&server.changed);
     mutex_unlock(&server.lock);
     call_own_server();
     thread_join(server.thread);
     socket_close(server.listener);
     endpoint_remove();
-    server.running = false;
+    server.is_running = false;
 }
