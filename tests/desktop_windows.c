@@ -110,15 +110,6 @@ static void test_mouse(void) {
     CHECK(after(WM_MOUSELEAVE, 0, 0, EV_MOUSE_LEAVE).kind == EV_MOUSE_LEAVE);
 }
 
-// Holds or releases Shift for the window's thread.
-static void hold_shift(bool held) {
-    DWORD other = GetWindowThreadProcessId(hwnd, NULL);
-    BYTE keys[256] = {[VK_SHIFT] = held ? 0x80 : 0};
-    CHECK(AttachThreadInput(GetCurrentThreadId(), other, TRUE));
-    CHECK(SetKeyboardState(keys));
-    AttachThreadInput(GetCurrentThreadId(), other, FALSE);
-}
-
 static void test_wheel(void) {
     DesktopEvent e = after(WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), on_screen(70, 80), EV_WHEEL);
     CHECK(e.wheel.dy > 0 && e.wheel.dx == 0);
@@ -127,9 +118,7 @@ static void test_wheel(void) {
     CHECK(e.wheel.dy == -step / 4);
     e = after(WM_MOUSEHWHEEL, MAKEWPARAM(0, WHEEL_DELTA), on_screen(70, 80), EV_WHEEL);
     CHECK(e.wheel.dx > 0 && e.wheel.dy == 0 && !e.wheel.mods);
-    hold_shift(true);
     e = after(WM_MOUSEWHEEL, MAKEWPARAM(MK_SHIFT, WHEEL_DELTA), on_screen(70, 80), EV_WHEEL);
-    hold_shift(false);
     CHECK(e.wheel.dy == step && e.wheel.mods == MOD_SHIFT);
 }
 

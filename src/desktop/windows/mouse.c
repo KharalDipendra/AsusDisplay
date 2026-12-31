@@ -109,10 +109,19 @@ static float lines_turned(const MSG *m) {
     return (float)GET_WHEEL_DELTA_WPARAM(m->wParam) / WHEEL_DELTA * (float)lines;
 }
 
+// The message knows Shift and Ctrl also when the keyboard belongs to another window.
+static u8 wheel_mods(const MSG *m) {
+    WORD held = GET_KEYSTATE_WPARAM(m->wParam);
+    u8 mods = mods_now() & ~(MOD_SHIFT | MOD_CTRL);
+    if (held & MK_SHIFT) mods |= MOD_SHIFT;
+    if (held & MK_CONTROL) mods |= MOD_CTRL;
+    return mods;
+}
+
 static void wheel_turned(const MSG *m) {
     float lines = lines_turned(m);
     if (lines == 0) return;
-    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.mods = mods_now()}};
+    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.mods = wheel_mods(m)}};
     if (m->message == WM_MOUSEWHEEL)
         e.wheel.dy = lines;
     else
