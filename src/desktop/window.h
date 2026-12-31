@@ -5,11 +5,8 @@
 #pragma once
 #include "base/arena.h"
 #include "base/error.h"
+#include "draw/pixels.h" // places are in physical pixels, from the window's top left
 
-// Physical pixels, from the window's top left.
-typedef struct {
-    int x, y, w, h;
-} Rect;
 typedef struct Window Window;
 
 // ---- events

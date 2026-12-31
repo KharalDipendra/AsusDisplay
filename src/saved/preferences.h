@@ -3,7 +3,7 @@
 #pragma once
 #include "base/error.h"
 #include "app/words.h"
-#include "ui/theme.h"
+#include "appearance.h"
 
 typedef struct {
     bool sync_brightness; // move the brightness of all monitors together

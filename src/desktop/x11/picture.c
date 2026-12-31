@@ -165,12 +165,6 @@ static void send_rect(const X11Picture *p, Rect r) {
     free(copy);
 }
 
-static Rect clip(Rect r, int width, int height) {
-    int left = MAX(r.x, 0), top = MAX(r.y, 0);
-    int right = MIN(r.x + r.w, width), bottom = MIN(r.y + r.h, height);
-    return (Rect){left, top, right - left, bottom - top};
-}
-
 void x11_picture_present(const Rect *changed, size_t count) {
     X11Picture *p = &x11.picture;
     const Rect all = {0, 0, p->width, p->height};
@@ -179,7 +173,7 @@ void x11_picture_present(const Rect *changed, size_t count) {
         count = 1;
     }
     for (size_t i = 0; i < count; i++) {
-        Rect r = clip(changed[i], p->width, p->height);
+        Rect r = rect_intersect(changed[i], all);
         if (r.w <= 0 || r.h <= 0) continue;
         if (p->segment)
             shm_put_image(p, r);

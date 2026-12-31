@@ -4,7 +4,8 @@
 #include "app/pages/pages.h"
 #include "base/arena.h"
 #include "base/error.h"
-#include "ui/input.c" // rather than linked, because the test looks at what can be clicked
+#include "ui/run.h"
+#include "ui/ui_state.h" // to look at what can be clicked
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -13,6 +14,7 @@ enum { WIDTH = 1060, HEIGHT = 3000 }; // high enough for the longest page
 static int failures;
 static Arena arena;
 static u32 *pixels;
+static Ui *ui;
 
 // ---- the state to draw
 
@@ -88,36 +90,36 @@ static App *invent_app(void) {
 // ---- drawing and looking
 
 static void draw_until_idle(App *a) {
-    for (int i = 0; i < 10 && ui_timeout() == 0; i++) {
-        size_t count;
-        ui_frame_begin(WIDTH, HEIGHT, 1);
-        draw_app(a, false);
-        ui_frame_end(pixels, WIDTH, &count);
+    for (int i = 0; i < 10 && ui_needs_frame(ui); i++) {
+        ui_frame_begin(ui, WIDTH, HEIGHT, 1);
+        draw_app(ui, a, false);
+        ui_frame_end(ui, pixels, WIDTH);
     }
 }
 
 static void check_page(App *a, Page page) {
     a->page = page;
-    ui_repaint();
+    ui_repaint(ui);
     draw_until_idle(a);
-    if (hit_count < 20) {
+    const Hits *hits = &ui->hits;
+    if (hits->count < 20) {
         printf("page %d: hardly anything to click\n", page);
         failures++;
     }
-    for (size_t i = 0; i < hit_count; i++) {
+    for (size_t i = 0; i < hits->count; i++) {
         for (size_t k = 0; k < i; k++) {
-            if (!hits[i].id || hits[i].id != hits[k].id) continue;
-            printf("page %d: the same id at %d,%d and %d,%d\n", page, hits[k].at.x, hits[k].at.y,
-                   hits[i].at.x, hits[i].at.y);
+            if (!hits->at[i].id || hits->at[i].id != hits->at[k].id) continue;
+            printf("page %d: the same id at %d,%d and %d,%d\n", page, hits->at[k].at.x,
+                   hits->at[k].at.y, hits->at[i].at.x, hits->at[i].at.y);
             failures++;
         }
     }
 }
 
 static size_t draw_and_count(App *a) {
-    ui_repaint();
+    ui_repaint(ui);
     draw_until_idle(a);
-    return hit_count;
+    return ui->hits.count;
 }
 
 // Without a monitor the sidebar must still offer the Picture page, or nobody finds the way back to
@@ -145,11 +147,11 @@ static void check_reopened_window(App *a) {
 int main(void) {
     Err err;
     pixels = malloc((size_t)WIDTH * HEIGHT * sizeof *pixels);
-    if (!pixels || !ui_start(&err)) {
+    ui = ui_new(&err);
+    if (!pixels || !ui) {
         printf("cannot start: %s\n", pixels ? err.msg : "out of memory");
         return 1;
     }
-    theme_apply(THEME_ROSE_PINE, LINE_UNKNOWN);
     App *a = invent_app();
     for (size_t m = 0; m < a->monitor_count; m++) {
         a->active = m;
@@ -158,7 +160,7 @@ int main(void) {
     }
     check_without_monitor(a);
     check_reopened_window(a);
-    ui_stop();
+    ui_free(ui);
     free(pixels);
     arena_release(&arena);
     return failures != 0;

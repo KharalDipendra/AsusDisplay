@@ -41,6 +41,7 @@
 #include "system/displays.h"
 #include "system/programs.h"
 #include "system/theme.h"
+#include "ui/theme.h"
 
 // ---- pages
 
@@ -180,6 +181,7 @@ typedef struct {
     bool window_visible; // set through app_window_shown()
 
     Settings settings;
+    PaletteName palette; // what settings.theme means for the active monitor
     bool autostart;
 
     AppMonitor *monitors;

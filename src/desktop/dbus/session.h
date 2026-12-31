@@ -11,7 +11,7 @@
 #include "base/process.h"
 #include "base/thread.h"
 #include "../desktop_linux.h"
-#include "dbus.h"
+#include "bus/dbus.h"
 #include <stdatomic.h>
 
 // ---- state

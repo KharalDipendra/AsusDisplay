@@ -5,7 +5,7 @@
 #include "base/number.h"
 #include "base/process.h"
 #include "base/text.h"
-#include "desktop/dbus/dbus.h"
+#include "bus/dbus.h"
 
 typedef enum {
     SOURCE_UNKNOWN,

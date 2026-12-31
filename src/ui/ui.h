@@ -1,262 +1,163 @@
-// The app's widgets. Nothing is kept between frames for a page to manage: whenever something
-// happens, the page's code runs from the top, describes what it wants to show, and each widget
-// returns what the person just did to it. The page owns the values.
+// The app's widgets, for whoever writes a page.
 //
-// How a page is written:
+// A page is a function that runs from top to bottom whenever something has happened. It says what
+// to show, and each control answers at once whether the person has just used it. No widget has to
+// be created, updated or removed. The values belong to the page: a control gets a pointer to one,
+// shows it, and changes it when the person does.
 //
-//     static void behaviour_page(Settings *s) {
-//         ui_card("Behavior & Power");
+//     static void behaviour_page(Ui *ui, Behaviour *b) {
+//         static const Option minutes[] = {{0, "Off"}, {5, "5m"}, {10, "10m"}};
 //
-//         // A row is a label and a hint on the left and a control on the right. The common ones
-//         are one call. if (ui_switch_row("autostart", "Launch at login", hint("Starts in the
-//         system tray when you sign in."), s->autostart, false))
-//             set_autostart(!s->autostart);
+//         ui_card(ui, "Behavior & Power");
+//         if (ui_switch_row(ui, "autostart", "Launch at login", NO_HINT, &b->autostart, false))
+//             autostart_set(b->autostart);
+//         ui_segmented_row(ui, "idle", "Idle dimming", hint("Dims screens while you are away."),
+//                          OPTIONS(minutes), &b->idle_minutes, false);
+//         ui_slider_row(ui, "level", "Brightness while idle", NO_HINT, &b->idle_level, 50, NULL,
+//                       b->idle_minutes == 0);
 //
-//         static const Option minutes[] = {{"0", "Off"}, {"5", "5m"}, {"10", "10m"}};
-//         int pick = ui_segmented_row("idle", "Idle dimming", NO_HINT, minutes, COUNT(minutes),
-//         ui_fmt("%d", s->idle_minutes), false); if (pick >= 0) s->idle_minutes =
-//         atoi(minutes[pick].value);
-//
-//         int level = ui_slider_row("idle-level", "Brightness while idle", NO_HINT, s->level, 50,
-//         NULL, !s->idle_minutes); if (level >= 0) s->level = level;
-//
-//         // Anything else goes between ui_row() and ui_end().
-//         for (int i = 0; i < s->profile_count; i++) {
-//             ui_push_index(i);                             // so that the buttons of each row have
-//             ids of their own ui_row(s->profiles[i].name, NO_HINT); ui_hbox(6); if
-//             (ui_button("apply", "Apply", BUTTON_PRIMARY, false)) apply_profile(i); if
-//             (ui_button("delete", "Delete", BUTTON_DANGER, false)) delete_profile(i); ui_end();
-//             ui_end();
-//             ui_pop_index();
-//         }
-//         ui_end();                                         // the card
+//         ui_row(ui, "Saved behaviour", hint("Goes back to how it was at the start."));
+//         ui_hbox(ui, 6);
+//         if (ui_button(ui, "keep", "Keep", BUTTON_PRIMARY, false)) behaviour_keep(b);
+//         if (ui_button(ui, "revert", "Revert", BUTTON_DANGER, false)) behaviour_revert(b);
+//         ui_end(ui); // the box around the buttons
+//         ui_end(ui); // the row
+//         ui_end(ui); // the card
 //     }
 //
 // Rules
-//   * Everything that says "open" below stays open until its ui_end(). Widgets inside it are placed
-//   one after the other.
-//   * Ids are plain text and only have to differ among the widgets that are visible together. Texts
-//   are copied, so they may be temporary.
-//   * Widgets with several answers return -1 when nothing happened.
-//   * Sizes are in points. See theme.h for the usual ones.
+//   * What is marked "opens" below stays open until its ui_end(). What comes in between is inside.
+//   * An id is any text that no other control on screen has. For a list see ui_push_index().
+//   * Texts are copied, so they may be temporary: see ui_fmt().
+//   * `disabled` draws the control faded and out of reach.
+//   * Sizes are in points. theme.h has the usual ones.
 //
-// The main loop:
-//
-//     while (desktop_next_event(&ev, ui_timeout())) {
-//         do { handle_window_events(&ev); ui_event(&ev); } while (desktop_next_event(&ev, 0) &&
-//         ev.kind != EV_NONE); if (ui_timeout() != 0) continue;                  // nothing to draw
-//         ui_frame_begin(width, height, scale);
-//         draw_the_app();
-//         changed = ui_frame_end(pixels, stride, &count);
-//         if (count) window_present(window, changed, count);
-//         window_set_cursor(window, ui_cursor());
-//         window_set_maximize_button(window, ui_maximize_button());
-//         obey(ui_window_ask(&edge));                       // minimize, maximize, move, resize or
-//         close
-//     }
-//
-// text_set_language(), text_set_subpixel() and theme_apply() take effect with the next frame; call
-// ui_refresh() after them.
+// The other headers: run.h for the main loop, shell.h for what surrounds the pages, box.h to make a
+// widget that is not here.
 #pragma once
 #include "base/arena.h"
-#include "base/error.h"
-#include "desktop/window.h"
 #include "draw/icons.h"
 #include "draw/text.h"
 #include "theme.h"
 
-// ---- running it
+typedef struct Ui Ui;
 
-bool ui_start(Err *err); // finds the fonts
-void ui_stop(void);
-void ui_event(
-    const DesktopEvent *e); // every event from desktop_next_event(); ignores those it does not need
-int ui_timeout(void);       // for desktop_next_event(): 0 = draw a frame now, -1 = nothing to draw
-void ui_refresh(void);      // what the pages show has changed: draw a frame
-void ui_repaint(void);      // the picture was lost (EV_PAINT, EV_RESIZE): paint all of it
-
-void ui_frame_begin(int width, int height, float scale); // pixels
-const Rect *ui_frame_end(u32 *pixels, int stride,
-                         size_t *count); // the changed parts; count 0: nothing to present
-
-// What the title bar and the window's edges were used for in this frame.
-typedef enum { ASK_NOTHING, ASK_MOVE, ASK_RESIZE, ASK_MINIMIZE, ASK_MAXIMIZE, ASK_CLOSE } WindowAsk;
-WindowAsk ui_window_ask(Edge *edge);
-Rect ui_maximize_button(void); // where it is, for window_set_maximize_button()
-Cursor ui_cursor(void);
-
-// ---- the window
-
-// Title bar: ui_title_bar(), monitor tabs, ui_title_bar_right(), toolbar buttons, ui_end(). The
-// space between them moves the window.
-void ui_title_bar(const char *title, bool maximized); // open
-bool ui_monitor_tab(const char *id, const char *name, const char *note, Color dot, bool active);
-void ui_title_bar_right(void);
-bool ui_toolbar_button(const char *id, Icon icon, const char *label);
-
-void ui_window_body(void); // open: everything below the title bar, side by side
-void ui_sidebar(void);     // open: the navigation on the left; scrolls
-bool ui_nav_item(const char *id, Icon icon, const char *label, bool active);
-void ui_sidebar_heading(const char *title, const char *name); // name: a line below it, or NULL
-void ui_sidebar_line(void);
-void ui_content(void); // open: the rest of the window; holds a ui_page() and perhaps a ui_footer()
-void ui_page(const char *id, const char *title); // open: scrolls; keeps one scroll position per id
-#define FOOTER_HEIGHT 84.0f
-void ui_footer(void); // open: docked below the page, for one ui_banner()
-
-// A bar with a dot, two lines of text and buttons on the right.
-void ui_banner(Color dot, Color border, const char *title, const char *text); // open: buttons
-void ui_message(
-    const char *title,
-    const char *text); // open: a card with a message instead of settings, perhaps with ...
-bool ui_message_button(const char *id, const char *label);
-
-// Drawn above everything else, so the place in the code does not matter.
-// Toast: true when the action button was pressed. `action` may be NULL. `lift`: points above the
-// bottom corner, e.g. FOOTER_HEIGHT.
-bool ui_toast(const char *id, const char *text, bool error, const char *action, float lift);
-bool ui_dialog(const char *id, float width, const char *title,
-               const char *text); // open. true: Escape or a click beside it
-void ui_dialog_buttons(void);     // open, inside ui_dialog(): a row of buttons on the right
+const Palette *ui_colors(const Ui *ui); // the palette in use
 
 // ---- cards and rows
 
+// The small text below a label.
+typedef enum { HINT_PLAIN, HINT_WARNING, HINT_ERROR } HintTone;
 typedef struct {
-    const char *text;
-    Color color;
-} Hint; // small text below a label; text NULL: none
-#define NO_HINT ((Hint){NULL, 0})
+    const char *text; // NULL: none
+    HintTone tone;
+} Hint;
+#define NO_HINT ((Hint){NULL, HINT_PLAIN})
 Hint hint(const char *text);
 Hint hint_warning(const char *text);
 Hint hint_error(const char *text);
 
-void ui_card(const char *title); // open: rows. `title` may be NULL or "" for none
-void ui_card_item(void); // open: a row of your own, with the usual padding, items side by side
-void ui_row(const char *label, Hint h); // open: one control, or a box of several
-void ui_row_badged(const char *label, Hint h, const char *badge,
-                   Color badge_color); // open. badge may be NULL
-void ui_value_row(const char *label, Hint h, const char *value, Color color);
-
-typedef struct {
-    const char *value, *label;
-} Option; // what the program calls it, what people read
-typedef enum { BUTTON_NORMAL, BUTTON_PRIMARY, BUTTON_DANGER } ButtonKind;
-
-bool ui_switch_row(const char *id, const char *label, Hint h, bool on, bool disabled);
-bool ui_flip_row(const char *id, const char *label, Hint h, bool *on,
-                 bool disabled); // changes *on itself. true: it did
-bool ui_button_row(const char *id, const char *label, Hint h, const char *button, ButtonKind kind,
-                   bool disabled);
-int ui_slider_row(const char *id, const char *label, Hint h, int value, int max,
-                  const char *readout, bool disabled);
-int ui_segmented_row(const char *id, const char *label, Hint h, const Option *o, size_t count,
-                     const char *selected, bool disabled);
-int ui_dropdown_row(const char *id, const char *label, Hint h, const Option *o, size_t count,
-                    const char *selected, bool disabled, const char *placeholder);
+// Opens a card that holds rows. The title may be NULL.
+void ui_card(Ui *ui, const char *title);
+// Opens a row: label and hint on the left, and room on the right for one control or a box of them.
+void ui_row(Ui *ui, const char *label, Hint hint);
+// The same with a badge behind the label. A badge of NULL is none.
+void ui_row_badged(Ui *ui, const char *label, Hint hint, const char *badge, Color badge_color);
+// Opens a row with nothing on it yet.
+void ui_card_item(Ui *ui);
+void ui_section_header(Ui *ui, const char *title);
 
 // ---- controls
 
-bool ui_button(const char *id, const char *label, ButtonKind kind, bool disabled);
-bool ui_icon_button(const char *id, Icon icon, bool disabled);
-bool ui_switch(const char *id, bool on, bool disabled); // true: the person wants the other state
-// Returns the new value while dragging, on a click, the wheel (Shift: steps of 5) and the arrow
-// keys. `readout` replaces the number.
-int ui_slider(const char *id, int value, int max, const char *readout, bool disabled);
-// Both return the index of the chosen option. `selected` is a value, or NULL for none.
-int ui_segmented(const char *id, const Option *o, size_t count, const char *selected,
-                 bool disabled);
-int ui_dropdown(const char *id, const Option *o, size_t count, const char *selected, bool disabled,
-                float width, const char *placeholder);
-void ui_close_menu(void); // the open dropdown, if any. Escape and changing the page do this too
-bool ui_swatch(const char *id, Color color, bool active);
+// All of them return true when the person has just used them. Those with a value have changed it by
+// then. Choosing what is chosen already counts too.
 
+typedef enum { BUTTON_NORMAL, BUTTON_PRIMARY, BUTTON_DANGER } ButtonKind;
+bool ui_button(Ui *ui, const char *id, const char *label, ButtonKind kind, bool disabled);
+bool ui_icon_button(Ui *ui, const char *id, Icon icon, bool disabled);
+bool ui_switch(Ui *ui, const char *id, bool *on, bool disabled);
+bool ui_swatch(Ui *ui, const char *id, Color color, bool active);
+
+// From 0 to `max`, by mouse, wheel and arrow keys. `readout` is shown instead of the number unless
+// it is NULL.
+bool ui_slider(Ui *ui, const char *id, int *value, int max, const char *readout, bool disabled);
+
+// A choice from a few options, side by side, or from many, in a menu. A value that no option has,
+// such as -1, means that none is chosen. A dropdown then shows `placeholder`, or "Select…".
+typedef struct {
+    int value;
+    const char *label;
+} Option;
+typedef struct {
+    const Option *at;
+    size_t count;
+} Options;
+#define OPTIONS(array) ((Options){(array), COUNT(array)})
+bool ui_segmented(Ui *ui, const char *id, Options options, int *value, bool disabled);
+bool ui_dropdown(Ui *ui, const char *id, Options options, int *value, const char *placeholder,
+                 bool disabled);
+// The same with a width other than DROPDOWN_WIDTH.
+bool ui_dropdown_sized(Ui *ui, const char *id, float width, Options options, int *value,
+                       const char *placeholder, bool disabled);
+
+// A line of text to edit. It takes all the room there is. Returns true when Enter was pressed.
 typedef struct {
     char text[256];
     int cursor, anchor; // bytes; the selection is between them
     float scroll;       // pixels cut off on the left
 } TextField;
-bool ui_text_field(const char *id, TextField *f, const char *placeholder,
-                   bool disabled); // true: Enter was pressed. Fills the row
-void text_field_set(TextField *f, const char *text);
-void ui_focus(const char *id); // the next frame gives this control the keyboard
+bool ui_text_field(Ui *ui, const char *id, TextField *field, const char *placeholder,
+                   bool disabled);
+void text_field_set(TextField *field, const char *text);
+// Gives a control the keyboard, for example a field after its text was used.
+void ui_focus(Ui *ui, const char *id);
 
-void ui_badge(const char *label, Color color);
-void ui_section_header(const char *title);
-void ui_text(const char *s, float size, Weight weight, Color color); // wraps where it has to
-void ui_text_line(const char *s, float size, Weight weight,
-                  Color color); // one line, ends with an ellipsis where it has to
+// ---- a row with one control on it, in one call
 
-// ---- building blocks
+bool ui_button_row(Ui *ui, const char *id, const char *label, Hint hint, const char *button,
+                   ButtonKind kind, bool disabled);
+bool ui_switch_row(Ui *ui, const char *id, const char *label, Hint hint, bool *on, bool disabled);
+bool ui_slider_row(Ui *ui, const char *id, const char *label, Hint hint, int *value, int max,
+                   const char *readout, bool disabled);
+bool ui_segmented_row(Ui *ui, const char *id, const char *label, Hint hint, Options options,
+                      int *value, bool disabled);
+bool ui_dropdown_row(Ui *ui, const char *id, const char *label, Hint hint, Options options,
+                     int *value, const char *placeholder, bool disabled);
+void ui_value_row(Ui *ui, const char *label, Hint hint, const char *value, Color color);
 
-void ui_hbox(float gap); // open: side by side, centred
-void ui_hbox_fill(
-    float gap); // open: the same, as wide as the row allows. For a text field with a button
-void ui_hbox_wrap(
-    float gap); // open: the same, on several lines when there is no room, aligned right
-void ui_space(float width, float height);
-void ui_dim(bool dimmed); // open: everything inside at 45% opacity
-void ui_end(void);        // closes whatever was opened last
+// ---- things to look at
 
-const char *ui_fmt(const char *fmt, ...)
-    PRINTF(1, 2);              // printf into memory that lasts for this frame
-Arena *ui_arena(void);         // that memory
-void ui_push_index(int index); // makes the ids until ui_pop_index() different for every index
-void ui_pop_index(void);
-bool ui_key(u8 mods, int key); // true when this key was pressed and no widget used it
+// The first continues on a new line where it has to, the second ends with an ellipsis instead.
+void ui_text(Ui *ui, const char *text, float size, Weight weight, Color color);
+void ui_text_line(Ui *ui, const char *text, float size, Weight weight, Color color);
+void ui_icon(Ui *ui, Icon icon, float size, Color color);
+void ui_dot(Ui *ui, float size, Color color);
+void ui_badge(Ui *ui, const char *label, Color color);
 
-// For widgets that are not here: describe a box, ask what the mouse and keyboard are doing to it,
-// draw into it.
-typedef enum { ACROSS, DOWN } Axis;
-typedef enum { ALIGN_STRETCH, ALIGN_START, ALIGN_CENTER, ALIGN_END } Align; // across the axis
-typedef enum { PACK_START, PACK_CENTER, PACK_END, PACK_BETWEEN } Pack;      // along the axis
-typedef enum {
-    FLOAT_NONE,
-    FLOAT_BELOW,
-    FLOAT_BOTTOM_RIGHT,
-    FLOAT_COVER
-} Floating; // below its parent, in the window's corner, over all
-typedef enum { SHADOW_NONE, SHADOW_SMALL, SHADOW_LARGE } Shadow;
-typedef struct {
-    float left, top, right, bottom;
-} Pad;
-#define PAD(x, y) ((Pad){(x), (y), (x), (y)})
-#define PAD_ALL(p) ((Pad){(p), (p), (p), (p)})
+// ---- putting several things together
 
-typedef struct {
-    u32 id; // from ui_id(); 0: the mouse does not notice it
-    Axis axis;
-    float gap;
-    Pad pad;
-    Align align;
-    Pack pack;
-    bool wrap;           // continue on a new line when there is no room
-    float width, height; // 0: as large as the content
-    float min_width, min_height, max_width, max_height; // 0: no limit
-    bool grow;                                          // takes an equal share of the free room
-    bool rigid;  // keeps its size when there is not enough room
-    bool center; // in the middle of the free room across the parent's axis
-    Color fill, border;
-    float border_width, radius;
-    Pad line; // thin lines along single edges, as thick as given here
-    Shadow shadow;
-    float opacity;     // 0 counts as 1
-    bool clip, scroll; // cut off what does not fit; scroll it (needs an id)
-    Floating floating;
-    bool focusable; // can be reached with Tab
-    Cursor cursor;
-} Box;
+// Each opens a box, except ui_space().
 
-u32 ui_id(const char *name);
-void ui_box(Box b); // open
+// Side by side, as wide as its content.
+void ui_hbox(Ui *ui, float gap);
+// Side by side, as wide as the row allows: for a text field.
+void ui_hbox_fill(Ui *ui, float gap);
+// Side by side, and on several lines when there is no room.
+void ui_hbox_wrap(Ui *ui, float gap);
+// One below the other, centred.
+void ui_vbox(Ui *ui, float gap);
+// Keeps its size, whether something is in it or not.
+void ui_slot(Ui *ui, float width, float height);
+// Draws what is inside faded. It can go around rows too.
+void ui_dim(Ui *ui, bool dimmed);
+void ui_space(Ui *ui, float width, float height);
 
-typedef struct {
-    bool hovered;       // the mouse is over it (and not holding something else)
-    bool held;          // the left button went down on it and is still down
-    bool pressed;       // ... in this very frame
-    bool clicked;       // released over it, or Enter or Space while it has the focus
-    bool focused;       // has the keyboard
-    bool focus_visible; // ... and got it by keyboard, so it should show a ring
-} Touch;
-Touch ui_touch(u32 id); // what happened to the box with this id, as it was drawn last time
-void ui_icon(Icon icon, float size, Color color);
-void ui_dot(float size, Color color);
+void ui_end(Ui *ui); // closes what was opened last
+
+// Until ui_pop_index(), ids count as different for every index: for the controls of a list's lines.
+void ui_push_index(Ui *ui, int index);
+void ui_pop_index(Ui *ui);
+
+// Memory that lasts for this frame, and printf into it.
+Arena *ui_arena(Ui *ui);
+const char *ui_fmt(Ui *ui, const char *format, ...) PRINTF(2, 3);

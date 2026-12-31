@@ -31,6 +31,7 @@ void app_select_monitor(App *a, size_t monitor) {
 }
 
 void app_identify(App *a) {
+    const Palette *palette = palette_named(a->palette);
     const BadgeColors colors = {palette->surface, palette->accent, palette->text};
     for (size_t i = 0; i < a->os_display_count; i++) {
         const ScreenRect *s = &a->os_displays[i].work_area;

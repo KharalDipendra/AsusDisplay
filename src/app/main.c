@@ -10,6 +10,7 @@
 #include "desktop/tray.h"
 #include "service/worker.h"
 #include "version.h"
+#include "ui/run.h"
 #ifdef _WIN32
 #include <windows.h>
 #undef MOD_ALT
@@ -29,6 +30,7 @@ static const char HELP[] =
     "  -h, --help              Print help\n";
 
 static App app;
+static Ui *ui;
 static Window *window; // NULL while the app is only in the tray
 
 // ---- options
@@ -101,7 +103,7 @@ static bool show_window(void) {
     Arena t = {0};
     window_set_icon(window, app_icon(&t, ICON_SIZE), ICON_SIZE, ICON_SIZE);
     arena_release(&t);
-    ui_repaint();
+    ui_repaint(ui);
     app_window_shown(&app, true);
     return true;
 }
@@ -122,11 +124,11 @@ static void toggle_window(void) {
 }
 
 static void obey_title_bar(void) {
-    Edge edge = EDGE_NONE;
-    switch (ui_window_ask(&edge)) {
+    WindowAsk ask = ui_window_ask(ui);
+    switch (ask.kind) {
     case ASK_NOTHING: break;
     case ASK_MOVE: window_start_move(window); break;
-    case ASK_RESIZE: window_start_resize(window, edge); break;
+    case ASK_RESIZE: window_start_resize(window, ask.edge); break;
     case ASK_MINIMIZE: window_minimize(window); break;
     case ASK_MAXIMIZE: window_toggle_maximize(window); break;
     case ASK_CLOSE: close_window(); break;
@@ -135,16 +137,16 @@ static void obey_title_bar(void) {
 
 static void draw_window(void) {
     int width, height, stride;
-    size_t changed_count;
     window_size(window, &width, &height);
     u32 *pixels = window_pixels(window, &stride);
     if (!pixels) return;
-    ui_frame_begin(width, height, window_scale(window));
-    draw_app(&app, window_state(window).maximized);
-    const Rect *changed = ui_frame_end(pixels, stride, &changed_count);
-    if (changed_count) window_present(window, changed, changed_count);
-    window_set_cursor(window, ui_cursor());
-    window_set_maximize_button(window, ui_maximize_button());
+    ui_set_palette(ui, app.palette);
+    ui_frame_begin(ui, width, height, window_scale(window));
+    draw_app(ui, &app, window_state(window).maximized);
+    RectList changed = ui_frame_end(ui, pixels, stride);
+    if (changed.count) window_present(window, changed.at, changed.count);
+    window_set_cursor(window, ui_cursor(ui));
+    window_set_maximize_button(window, ui_maximize_button(ui));
     obey_title_bar();
 }
 
@@ -165,29 +167,31 @@ static void handle(const DesktopEvent *e) {
     case EV_QUIT: app.quit = true; break;   // the session ends: no time for questions
     case EV_THEME: app.dirty = true; break; // the smoothing of text may have changed too
     default:
-        if (window) ui_event(e);
+        if (window) ui_event(ui, e);
     }
-}
-
-static int soonest(int a, int b) {
-    return a < 0 ? b : b < 0 ? a : MIN(a, b);
 }
 
 static int time_to_wait(void) {
     if (app.dirty || app.tray_changed || app.show_window) return 0;
-    return soonest(app_next_timeout(&app), window ? ui_timeout() : -1);
+    if (window && ui_needs_frame(ui)) return 0;
+    return app_next_timeout(&app);
+}
+
+// Chinese and Japanese write many characters in shapes of their own.
+static HanStyle han_style(Language language) {
+    switch (language) {
+    case LANGUAGE_JA: return HAN_JAPANESE;
+    case LANGUAGE_ZH_TW: return HAN_TRADITIONAL;
+    case LANGUAGE_KO: return HAN_KOREAN;
+    default: return HAN_SIMPLIFIED;
+    }
 }
 
 static void follow_text_settings(void) {
-    static Language language = LANGUAGE_EN;
-    static bool subpixel;
-    bool wanted = app.settings.text_rendering == TEXT_AUTO
-                      ? desktop_prefers_subpixel()
-                      : app.settings.text_rendering == TEXT_SUBPIXEL;
-    if (language == app.settings.language && subpixel == wanted) return;
-    text_set_language(language = app.settings.language);
-    text_set_subpixel(subpixel = wanted);
-    ui_refresh();
+    const Settings *settings = &app.settings;
+    bool subpixel = settings->text_rendering == TEXT_SUBPIXEL;
+    if (settings->text_rendering == TEXT_AUTO) subpixel = desktop_prefers_subpixel();
+    ui_set_text_style(ui, han_style(settings->language), subpixel);
 }
 
 static void run(void) {
@@ -209,9 +213,9 @@ static void run(void) {
         if (app.dirty) {
             app.dirty = false;
             follow_text_settings();
-            ui_refresh();
+            ui_refresh(ui);
         }
-        if (window && ui_timeout() == 0) draw_window();
+        if (window && ui_needs_frame(ui)) draw_window();
     }
 }
 
@@ -229,7 +233,8 @@ int main(int argc, char **argv) {
 #endif
     if (daemon_activate_existing(options.monitor, options.page, !options.hidden)) return 0;
 
-    if (!desktop_start("asusdisplay", &err) || !ui_start(&err)) {
+    ui = desktop_start("asusdisplay", &err) ? ui_new(&err) : NULL;
+    if (!ui) {
         show_failure(err.msg);
         return 1;
     }
@@ -239,7 +244,7 @@ int main(int argc, char **argv) {
     app_stop(&app);
     tray_release();
     if (window) window_close(window);
-    ui_stop();
+    ui_free(ui);
     desktop_stop();
     arena_release(&arena);
     return started ? 0 : 1;

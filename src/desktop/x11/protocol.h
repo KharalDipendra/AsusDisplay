@@ -6,7 +6,7 @@
 // Requests wait in a buffer until x_flush(), or until anything here waits for an answer.
 #pragma once
 #include "base/error.h"
-#include "../memory_linux.h"
+#include "base/memory.h"
 
 // ---- the connection
 

@@ -23,12 +23,6 @@ static Rect both(Rect a, Rect b) {
     return (Rect){x, y, right - x, bottom - y};
 }
 
-static Rect clip(Rect r, Rect to) {
-    int left = MAX(r.x, to.x), top = MAX(r.y, to.y);
-    int right = MIN(r.x + r.w, to.x + to.w), bottom = MIN(r.y + r.h, to.y + to.h);
-    return (Rect){left, top, right - left, bottom - top};
-}
-
 // ---- buffers
 
 // NULL when the compositor is still reading all of them.
@@ -170,7 +164,7 @@ void wayland_window_present(const Rect *changed, size_t count) {
     WaylandPicture *p = &wayland.picture;
     if (!count) p->changed = whole_picture();
     for (size_t i = 0; i < count; i++)
-        p->changed = both(p->changed, clip(changed[i], whole_picture()));
+        p->changed = both(p->changed, rect_intersect(changed[i], whole_picture()));
     show_changes();
 }
 

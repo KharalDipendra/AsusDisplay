@@ -1,16 +1,23 @@
-// Turns outlines into anti-aliased masks. Every pixel gets the exact share of its area that the
-// shape covers.
+// Turns outlines into masks with smooth edges: each pixel says how much of its area the shape
+// covers, exactly.
+//
+//     Raster r;
+//     raster_start(&r, arena, width, height);
+//     raster_move(&r, 0, 0);
+//     raster_line(&r, 10, 0);
+//     raster_quad(&r, 10, 10, 0, 10);
+//     raster_finish(&r, FILL_NONZERO, mask);
 #pragma once
 #include "base/arena.h"
 
 typedef enum { FILL_NONZERO, FILL_EVENODD } FillRule;
 
-// Collects the signed area of each edge. Coordinates are in pixels with y pointing down; edges
-// outside are cut off correctly.
+// Coordinates are in pixels, y points down. What lies outside the mask is cut off correctly.
 typedef struct {
-    float *area; // width + 2 cells per row
+    float *area; // `width` + 2 cells per row, see raster.c
     int width, height;
-    float x, y, start_x, start_y; // pen position and where the current contour began
+    float x, y;             // the pen
+    float start_x, start_y; // where the contour in progress began
 } Raster;
 
 void raster_start(Raster *r, Arena *a, int width, int height);
@@ -18,8 +25,13 @@ void raster_move(Raster *r, float x, float y); // closes the contour before it
 void raster_line(Raster *r, float x, float y);
 void raster_quad(Raster *r, float cx, float cy, float x, float y);
 void raster_cubic(Raster *r, float c1x, float c1y, float c2x, float c2y, float x, float y);
-void raster_finish(Raster *r, FillRule rule, u8 *mask); // width * height bytes, 0 to 255
+// Closes the last contour and writes width * height bytes, 0 to 255.
+void raster_finish(Raster *r, FillRule rule, u8 *mask);
+
+// How many straight pieces a curve needs so that nobody sees them. `bend` is the furthest it would
+// stray from a single one, in pixels.
+int curve_pieces(float bend);
 
 // Adds the shape of an SVG path ("M8 1a.75.75 0 0 1 ..."), scaled and then moved. Stops at the
-// first thing it does not know.
+// first thing it does not know. See svg_path.c.
 void raster_svg_path(Raster *r, const char *data, float scale, float dx, float dy);

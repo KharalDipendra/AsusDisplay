@@ -31,6 +31,19 @@ typedef enum {
     ICON_COUNT
 } Icon;
 
-// Coverage of the icon drawn `size` pixels wide and high: size * size bytes, kept for the life of
-// the program. NULL for a size below 1 or above 256.
-const u8 *icon_mask(Icon icon, int size);
+// The pictures of the icons drawn so far. There are about 25 icons in one or two sizes for each
+// scale of the window, so looking through a short list is quick enough. Starts zeroed.
+typedef struct {
+    Icon icon;
+    int size;
+    u8 *mask;
+} IconPicture;
+typedef struct {
+    IconPicture at[128];
+    size_t count;
+} IconCache;
+
+// How much of each pixel the icon covers when it is `size` pixels wide and high: size * size bytes,
+// valid until the next call. NULL for a size below 1 or above 256.
+const u8 *icon_mask(IconCache *cache, Icon icon, int size);
+void icon_cache_clear(IconCache *cache);

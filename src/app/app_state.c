@@ -253,9 +253,25 @@ void app_show_page(App *a, Page p) {
     app_sync_pages(a);
 }
 
+static PaletteName palette_for(ProductLine line) {
+    switch (line) {
+    case LINE_GAMING: return PALETTE_ROG;
+    case LINE_PROART: return PALETTE_PROART;
+    default: return PALETTE_STANDARD;
+    }
+}
+
 void app_sync_theme(App *a) {
+    static const PaletteName fixed[THEME_COUNT] = {
+        [THEME_ROSE_PINE] = PALETTE_ROSE_PINE,
+        [THEME_ROSE_PINE_LIGHT] = PALETTE_ROSE_PINE_LIGHT,
+        [THEME_ROG] = PALETTE_ROG,
+        [THEME_STANDARD] = PALETTE_STANDARD,
+        [THEME_PROART] = PALETTE_PROART,
+    };
     const AppMonitor *m = app_monitor(a);
-    theme_apply(a->settings.theme, m ? m->line : LINE_UNKNOWN);
+    Theme theme = a->settings.theme;
+    a->palette = theme == THEME_AUTO ? palette_for(m ? m->line : LINE_UNKNOWN) : fixed[theme];
 }
 
 void app_sync_target_mode(App *a) {

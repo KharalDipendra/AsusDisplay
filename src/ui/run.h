@@ -1,0 +1,51 @@
+// Running the widgets: for the main loop, and for tests that draw without a window.
+//
+//     while (desktop_next_event(&event, ui_needs_frame(ui) ? 0 : -1)) {
+//         ui_event(ui, &event);
+//         if (event.kind != EV_NONE || !ui_needs_frame(ui)) continue;
+//         ui_frame_begin(ui, width, height, scale);
+//         draw_the_app(ui);
+//         RectList changed = ui_frame_end(ui, pixels, stride);
+//         if (changed.count) window_present(window, changed.at, changed.count);
+//         window_set_cursor(window, ui_cursor(ui));
+//         window_set_maximize_button(window, ui_maximize_button(ui));
+//         obey(window, ui_window_ask(ui));
+//     }
+#pragma once
+#include "base/error.h"
+#include "desktop/window.h"
+#include "ui.h"
+
+Ui *ui_new(Err *err); // finds the fonts; NULL when there are none
+void ui_free(Ui *ui);
+
+// ---- before a frame
+
+void ui_event(Ui *ui, const DesktopEvent *event); // ignores what it has no use for
+bool ui_needs_frame(const Ui *ui);
+void ui_refresh(Ui *ui); // what the pages show has changed: asks for a frame
+void ui_repaint(Ui *ui); // the picture was lost: asks for a frame that paints all of it
+
+// These take effect with the next frame. Call ui_refresh() after a change.
+void ui_set_palette(Ui *ui, PaletteName name);
+void ui_set_text_style(Ui *ui, HanStyle han, bool subpixel);
+
+// ---- a frame
+
+void ui_frame_begin(Ui *ui, int width, int height, float scale); // pixels
+// Paints into `pixels`, which have to hold the last frame still. Returns the areas that changed:
+// none when nothing looks different, or when another frame has to be drawn at once.
+RectList ui_frame_end(Ui *ui, u32 *pixels, int stride);
+
+// ---- after it
+
+Cursor ui_cursor(const Ui *ui);
+Rect ui_maximize_button(const Ui *ui); // where the title bar shows it
+
+// What the title bar and the window's edges were used for. Asking takes it back.
+typedef enum { ASK_NOTHING, ASK_MOVE, ASK_RESIZE, ASK_MINIMIZE, ASK_MAXIMIZE, ASK_CLOSE } AskKind;
+typedef struct {
+    AskKind kind;
+    Edge edge; // ASK_RESIZE
+} WindowAsk;
+WindowAsk ui_window_ask(Ui *ui);

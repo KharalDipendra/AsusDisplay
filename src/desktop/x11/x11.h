@@ -14,7 +14,7 @@
 #include "base/buf.h"
 #include "base/error.h"
 #include "../keyboard.h"
-#include "../wire_linux.h"
+#include "base/wire.h"
 #include "backend.h"
 #include "requests.h"
 

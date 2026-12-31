@@ -12,8 +12,8 @@
 #pragma once
 #include "base/types.h"
 #include "../keyboard.h"
-#include "../memory_linux.h"
-#include "../wire_linux.h"
+#include "base/memory.h"
+#include "base/wire.h"
 #include "backend.h"
 #include "requests.h"
 

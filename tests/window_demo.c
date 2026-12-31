@@ -173,18 +173,19 @@ static void mouse_moved(int x, int y) {
 
 // False when the window should go.
 static bool mouse_pressed(const DesktopEvent *e) {
+    int x = e->mouse.x, y = e->mouse.y;
     if (e->mouse.button != MOUSE_LEFT) return true;
-    if (inside(bar_button(1), e->mouse.x, e->mouse.y)) return false;
-    if (inside(bar_button(2), e->mouse.x, e->mouse.y))
+    if (inside(bar_button(1), x, y)) return false;
+    if (inside(bar_button(2), x, y))
         window_toggle_maximize(window);
-    else if (inside(bar_button(3), e->mouse.x, e->mouse.y))
+    else if (inside(bar_button(3), x, y))
         window_minimize(window);
-    else if (edge_at(e->mouse.x, e->mouse.y) != EDGE_NONE && !window_state(window).maximized)
-        window_start_resize(window, edge_at(e->mouse.x, e->mouse.y));
-    else if (e->mouse.y < points(BAR) && e->mouse.clicks == 2)
+    else if (edge_at(x, y) != EDGE_NONE && !window_state(window).maximized)
+        window_start_resize(window, edge_at(x, y));
+    else if (y < points(BAR) && e->mouse.clicks == 2)
         window_toggle_maximize(window);
     else
-        may_move = e->mouse.y < points(BAR);
+        may_move = y < points(BAR);
     return true;
 }
 

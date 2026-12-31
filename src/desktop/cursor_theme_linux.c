@@ -1,7 +1,7 @@
 // Finds and reads the files of cursor themes. They come from the person's folders, so every offset
 // in them is checked.
 #include "cursor_theme.h"
-#include "wire_linux.h"
+#include "base/wire.h"
 #include "base/environment.h"
 #include "base/file.h"
 #include "base/number.h"

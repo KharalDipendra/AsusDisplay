@@ -1,19 +1,23 @@
+// The shapes of the icons and their pictures.
 #include "icons.h"
 #include "path.h"
 #include "base/arena.h"
 #include <stdlib.h>
 
+#define MAX_ICON_SIZE 256 // pixels
+
+// An icon is one path, or two that are painted on top of each other.
 typedef struct {
     FillRule rule;
     const char *data;
 } IconPath;
 typedef struct {
-    int grid;
+    int grid; // the path data's own width and height
     IconPath paths[2];
 } IconShape;
 
 // clang-format off
-static const IconShape SHAPES[ICON_COUNT] = {
+static const IconShape shapes[ICON_COUNT] = {
     [ICON_LOGO] = {24, {
         {FILL_EVENODD, "M3 4.5A2.5 2.5 0 0 1 5.5 2h13A2.5 2.5 0 0 1 21 4.5v11a2.5 2.5 0 0 1-2.5 2.5h-4.75v2h2.75a1 1 0 1 1 0 2h-9"
         "a1 1 0 1 1 0-2h2.75v-2H5.5A2.5 2.5 0 0 1 3 15.5v-11ZM5.5 4a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h13"
@@ -130,46 +134,44 @@ static const IconShape SHAPES[ICON_COUNT] = {
 };
 // clang-format on
 
-#define MAX_ICON_SIZE 256
+// Joins two masks: a pixel is as empty as both together leave it.
+static void add_mask(u8 *mask, const u8 *more, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        mask[i] = (u8)(255 - (255 - mask[i]) * (255 - more[i]) / 255);
+}
 
-typedef struct {
-    Icon icon;
-    int size;
-    u8 *mask;
-} CachedIcon;
-
-static u8 *draw_shape(const IconShape *shape, int size) {
-    size_t bytes = (size_t)size * (size_t)size;
-    u8 *mask = calloc(1, bytes);
+static u8 *draw_icon_mask(const IconShape *shape, int size) {
+    size_t count = (size_t)size * (size_t)size;
+    u8 *mask = calloc(1, count);
     if (!mask) return NULL;
     Arena scratch = {0};
-    u8 *one = arena_alloc(&scratch, bytes);
-    for (size_t p = 0; p < COUNT(shape->paths) && shape->paths[p].data; p++) {
+    u8 *path_mask = arena_alloc(&scratch, count);
+    for (size_t i = 0; i < COUNT(shape->paths) && shape->paths[i].data; i++) {
         Raster r;
         raster_start(&r, &scratch, size, size);
-        raster_svg_path(&r, shape->paths[p].data, (float)size / (float)shape->grid, 0, 0);
-        raster_finish(&r, shape->paths[p].rule, one);
-        for (size_t i = 0; i < bytes; i++)
-            mask[i] = (u8)(255 - (255 - mask[i]) * (255 - one[i]) / 255);
+        raster_svg_path(&r, shape->paths[i].data, (float)size / (float)shape->grid, 0, 0);
+        raster_finish(&r, shape->paths[i].rule, path_mask);
+        add_mask(mask, path_mask, count);
     }
     arena_release(&scratch);
     return mask;
 }
 
-// About 25 icons in one or two sizes per window scale, so a short list is all the lookup needed.
-const u8 *icon_mask(Icon icon, int size) {
-    static CachedIcon cache[128];
-    static size_t count;
+const u8 *icon_mask(IconCache *cache, Icon icon, int size) {
     if (icon <= ICON_NONE || icon >= ICON_COUNT || size < 1 || size > MAX_ICON_SIZE) return NULL;
-    for (size_t i = 0; i < count; i++) {
-        if (cache[i].icon == icon && cache[i].size == size) return cache[i].mask;
+    for (size_t i = 0; i < cache->count; i++) {
+        const IconPicture *known = &cache->at[i];
+        if (known->icon == icon && known->size == size) return known->mask;
     }
-    u8 *mask = draw_shape(&SHAPES[icon], size);
+    u8 *mask = draw_icon_mask(&shapes[icon], size);
     if (!mask) return NULL;
-    if (count == COUNT(cache)) { // the window went through many scales: start over
-        while (count)
-            free(cache[--count].mask);
-    }
-    cache[count++] = (CachedIcon){icon, size, mask};
+    // Only a window that went through many scales gets this far.
+    if (cache->count == COUNT(cache->at)) icon_cache_clear(cache);
+    cache->at[cache->count++] = (IconPicture){icon, size, mask};
     return mask;
+}
+
+void icon_cache_clear(IconCache *cache) {
+    while (cache->count)
+        free(cache->at[--cache->count].mask);
 }

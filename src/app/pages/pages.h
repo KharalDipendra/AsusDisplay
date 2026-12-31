@@ -6,20 +6,22 @@
 // pressed and call it after the loop.
 #pragma once
 #include "app/app.h"
-#include "ui/ui.h"
+#include "desktop/window.h"
+#include "ui/shell.h"
 
 // shell.c: title bar, navigation, the current page, footer, toast and questions.
-void draw_app(App *a, bool maximized);
+void draw_app(Ui *ui, App *a, bool maximized);
 
 // The cards of each page.
-void feature_page_cards(
-    App *a, Page page); // page_monitor.c: Picture, Color, Gaming, OLED, Spatial, Inputs, System
-void proart_page(App *a);
-void zenscreen_page(App *a);
-void profiles_page(App *a); // page_profiles.c, with the schedule and the rules for apps
-void hotkeys_page(App *a);
-void lightbar_page(App *a);
-void settings_page(App *a);
+
+// monitor.c: Picture, Color, Gaming, OLED, Spatial, Inputs, System
+void feature_page_cards(Ui *ui, App *a, Page page);
+void proart_page(Ui *ui, App *a);
+void zenscreen_page(Ui *ui, App *a);
+void profiles_page(Ui *ui, App *a); // profiles.c, with the schedule and the rules for apps
+void hotkeys_page(Ui *ui, App *a);
+void lightbar_page(Ui *ui, App *a);
+void settings_page(Ui *ui, App *a);
 
 // What a page opens a file dialog for. The rest happens when the person has chosen, wherever the
 // app is by then.

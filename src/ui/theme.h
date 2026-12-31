@@ -1,40 +1,26 @@
-// Colours, sizes and the two appearance settings: App Theme and Text Rendering.
+// The look of the widgets: palettes and the usual sizes.
 #pragma once
-#include "base/types.h"
-#include "monitor/catalog.h"
-
-typedef u32 Color; // 0xAARRGGBB, not premultiplied
+#include "draw/pixels.h"
 
 typedef struct {
-    Color base, surface, overlay, hover, border_subtle, border_control;
-    Color text, subtle, muted, accent, accent_soft, accent_hover;
-    Color foam, gold, love, love_soft, love_hover; // good or busy, warning, error
-    Color backdrop;                                // veil behind a dialog
+    Color base, surface, overlay, hover; // backgrounds: window, card, control, below the mouse
+    Color border_subtle, border_control;
+    Color text, subtle, muted;               // from the most to the least prominent
+    Color accent, accent_soft, accent_hover; // what is chosen, and the main button
+    Color love, love_soft, love_hover;       // errors, and buttons that delete
+    Color foam, gold;                        // good or busy, warning
+    Color backdrop;                          // the veil behind a dialog
 } Palette;
 
-// The active palette, so a colour reads as `palette->accent`. Never NULL.
-extern const Palette *palette;
-
-// The order the settings page shows them in.
 typedef enum {
-    THEME_ROSE_PINE,
-    THEME_ROSE_PINE_LIGHT,
-    THEME_ROG,
-    THEME_STANDARD,
-    THEME_PROART,
-    THEME_AUTO,
-    THEME_COUNT
-} Theme;
-const char *theme_id(Theme t); // as stored in settings.json: "rose-pine", ...
-const char *theme_label(Theme t);
-bool theme_from_id(const char *id, Theme *out); // also takes the ids of older versions
-void theme_apply(Theme t,
-                 ProductLine line); // `line` of the active monitor decides what THEME_AUTO means
-
-typedef enum { TEXT_GRAYSCALE, TEXT_SUBPIXEL, TEXT_AUTO, TEXT_RENDERING_COUNT } TextRendering;
-const char *text_rendering_id(TextRendering r);    // "grayscale", "subpixel", "auto"
-const char *text_rendering_label(TextRendering r); // "Smooth", "ClearType", "System"
-bool text_rendering_from_id(const char *id, TextRendering *out);
+    PALETTE_ROSE_PINE,
+    PALETTE_ROSE_PINE_LIGHT,
+    PALETTE_ROG,
+    PALETTE_STANDARD,
+    PALETTE_PROART,
+    PALETTE_COUNT
+} PaletteName;
+const Palette *palette_named(PaletteName name);
 
 // Sizes in points. Pixels are points times the window's scale.
 #define SPACE_1 4.0f

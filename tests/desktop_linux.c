@@ -2,7 +2,7 @@
 // keyboard layouts and accents, D-Bus messages, and cursor files.
 #include "base/text.h"
 #include "desktop/cursor_theme.h"
-#include "desktop/dbus/dbus.h"
+#include "bus/dbus.h"
 #include "desktop/desktop.h"
 #include "desktop/keyboard.h"
 #include "desktop/wayland/wayland.h"

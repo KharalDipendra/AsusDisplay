@@ -1,4 +1,5 @@
 // Colours that can be read, and names that survive being stored.
+#include "saved/appearance.h"
 #include "ui/theme.h"
 #include "base/text.h"
 #include "app/words.h"
@@ -42,10 +43,14 @@ static double contrast(Color a, Light b) {
     return (MAX(x, y) + 0.05) / (MIN(x, y) + 0.05);
 }
 
-static void test_contrast(Theme t) {
-    theme_apply(t, LINE_UNKNOWN);
-    const Palette *p = palette;
-    const char *name = theme_id(t);
+static void test_contrast(PaletteName which) {
+    static const char *const names[PALETTE_COUNT] = {[PALETTE_ROSE_PINE] = "rose pine",
+                                                     [PALETTE_ROSE_PINE_LIGHT] = "rose pine light",
+                                                     [PALETTE_ROG] = "ROG",
+                                                     [PALETTE_STANDARD] = "standard",
+                                                     [PALETTE_PROART] = "ProArt"};
+    const Palette *p = palette_named(which);
+    const char *name = names[which];
     const Color texts[] = {p->text, p->subtle, p->muted, p->accent, p->foam, p->gold, p->love};
     const Color grounds[] = {p->base, p->surface, p->overlay};
     for (size_t i = 0; i < COUNT(texts); i++) {
@@ -80,21 +85,6 @@ static void test_themes(void) {
     check(!theme_from_id("nonsense", &t) && t == THEME_ROSE_PINE_LIGHT, "names",
           "an unknown theme changes nothing");
 
-    static const struct {
-        ProductLine line;
-        Theme same_as;
-    } automatic[] = {
-        {LINE_GAMING, THEME_ROG},
-        {LINE_PROART, THEME_PROART},
-        {LINE_MAINSTREAM, THEME_STANDARD},
-        {LINE_UNKNOWN, THEME_STANDARD},
-    };
-    for (size_t i = 0; i < COUNT(automatic); i++) {
-        theme_apply(THEME_AUTO, automatic[i].line);
-        const Palette *chosen = palette;
-        theme_apply(automatic[i].same_as, LINE_UNKNOWN);
-        check(chosen == palette, "auto", "follows the kind of monitor");
-    }
     TextRendering r;
     for (int i = 0; i < TEXT_RENDERING_COUNT; i++) {
         check(text_rendering_from_id(text_rendering_id((TextRendering)i), &r)
@@ -127,8 +117,8 @@ static void test_languages(void) {
 }
 
 int main(void) {
-    for (int i = 0; i < THEME_AUTO; i++)
-        test_contrast((Theme)i);
+    for (int i = 0; i < PALETTE_COUNT; i++)
+        test_contrast((PaletteName)i);
     test_themes();
     test_languages();
     if (!failures) printf("theme: all passed\n");

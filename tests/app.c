@@ -21,6 +21,7 @@
 #include "app/navigation.c"
 #include "app/shortcuts.c"
 #include "app/words.c"
+#include "saved/appearance.c"
 #include "saved/preferences.c"
 #include "service/messages.c"
 #include "service/server.c"
@@ -32,7 +33,6 @@
 #include "service/worker_hotkeys.c"
 #include "service/worker_monitor.c"
 #include "service/worker_write.c"
-#include "ui/theme.c"
 #ifdef _WIN32
 #include "system/autostart_windows.c"
 #undef MOD_ALT // here it means the one of window.h
@@ -591,6 +591,35 @@ static void test_settings(void) {
     write_settings("not json");
     loaded = settings_load();
     CHECK(same_settings(&loaded, &d));
+}
+
+// "Auto" follows the kind of monitor, the others do not.
+static void test_theme(void) {
+    static const struct {
+        Theme theme;
+        ProductLine line;
+        PaletteName palette;
+    } expected[] = {
+        {THEME_AUTO, LINE_GAMING, PALETTE_ROG},
+        {THEME_AUTO, LINE_PROART, PALETTE_PROART},
+        {THEME_AUTO, LINE_MAINSTREAM, PALETTE_STANDARD},
+        {THEME_AUTO, LINE_UNKNOWN, PALETTE_STANDARD},
+        {THEME_ROSE_PINE, LINE_GAMING, PALETTE_ROSE_PINE},
+        {THEME_ROSE_PINE_LIGHT, LINE_PROART, PALETTE_ROSE_PINE_LIGHT},
+        {THEME_ROG, LINE_PROART, PALETTE_ROG},
+        {THEME_STANDARD, LINE_GAMING, PALETTE_STANDARD},
+        {THEME_PROART, LINE_GAMING, PALETTE_PROART},
+    };
+    for (size_t i = 0; i < COUNT(expected); i++) {
+        AppMonitor monitor = {.line = expected[i].line};
+        App a = {
+            .monitors = &monitor, .monitor_count = 1, .settings = {.theme = expected[i].theme}};
+        app_sync_theme(&a);
+        CHECK(a.palette == expected[i].palette);
+    }
+    App without = {.settings = {.theme = THEME_AUTO}};
+    app_sync_theme(&without);
+    CHECK(without.palette == PALETTE_STANDARD);
 }
 
 static FeatureState slider(const char *key, u16 current, u16 max, const char *text) {
@@ -1674,28 +1703,14 @@ static void test_shutdown(App *a) {
 
 int main(void) {
     static void (*const SMALL[])(void) = {
-        test_ids,
-        test_pages,
-        test_settings,
-        test_slider_text,
-        test_baseline,
-        test_footer,
-        test_locks,
-        test_show_commands,
-        test_shortcut_keys,
-        test_gamepad,
-        test_autostart,
-        test_queue_order,
-        test_interrupts,
-        test_linked_monitors,
-        test_blue_light,
-        test_revert,
-        test_crosshair_limits,
-        test_osd_remote,
-        test_linked_settings,
-        test_cli_updates_baselines,
-        test_toggle_batch,
-        test_late_answer,
+        test_ids,           test_pages,           test_settings,
+        test_theme,         test_slider_text,     test_baseline,
+        test_footer,        test_locks,           test_show_commands,
+        test_shortcut_keys, test_gamepad,         test_autostart,
+        test_queue_order,   test_interrupts,      test_linked_monitors,
+        test_blue_light,    test_revert,          test_crosshair_limits,
+        test_osd_remote,    test_linked_settings, test_cli_updates_baselines,
+        test_toggle_batch,  test_late_answer,
     };
     static void (*const WHOLE[])(App *a) = {
         test_optimistic_write, test_dragging,        test_unplugging,
