@@ -1,5 +1,5 @@
 #include "commands.h"
-#include "../platform/platform.h"
+#include "base/folders.h"
 
 void print_json(Arena *a, const Json *j) { out_fmt("%s\n", json_text(a, j, true)); }
 

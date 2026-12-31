@@ -1,6 +1,6 @@
 // Draws every widget in every theme without a window. "gallery FOLDER [SCALE]" saves the pictures there as .ppm files to look at;
 // without arguments it only checks that all of it can be drawn.
-#include "../src/gui/ui.h"
+#include "ui/ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 

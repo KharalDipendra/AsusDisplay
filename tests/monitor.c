@@ -1,7 +1,7 @@
 // The monitor driver on stand-in monitors: a table of values for each, and a log of what was read and written.
-#include "automation/profiles.h"
-#include "device/monitor.h"
-#include "platform/platform.h"
+#include "saved/profiles.h"
+#include "monitor/monitor.h"
+#include "base/folders.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>

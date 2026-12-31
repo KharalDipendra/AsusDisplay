@@ -1,0 +1,25 @@
+# The layout of the C code. `make format` applies it, `make format-check` is part of `make check`.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AlwaysBreakBeforeMultilineStrings: false
+AlignAfterOpenBracket: Align
+AlignEscapedNewlines: Left
+BreakBeforeBinaryOperators: NonAssignment
+IndentCaseLabels: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+PenaltyBreakAssignment: 40
+PenaltyReturnTypeOnItsOwnLine: 1000
+ReflowComments: true
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+SpaceAfterCStyleCast: false
+Cpp11BracedListStyle: true
+ForEachMacros: [JSON_EACH]

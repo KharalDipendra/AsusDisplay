@@ -19,19 +19,21 @@ COMMA    := ,
 # Without -ffp-contract=off the last digits of a result would depend on the processor it was built for.
 ALL_CFLAGS = -std=gnu11 -ffp-contract=off $(CFLAGS) $(WARN) -Isrc -ffunction-sections -fdata-sections -MMD -MP
 
-# main.c is kept out of the archive below so that tests can link everything else.
-MODULES := base protocol transport device automation platform update
-CORE    := $(foreach m,$(MODULES),$(wildcard src/$m/*.c))
-CLI     := $(wildcard src/cli/*.c)
-GUI     := $(filter-out src/gui/main.c,$(wildcard src/gui/*.c))
-TESTS   := $(wildcard tests/*.c)
+# What each program is made of. docs/ARCHITECTURE.md says what the parts are for.
+# main.c is kept out of the archives below so that tests can link everything else.
+CORE_PARTS := base bus monitor gadgets system online saved remote
+APP_PARTS  := service draw desktop ui app
+CORE := $(foreach p,$(CORE_PARTS),$(wildcard src/$p/*.c))
+CLI  := $(wildcard src/cli/*.c)
+GUI  := $(filter-out src/app/main.c,$(foreach p,$(APP_PARTS),$(wildcard src/$p/*.c src/$p/*/*.c)))
+TESTS := $(wildcard tests/*.c)
 
 ifeq ($(OS),windows)
   CC       := x86_64-w64-mingw32-gcc
   AR       := x86_64-w64-mingw32-ar
   WINDRES  := x86_64-w64-mingw32-windres
   EXE      := .exe
-  OTHER    := linux
+  NOT_HERE := %_linux.c src/desktop/x11/% src/desktop/wayland/% src/desktop/dbus/%
   PLATFORM := -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -Wno-float-conversion
   LIBS     := -static -lbcrypt -ldxva2 -lsetupapi -lhid -lwinhttp -lws2_32 -lgdi32 -lshell32 -lole32 -ladvapi32 -luser32 -lmscms -lshcore
   LDFLAGS  := -Wl,--gc-sections $(if $(DEBUG),,-s)
@@ -41,7 +43,7 @@ ifeq ($(OS),windows)
 else
   CC       ?= cc
   EXE      :=
-  OTHER    := windows
+  NOT_HERE := %_windows.c src/desktop/windows/%
   PLATFORM := -D_GNU_SOURCE -fPIE
   LIBS     := -lpthread -lm
   LDFLAGS  := -pie -Wl,--gc-sections,--as-needed,-z,relro,-z,now $(if $(DEBUG),-fsanitize=address$(COMMA)undefined,-s)
@@ -50,8 +52,8 @@ else
   RESOURCE :=
 endif
 
-# A file ending in _linux.c or _windows.c is only for that system.
-only    = $(filter-out %_$(OTHER).c,$1)
+# A file ending in _linux.c or _windows.c is only for that system, and so are the folders named after a protocol or system.
+only    = $(filter-out $(NOT_HERE),$1)
 objects = $(patsubst %.c,$(BUILD)/%.o,$(call only,$1))
 
 LIB_OBJ := $(call objects,$(CORE))
@@ -68,7 +70,7 @@ $(LIBRARY): $(LIB_OBJ)
 $(GUI_LIBRARY): $(GUI_OBJ)
 $(LIBRARY) $(GUI_LIBRARY):
 	@rm -f $@
-	$(AR) rcs $@ $^
+	$(AR) qcs $@ $^
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -81,7 +83,7 @@ $(BUILD)/packaging/windows/app.res: packaging/windows/app.rc packaging/windows/a
 $(BUILD)/asusdisplay$(EXE): $(CLI_OBJ) $(RESOURCE) $(LIBRARY)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
-$(BUILD)/asusdisplay-gui$(EXE): $(BUILD)/src/gui/main.o $(RESOURCE) $(GUI_LIBRARY) $(LIBRARY)
+$(BUILD)/asusdisplay-gui$(EXE): $(BUILD)/src/app/main.o $(RESOURCE) $(GUI_LIBRARY) $(LIBRARY)
 	$(CC) $(LDFLAGS) $(WINDOWED) $^ $(LIBS) $(GUI_LIBS) -o $@
 
 # Every tests/NAME.c is a program of its own that exits 0 when it passes.
@@ -110,6 +112,6 @@ version:
 clean:
 	rm -rf build
 
--include $(LIB_OBJ:.o=.d) $(CLI_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(BUILD)/src/gui/main.d $(patsubst tests/%.c,$(BUILD)/tests/%.d,$(TESTS))
+-include $(LIB_OBJ:.o=.d) $(CLI_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(BUILD)/src/app/main.d $(patsubst tests/%.c,$(BUILD)/tests/%.d,$(TESTS))
 .PHONY: all tests check install version clean
 .SECONDARY:

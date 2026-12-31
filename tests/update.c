@@ -1,7 +1,7 @@
 // Updates: which version is newer, which file fits this installation, and that nothing unverified is ever installed.
-#include "../src/base/sha256.h"
-#include "../src/platform/platform.h"
-#include "../src/update/update.h"
+#include "base/sha256.h"
+#include "base/folders.h"
+#include "online/update.h"
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32

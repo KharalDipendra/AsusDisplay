@@ -1,8 +1,8 @@
 // What each command does once the command line has been read. A command prints its result itself, as text or as JSON, and returns
 // false with the reason in `err` when it fails.
 #pragma once
-#include "../base/json.h"
-#include "../device/monitor.h"
+#include "base/json.h"
+#include "monitor/monitor.h"
 #include "args.h"
 
 // Lets a running app do the work, so the two never talk to a monitor at the same time.

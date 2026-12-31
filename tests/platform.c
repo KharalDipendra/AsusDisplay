@@ -1,9 +1,9 @@
 // Settings files, the connection between the app and the command-line tool, colour profiles and display settings.
-#include "../src/platform/daemon_ipc.h"
-#include "../src/platform/icc.h"
-#include "../src/platform/os_controls.h"
-#include "../src/platform/platform.h"
-#include "../src/protocol/catalog.h"
+#include "remote/connection.h"
+#include "system/icc.h"
+#include "system/os_controls.h"
+#include "base/folders.h"
+#include "monitor/catalog.h"
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>

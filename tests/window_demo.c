@@ -3,7 +3,7 @@
 //   drag the top bar, double-click it, use its three squares (minimise, maximise, close) and the window's edges
 //   the row of squares shows each pointer; Ctrl+C and Ctrl+V copy and paste; Ctrl+O, Ctrl+S and Ctrl+F open dialogs; Ctrl+N notifies;
 //   Ctrl+H hides the window (click the tray icon to get it back); Ctrl+U opens a link; Ctrl+Q quits; Ctrl+Alt+K is system-wide
-#include "../src/gui/window.h"
+#include "desktop/window.h"
 #include <stdio.h>
 #include <stdlib.h>
 

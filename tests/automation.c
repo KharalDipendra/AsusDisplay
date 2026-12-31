@@ -1,9 +1,9 @@
 // Profiles, schedule, program rules and keyboard shortcuts. The settings files are compared with what version 1.2 wrote.
-#include "automation/appsync.h"
-#include "automation/hotkeys.h"
-#include "automation/profiles.h"
-#include "automation/schedule.h"
-#include "platform/platform.h"
+#include "saved/program_rules.h"
+#include "saved/shortcuts.h"
+#include "saved/profiles.h"
+#include "saved/schedule.h"
+#include "base/folders.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>

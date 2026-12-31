@@ -1,8 +1,8 @@
 // Fonts, the shape rasteriser and the renderer. Needs no window. The font checks use a small font made here; the damage test also uses
 // whatever fonts the system has.
-#include "../src/gui/draw.h"
-#include "../src/gui/font.h"
-#include "../src/gui/path.h"
+#include "draw/draw.h"
+#include "draw/font.h"
+#include "draw/path.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

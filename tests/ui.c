@@ -1,6 +1,6 @@
 // What the widgets do when they are clicked, dragged and typed into. Events are made here and the picture goes to plain memory.
-#include "../src/gui/desktop.h"
-#include "../src/gui/ui_core.h"
+#include "desktop/desktop.h"
+#include "ui/core.h"
 #include <stdio.h>
 #include <stdlib.h>
 

@@ -1,34 +1,34 @@
 // The desktop app without its window: state, worker thread, local server and shortcuts, against monitors that exist only here.
 //
 // The app's files are included rather than linked, because the library holds none of them and some tests look inside.
-#include "../src/gui/app.c"
-#include "../src/gui/app_actions.c"
-#include "../src/gui/app_rules.c"
-#include "../src/gui/app_state.c"
-#include "../src/gui/daemon.c"
-#include "../src/gui/gamepad.c"
-#include "../src/gui/i18n.c"
-#include "../src/gui/messages.c"
-#include "../src/gui/navigation.c"
-#include "../src/gui/settings.c"
-#include "../src/gui/shortcuts.c"
-#include "../src/gui/theme.c"
-#include "../src/gui/worker.c"
-#include "../src/gui/worker_automation.c"
-#include "../src/gui/worker_baseline.c"
-#include "../src/gui/worker_cli.c"
-#include "../src/gui/worker_devices.c"
-#include "../src/gui/worker_hotkeys.c"
-#include "../src/gui/worker_monitor.c"
-#include "../src/gui/worker_write.c"
+#include "app/app.c"
+#include "app/app_actions.c"
+#include "app/app_rules.c"
+#include "app/app_state.c"
+#include "service/server.c"
+#include "desktop/gamepad.c"
+#include "app/words.c"
+#include "service/messages.c"
+#include "app/navigation.c"
+#include "saved/preferences.c"
+#include "app/shortcuts.c"
+#include "ui/theme.c"
+#include "service/worker.c"
+#include "service/worker_automation.c"
+#include "service/worker_baseline.c"
+#include "service/worker_cli.c"
+#include "service/worker_devices.c"
+#include "service/worker_hotkeys.c"
+#include "service/worker_monitor.c"
+#include "service/worker_write.c"
 #ifdef _WIN32
-#include "../src/gui/autostart_windows.c"
+#include "system/autostart_windows.c"
 #undef MOD_ALT  // here it means the one of window.h
 #undef MOD_SHIFT
 #else
-#include "../src/gui/autostart_linux.c"
+#include "system/autostart_linux.c"
 #endif
-#include "../src/automation/appsync_system.h"
+#include "system/programs.h"
 #include <stdlib.h>
 
 // ---------------------------------------------------------------- checks

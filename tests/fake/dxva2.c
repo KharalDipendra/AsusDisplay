@@ -5,7 +5,7 @@
 //   FAKE_MONITORS=/tmp/desk WINEDLLOVERRIDES=dxva2=n wine DIR/asusdisplay.exe status
 //
 // Wine has one screen, so every .mon file is a clone on it. Windows keeps one EDID per screen: that of the first file in the folder.
-#include "../../src/base/base.h"
+#include "base/base.h"
 #include <stdio.h>
 #include <windows.h>
 #include <physicalmonitorenumerationapi.h>

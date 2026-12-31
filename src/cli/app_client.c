@@ -1,7 +1,7 @@
 // Hands a command to the running app and prints what it answers.
 #include "commands.h"
-#include "../base/fields.h"
-#include "../platform/daemon_ipc.h"
+#include "base/fields.h"
+#include "remote/connection.h"
 
 static Json *request_for(Arena *a, const Args *args) {
     static const char *const names[] = {

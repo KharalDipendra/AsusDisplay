@@ -1,6 +1,6 @@
 // The command line: what the user asked for, after checking.
 #pragma once
-#include "../base/base.h"
+#include "base/base.h"
 
 typedef enum {
     CMD_NONE, CMD_HELP,

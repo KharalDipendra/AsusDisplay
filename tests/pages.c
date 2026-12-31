@@ -1,7 +1,7 @@
 // Draws every page of the app without a window, with an invented state that has something in every list. Two things on one page must
 // not share an id: a click on one would press the other as well. Also checks what is left without a monitor and after closing the window.
-#include "../src/gui/ui_input.c"  // rather than linked, because the test looks at what can be clicked
-#include "../src/gui/pages.h"
+#include "ui/input.c"  // rather than linked, because the test looks at what can be clicked
+#include "app/pages/pages.h"
 #include <stdio.h>
 #include <stdlib.h>
 

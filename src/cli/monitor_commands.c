@@ -1,11 +1,11 @@
 // Commands that work on a monitor: reading and changing settings, reports, saving and applying profiles.
 #include "commands.h"
-#include "../automation/profiles.h"
-#include "../device/color_report.h"
-#include "../device/firmware.h"
-#include "../device/zenscreen.h"
-#include "../platform/os_controls.h"
-#include "../platform/report.h"
+#include "saved/profiles.h"
+#include "online/color_report.h"
+#include "online/firmware.h"
+#include "monitor/battery_care.h"
+#include "system/os_controls.h"
+#include "remote/report.h"
 
 // ---------------------------------------------------------------- JSON pieces
 

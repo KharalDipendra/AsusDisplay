@@ -1,11 +1,11 @@
 // Light bar, ASUS Dial, ZenScreen battery care, firmware checks and factory colour reports, on stand-ins for the devices and the server.
-#include "device/color_report.h"
-#include "device/dial.h"
-#include "device/firmware.h"
-#include "device/lightbar.h"
-#include "device/zenscreen.h"
-#include "platform/platform.h"
-#include "transport/http.h"
+#include "online/color_report.h"
+#include "gadgets/dial.h"
+#include "online/firmware.h"
+#include "gadgets/lightbar.h"
+#include "monitor/battery_care.h"
+#include "base/folders.h"
+#include "bus/http.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>

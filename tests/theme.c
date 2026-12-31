@@ -1,6 +1,6 @@
 // Colours that can be read, and names that survive being stored.
-#include "../src/gui/i18n.h"
-#include "../src/gui/theme.h"
+#include "app/words.h"
+#include "ui/theme.h"
 #include <math.h>
 #include <stdio.h>
 

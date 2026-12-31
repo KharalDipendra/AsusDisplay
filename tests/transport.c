@@ -1,7 +1,7 @@
 // The parts of the transports that need no hardware: which buses to try, HID matching, addresses and headers.
-#include "../src/transport/ddc_parts.h"
-#include "../src/transport/hid.h"
-#include "../src/transport/http.h"
+#include "bus/ddc_parts.h"
+#include "bus/hid.h"
+#include "bus/http.h"
 #ifndef _WIN32
 #include <fcntl.h>
 #include <stdlib.h>
