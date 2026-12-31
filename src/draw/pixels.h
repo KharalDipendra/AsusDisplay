@@ -11,12 +11,14 @@ typedef struct {
     size_t count;
 } RectList;
 
-Rect rect_intersect(Rect a, Rect b); // w and h are 0 when they do not touch
+// w and h are 0 when they do not touch.
+Rect rect_intersect(Rect a, Rect b);
 Rect rect_inset(Rect r, int dx, int dy);
 bool rect_contains(Rect r, int x, int y);
 bool rect_covers(Rect outer, Rect inner);
 
-typedef u32 Color; // 0xAARRGGBB, not premultiplied
+// 0xAARRGGBB, not premultiplied.
+typedef u32 Color;
 
 Color color_fade(Color c, float opacity);
 static inline bool color_visible(Color c) {

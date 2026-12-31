@@ -5,6 +5,7 @@
 #include "base/clock.h"
 #include "base/text.h"
 #include "base/utf8.h"
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -110,6 +111,17 @@ void x11_clipboard_event(const XEvent *e) {
     }
 }
 
+// Handles what the server sends, or waits for that until `deadline`. What it means for the app
+// stays in the queue meanwhile, so pump_events(), which returns while there is something in there,
+// would not wait.
+static void wait_for_server(u64 deadline) {
+    x_flush();
+    if (x11_handle_events()) return;
+    i64 left = (i64)deadline - (i64)now_ms();
+    struct pollfd p = {.fd = x11_socket(), .events = POLLIN};
+    if (left > 0) poll(&p, 1, (int)left);
+}
+
 // Asks the owner for the clipboard in one form and waits, as long as more of it keeps coming.
 static bool ask_for(u32 target, Arena *a) {
     enum { PATIENCE_MS = 1000 };
@@ -118,10 +130,8 @@ static bool ask_for(u32 target, Arena *a) {
     x_convert_selection(x11.helper_window, atom(A_CLIPBOARD), target, atom(A_CLIP_DATA), x11.time);
     size_t had = 0;
     u64 deadline = now_ms() + PATIENCE_MS;
-    while (in->waiting && !x11.connection.dead) {
-        u64 now = now_ms();
-        if (now >= deadline) break;
-        pump_events((int)(deadline - now));
+    while (in->waiting && !x11_gone() && now_ms() < deadline) {
+        wait_for_server(deadline);
         if (in->text.len != had) deadline = now_ms() + PATIENCE_MS;
         had = in->text.len;
     }

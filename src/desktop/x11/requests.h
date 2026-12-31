@@ -61,11 +61,7 @@ void x_destroy_window(u32 window);
 void x_select_input(u32 window, u32 event_mask);
 void x_define_cursor(u32 window, u32 cursor);
 void x_map_window(u32 window);
-void x_unmap_window(u32 window);
-void x_move_window(u32 window, int x, int y);
 void x_resize_window(u32 window, int width, int height);
-// Where the point 0, 0 of `source` is in `destination`.
-bool x_translate_origin(u32 source, u32 destination, int *x, int *y);
 
 // ---- properties: named data that a window carries
 

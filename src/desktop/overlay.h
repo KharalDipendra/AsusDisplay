@@ -1,11 +1,12 @@
 // Windows on top of everything that let every click through and need no attention. Only Windows has
 // them; on Linux these functions do nothing.
 #pragma once
-#include "window.h"
 #include "base/types.h"
+#include "draw/pixels.h"
 
 typedef struct {
-    u32 background, border, text; // 0xRRGGBB
+    // 0xRRGGBB.
+    u32 background, border, text;
 } BadgeColors;
 
 // A number in the lower left corner of a screen, for two seconds. `screen` is the part of the

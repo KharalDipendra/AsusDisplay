@@ -81,10 +81,6 @@ static void dialog_thread(void *unused) {
 
 // ---- on the main thread
 
-static char *copy_or_null(Arena *a, const char *text) {
-    return text ? str_dup(a, text) : NULL;
-}
-
 bool dialog_open(const DialogOptions *o) {
     FileDialog *dialog = &desktop.dialog;
     if (dialog->open) return false;
@@ -93,9 +89,9 @@ bool dialog_open(const DialogOptions *o) {
     dialog->path = NULL;
     dialog->owner = desktop.window.hwnd;
     dialog->options = (DialogOptions){.kind = o->kind,
-                                      .title = copy_or_null(a, o->title),
-                                      .name = copy_or_null(a, o->name),
-                                      .filter = copy_or_null(a, o->filter)};
+                                      .title = str_dup(a, o->title),
+                                      .name = str_dup(a, o->name),
+                                      .filter = str_dup(a, o->filter)};
     Thread thread;
     dialog->open = thread_start(&thread, dialog_thread, NULL);
     if (!dialog->open) return false;

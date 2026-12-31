@@ -15,10 +15,8 @@ static void show_shape(Cursor c) {
         [CURSOR_RESIZE_V] = 27,    // ns_resize
         [CURSOR_RESIZE_NWSE] = 29, // nwse_resize
         [CURSOR_RESIZE_NESW] = 28, // nesw_resize
-        [CURSOR_MOVE] = 13,        // move
-        [CURSOR_FORBIDDEN] = 15,   // not_allowed
     };
-    CursorState *cursor = &wayland.cursor;
+    WaylandCursor *cursor = &wayland.cursor;
     if (!cursor->shape_device)
         cursor->shape_device = wp_cursor_shape_manager_get_pointer(
             wayland.globals.cursor_shape_manager, wayland.pointer.object);
@@ -28,7 +26,7 @@ static void show_shape(Cursor c) {
 // A buffer's sides have to be multiples of the scale, so there may be an empty margin at the right
 // and the bottom.
 static bool copy_image(const CursorImage *image, int scale) {
-    SharedBuffer *to = &wayland.cursor.image;
+    WaylandBuffer *to = &wayland.cursor.image;
     int width = (image->width + scale - 1) / scale * scale;
     int height = (image->height + scale - 1) / scale * scale;
     shared_buffer_free(to);
@@ -39,7 +37,7 @@ static bool copy_image(const CursorImage *image, int scale) {
 }
 
 static void show_image(Cursor c) {
-    CursorState *cursor = &wayland.cursor;
+    WaylandCursor *cursor = &wayland.cursor;
     // Rather too fine than too coarse.
     float wanted = wayland.window.scale;
     int scale = MAX((int)wanted, 1);
@@ -63,7 +61,7 @@ static void show_image(Cursor c) {
 }
 
 void wayland_show_cursor(void) {
-    CursorState *cursor = &wayland.cursor;
+    WaylandCursor *cursor = &wayland.cursor;
     Cursor c = desktop.window.cursor;
     float scale = wayland.window.scale;
     if (!wayland.pointer.inside || c >= CURSOR_COUNT) return;
@@ -75,6 +73,17 @@ void wayland_show_cursor(void) {
     else
         show_image(c);
     wayland_flush();
+}
+
+void wayland_cursor_forget(void) {
+    wayland.cursor.shown = CURSOR_COUNT;
+}
+
+void wayland_cursor_pointer_gone(void) {
+    u32 *device = &wayland.cursor.shape_device;
+    if (*device) wp_cursor_shape_device_destroy(*device);
+    forget_object(*device);
+    *device = 0;
 }
 
 void wayland_cursor_free(void) {

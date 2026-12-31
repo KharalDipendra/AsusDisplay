@@ -7,7 +7,7 @@
 enum { WHEEL_UP = 4, WHEEL_DOWN = 5, WHEEL_LEFT = 6, WHEEL_RIGHT = 7 };
 
 static void wheel_click(int number, X11Press at) {
-    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.x = at.x, .y = at.y, .mods = at.mods}};
+    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.mods = at.mods}};
     switch (number) {
     case WHEEL_UP: e.wheel.dy = LINES_PER_STEP; break;
     case WHEEL_DOWN: e.wheel.dy = -LINES_PER_STEP; break;

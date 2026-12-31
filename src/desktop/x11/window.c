@@ -6,14 +6,6 @@
 #include "base/error.h"
 #include <string.h>
 
-static int to_pixels(int points, float scale) {
-    return (int)((float)points * scale + 0.5f);
-}
-
-static void push_state_event(void) {
-    push_event((DesktopEvent){.kind = EV_STATE});
-}
-
 static void push_size_event(int width, int height, float scale) {
     push_event((DesktopEvent){.kind = EV_RESIZE,
                               .resize = {.width = width, .height = height, .scale = scale}});
@@ -63,7 +55,6 @@ bool x11_window_open(Window *w, Err *err) {
     w->height = to_pixels(w->want_height, w->scale);
     create_window(w->width, w->height);
     x11_set_hints();
-    x11_forget_keys();
     x11_xinput2_start();
     push_size_event(w->width, w->height, w->scale);
     return true;
@@ -87,9 +78,10 @@ u32 x11_window_id(void) {
     return x11.window.id;
 }
 
-// ---- showing and hiding
+// ---- showing
 
-void x11_ask_manager(X11AtomIndex message, const u32 data[5]) {
+// Asks the window manager to do something with our window.
+static void ask_manager(X11AtomIndex message, const u32 data[5]) {
     XClientMessageEvent e = {.type = X_CLIENT_MESSAGE,
                              .format = 32,
                              .window = x11.window.id,
@@ -98,59 +90,19 @@ void x11_ask_manager(X11AtomIndex message, const u32 data[5]) {
     x_send_event(x11.screen.root, WANT_SUBSTRUCTURE, &e);
 }
 
-static void appear(Window *w) {
-    const char *startup_id = desktop.startup_id;
-    const u32 maximized[] = {atom(A_NET_WM_STATE_MAXIMIZED_VERT),
-                             atom(A_NET_WM_STATE_MAXIMIZED_HORZ)};
-    // The window manager forgot it when the window was hidden.
-    if (w->maximized)
-        x_change_property_words(x11.window.id, atom(A_NET_WM_STATE), ATOM_ATOM, maximized,
-                                COUNT(maximized));
-    if (*startup_id)
-        x_change_property_text(x11.window.id, atom(A_NET_STARTUP_ID), atom(A_UTF8_STRING),
-                               startup_id, strlen(startup_id));
-    x_map_window(x11.window.id);
-    w->visible = true;
-    push_state_event();
-    x11_finish_startup();
-}
-
-void x11_window_show(Window *w) {
+void x11_window_show(void) {
     // The person asked for it, so that it isn't held back as a window that pushes itself forward.
     enum { SOURCE_PAGER = 2 };
-    if (!w->visible)
-        appear(w);
-    else
-        x_map_window(x11.window.id); // brings it back when it is minimised
-    x11_ask_manager(A_NET_ACTIVE_WINDOW, (const u32[5]){SOURCE_PAGER, x11.time});
+    // Also brings it back when it is minimised.
+    x_map_window(x11.window.id);
+    x11_finish_startup();
+    ask_manager(A_NET_ACTIVE_WINDOW, (const u32[5]){SOURCE_PAGER, x11.time});
     x_flush();
-}
-
-// So that it comes back in the same place, whatever the window manager would choose.
-static void remember_place(const Window *w) {
-    X11Window *own = &x11.window;
-    if (w->maximized || w->minimized) return;
-    if (!x_translate_origin(own->id, x11.screen.root, &own->x, &own->y)) return;
-    own->placed = true;
-    x11_set_size_hints();
-    x_move_window(own->id, own->x, own->y);
-}
-
-void x11_window_hide(Window *w) {
-    if (!w->visible) return;
-    w->visible = w->focused = w->minimized = false;
-    x_unmap_window(x11.window.id);
-    // A minimised window is unmapped already, so the manager is told as well.
-    XUnmapEvent e = {.type = X_UNMAP_NOTIFY, .event = x11.screen.root, .window = x11.window.id};
-    x_send_event(x11.screen.root, WANT_SUBSTRUCTURE, &e);
-    remember_place(w);
-    x_flush();
-    push_state_event();
 }
 
 void x11_window_minimize(void) {
     enum { ICONIC_STATE = 3 };
-    x11_ask_manager(A_WM_CHANGE_STATE, (const u32[5]){ICONIC_STATE});
+    ask_manager(A_WM_CHANGE_STATE, (const u32[5]){ICONIC_STATE});
     x_flush();
 }
 
@@ -160,9 +112,9 @@ enum { SOURCE_APPLICATION = 1 };
 
 void x11_window_toggle_maximize(void) {
     enum { NET_WM_STATE_TOGGLE = 2 };
-    x11_ask_manager(A_NET_WM_STATE,
-                    (const u32[5]){NET_WM_STATE_TOGGLE, atom(A_NET_WM_STATE_MAXIMIZED_VERT),
-                                   atom(A_NET_WM_STATE_MAXIMIZED_HORZ), SOURCE_APPLICATION});
+    ask_manager(A_NET_WM_STATE,
+                (const u32[5]){NET_WM_STATE_TOGGLE, atom(A_NET_WM_STATE_MAXIMIZED_VERT),
+                               atom(A_NET_WM_STATE_MAXIMIZED_HORZ), SOURCE_APPLICATION});
     x_flush();
 }
 
@@ -178,8 +130,8 @@ static const u8 RESIZE_DIRECTIONS[] = {
 static void hand_over_drag(u32 direction) {
     X11Press p = x11.pointer.last_press;
     x_ungrab_pointer();
-    x11_ask_manager(A_NET_WM_MOVERESIZE, (const u32[5]){(u32)p.root_x, (u32)p.root_y, direction,
-                                                        (u32)p.button, SOURCE_APPLICATION});
+    ask_manager(A_NET_WM_MOVERESIZE, (const u32[5]){(u32)p.root_x, (u32)p.root_y, direction,
+                                                    (u32)p.button, SOURCE_APPLICATION});
     x_flush();
     push_event(
         (DesktopEvent){.kind = EV_MOUSE_UP, .mouse = {.x = p.x, .y = p.y, .button = p.button}});
@@ -239,7 +191,6 @@ static void confirm_size_drawn(void) {
 
 void x11_window_present(const Rect *changed, size_t count) {
     if (!x11.picture.pixels) return;
-    x11.picture.drawn = true;
     confirm_size_drawn();
     x11_picture_present(changed, count);
 }
@@ -248,18 +199,16 @@ void x11_window_present(const Rect *changed, size_t count) {
 
 static void read_state(Window *w) {
     XProperty p = x_get_property(x11.window.id, atom(A_NET_WM_STATE), false);
-    bool vertical = false, horizontal = false, hidden = false;
+    bool vertical = false, horizontal = false;
     for (size_t i = 0; p.format == 32 && i + 4 <= p.len; i += 4) {
         u32 state = get32(p.data + i);
         if (state == atom(A_NET_WM_STATE_MAXIMIZED_VERT)) vertical = true;
         if (state == atom(A_NET_WM_STATE_MAXIMIZED_HORZ)) horizontal = true;
-        if (state == atom(A_NET_WM_STATE_HIDDEN)) hidden = true;
     }
     bool maximized = vertical && horizontal;
-    if (!w->visible || (maximized == w->maximized && hidden == w->minimized)) return;
+    if (maximized == w->maximized) return;
     w->maximized = maximized;
-    w->minimized = hidden;
-    push_state_event();
+    push_event((DesktopEvent){.kind = EV_STATE});
 }
 
 // "Are you alive?" goes back as it came.
@@ -307,7 +256,7 @@ static void focus_changed(Window *w, const XFocusEvent *e) {
     if (e->mode != MODE_NORMAL && e->mode != MODE_WHILE_GRABBED) return;
     if (e->detail >= DETAIL_POINTER || in == w->focused) return;
     w->focused = in;
-    x11_forget_keys();
+    x11_keyboard_forget();
     push_event((DesktopEvent){.kind = in ? EV_FOCUS : EV_BLUR});
 }
 

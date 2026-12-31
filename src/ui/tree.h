@@ -11,15 +11,18 @@ typedef struct {
     const TextLine *line;
     int line_height;
     Color color;
-    bool one_line; // ends with an ellipsis instead of continuing on a new line
+    // Ends with an ellipsis instead of continuing on a new line.
+    bool one_line;
 } TextNode;
 typedef struct {
     Icon icon;
     Color color;
 } IconNode;
-#define SLIDER_THUMB 16.0f // points; its middle never gets closer to the ends than half of this
+// Points; its middle never gets closer to the ends than half of this.
+#define SLIDER_THUMB 16.0f
 typedef struct {
-    float ratio; // 0 to 1
+    // 0 to 1.
+    float ratio;
     bool held;
 } SliderNode;
 typedef struct {
@@ -27,30 +30,43 @@ typedef struct {
     int line_height;
     Color color;
     bool focused;
-    float scroll, caret, select_from, select_to; // pixels within the text
+    // Pixels within the text.
+    float scroll, caret, select_from, select_to;
 } FieldNode;
 
 typedef struct Node Node;
 struct Node {
     NodeKind kind;
-    Box box; // as the widget described it, in points
+    // As the widget described it, in points.
+    Box box;
     Node *parent, *first, *last, *next;
-    float opacity;      // everything around it included
-    bool closes_parent; // ui_end() closes the box around it too
-    bool holds_rows;    // a card, or something inside one that takes rows
+    // Everything around it included.
+    float opacity;
+    // ui_end() closes the box around it too.
+    bool closes_parent;
+    // A card, or something inside one that takes rows.
+    bool holds_rows;
     int row_count;
 
     // From here on, everything is in pixels and filled in by the layout.
+
+    // Taken by padding, border and lines.
     struct {
         int left, top, right, bottom;
-    } inset;            // taken by padding, border and lines
-    int gap;            // between children
-    int want, least;    // the width it would like, and the least it accepts
-    int content_height; // of the children, before scrolling
-    Rect at;            // where it ended up
-    ScrollArea *scroll; // when the box scrolls
+    } inset;
+    // Between children.
+    int gap;
+    // The width it would like, and the least it accepts.
+    int want, least;
+    // Of the children, before scrolling.
+    int content_height;
+    // Where it ended up.
+    Rect at;
+    // When the box scrolls.
+    ScrollArea *scroll;
 
-    union { // for each kind other than NODE_BOX
+    // For each kind other than NODE_BOX.
+    union {
         TextNode text;
         IconNode icon;
         SliderNode slider;
@@ -59,25 +75,34 @@ struct Node {
 };
 
 typedef struct {
-    Arena arena; // for this frame only
+    // For this frame only.
+    Arena arena;
     Node *root;
-    Node *current;      // the box that is open
-    Node *floating[16]; // menus, dialogs and messages, in the order they were opened
+    // The box that is open.
+    Node *current;
+    // Menus, dialogs and messages, in the order they were opened.
+    Node *floating[16];
     size_t floating_count;
-    u32 seeds[64]; // of ui_push_index(): what the hash of an id starts with
+    // Of ui_push_index(): what the hash of an id starts with.
+    u32 seeds[16];
     size_t seed_count;
 } Tree;
 
-void tree_start(Ui *ui); // drops the last frame's boxes and opens the one around all others
+// Drops the last frame's boxes and opens the one around all others.
+void tree_start(Ui *ui);
 void tree_release(Tree *tree);
 
-Node *ui_add(Ui *ui, NodeKind kind, Box box); // at the current place, with nothing in it
-Node *ui_open(Ui *ui, Box box);               // open until ui_end()
-void ui_reopen(Ui *ui, Node *node);           // goes on inside a box that was left
+// At the current place, with nothing in it.
+Node *ui_add(Ui *ui, NodeKind kind, Box box);
+// Open until ui_end().
+Node *ui_open(Ui *ui, Box box);
+// Goes on inside a box that was left.
+void ui_reopen(Ui *ui, Node *node);
 
 // Whole pixels. Halves round down, so 1 point stays 1 pixel up to a scale of 1.5.
 static inline int to_pixels(float points, float scale) {
     float pixels = points * scale;
     return (int)(pixels + 0.4999f);
 }
-int border_pixels(const Box *box, float scale); // one that is there never vanishes
+// One that is there never vanishes.
+int border_pixels(const Box *box, float scale);

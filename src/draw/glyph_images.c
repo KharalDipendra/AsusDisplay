@@ -12,7 +12,8 @@
 // Moves the baseline, the top of the small letters and the top of the capitals onto whole pixels
 // and stretches what lies between, which makes small text sharp. This is known as light hinting.
 typedef struct {
-    float from[3], to[3]; // heights above the baseline in pixels, from the bottom up
+    // Heights above the baseline in pixels, from the bottom up.
+    float from[3], to[3];
     int count;
 } HeightMap;
 
@@ -64,14 +65,14 @@ static float map_height(const HeightMap *map, float y) {
 // Turns three samples per pixel into red, green and blue, each softened with its neighbours so that
 // the colours stay faint.
 static void filter_subpixels(const u8 *samples, int width, int height, u8 *out) {
-    static const int weights[5] = {8, 77, 86, 77, 8}; // of 256
+    static const int WEIGHTS[5] = {8, 77, 86, 77, 8}; // of 256
     int row = 3 * width;
     for (int y = 0; y < height; y++, samples += row) {
         for (int x = 0; x < row; x++) {
             int sum = 0;
             for (int i = 0; i < 5; i++) {
                 int from = x + i - 2;
-                if (from >= 0 && from < row) sum += weights[i] * samples[from];
+                if (from >= 0 && from < row) sum += WEIGHTS[i] * samples[from];
             }
             *out++ = (u8)(sum >> 8);
         }
@@ -81,9 +82,12 @@ static void filter_subpixels(const u8 *samples, int width, int height, u8 *out) 
 // From font units to a place on the mask.
 typedef struct {
     float scale;
-    float shift;     // to the right, less than a pixel
-    float left, top; // of the mask, from the pen
-    int samples;     // for each pixel of the width: 1, or 3 with subpixel smoothing
+    // To the right, less than a pixel.
+    float shift;
+    // Of the mask, from the pen.
+    float left, top;
+    // For each pixel of the width: 1, or 3 with subpixel smoothing.
+    int samples;
     HeightMap heights;
 } Placement;
 

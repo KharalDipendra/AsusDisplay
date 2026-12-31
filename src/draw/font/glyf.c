@@ -6,7 +6,8 @@
 #define MAX_COMPONENTS 128 // in one composite glyph, nested ones included
 #define MAX_DEPTH 8        // of composite glyphs made of composite glyphs
 
-enum { GLYPH_HEADER_SIZE = 10 }; // number of contours and the glyph's box
+// Number of contours and the glyph's box.
+enum { GLYPH_HEADER_SIZE = 10 };
 
 static FontTable find_glyph(const Font *f, u32 glyph) {
     if (glyph >= (u32)f->glyph_count) return (FontTable){0};
@@ -146,7 +147,8 @@ enum {
 // A glyph, and the matrix that every point of it goes through before it is moved to its place.
 typedef struct {
     u32 glyph;
-    float xx, xy, yx, yy; // xy: how much of x goes into y
+    // xy says how much of x goes into y.
+    float xx, xy, yx, yy;
 } Component;
 
 // Moves `at` past the matrix.

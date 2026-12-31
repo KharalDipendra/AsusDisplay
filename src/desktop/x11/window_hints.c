@@ -15,22 +15,20 @@ static void set_words(u32 property, u32 type, const u32 *words, size_t count) {
 }
 
 void x11_set_size_hints(void) {
-    enum { USER_POSITION = 1, PROGRAM_POSITION = 4, PROGRAM_SIZE = 8, PROGRAM_MIN_SIZE = 16 };
+    enum { PROGRAM_SIZE = 8, PROGRAM_MIN_SIZE = 16 };
     const Window *w = &desktop.window;
-    const X11Window *own = &x11.window;
     struct {
         u32 flags;
-        i32 x, y, width, height, min_width, min_height;
+        // Where the window should be is for the window manager to say.
+        i32 x, y;
+        i32 width, height, min_width, min_height;
         // The largest size, steps, proportions and gravity: no wish.
         u32 unused[11];
     } hints = {.flags = PROGRAM_SIZE | PROGRAM_MIN_SIZE,
-               .x = own->x,
-               .y = own->y,
                .width = w->width,
                .height = w->height,
-               .min_width = (int)((float)w->min_width * w->scale + 0.5f),
-               .min_height = (int)((float)w->min_height * w->scale + 0.5f)};
-    if (own->placed) hints.flags |= USER_POSITION | PROGRAM_POSITION;
+               .min_width = to_pixels(w->min_width, w->scale),
+               .min_height = to_pixels(w->min_height, w->scale)};
     set_words(ATOM_WM_NORMAL_HINTS, ATOM_WM_SIZE_HINTS, (const u32 *)&hints, sizeof hints / 4);
 }
 
@@ -45,6 +43,10 @@ static void set_identity(void) {
     const char *title = desktop.window.title;
     set_string(ATOM_WM_NAME, atom(A_UTF8_STRING), title);
     set_string(atom(A_NET_WM_NAME), atom(A_UTF8_STRING), title);
+
+    // Which launch from a menu this window is the answer to.
+    if (*desktop.startup_id)
+        set_string(atom(A_NET_STARTUP_ID), atom(A_UTF8_STRING), desktop.startup_id);
 
     // Lets the window manager end us when we no longer answer.
     char host[256] = "";

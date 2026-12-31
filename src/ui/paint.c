@@ -14,13 +14,13 @@ static void paint_shadow(Ui *ui, Rect at, Shadow shadow, float opacity) {
     typedef struct {
         float down, larger, blur;
     } Part;
-    static const Part parts[][2] = {
+    static const Part PARTS[][2] = {
         [SHADOW_SMALL] = {{1, 0, 3}, {1, -1, 2}},
         [SHADOW_LARGE] = {{10, -3, 15}, {4, -4, 6}},
     };
     if (shadow == SHADOW_NONE) return;
     for (int i = 0; i < 2; i++) {
-        const Part *part = &parts[shadow][i];
+        const Part *part = &PARTS[shadow][i];
         int larger = part->larger < 0 ? -px(ui, -part->larger) : px(ui, part->larger);
         Rect r = rect_inset(at, -larger, -larger);
         r.y += px(ui, part->down);
@@ -153,9 +153,11 @@ static void paint_field(Ui *ui, const Node *node) {
 // ---- what is around a node
 
 typedef struct {
-    Rect visible; // what the clips leave of the window
+    // What the clips leave of the window.
+    Rect visible;
     Layer layer;
-    u32 scroll; // id of the innermost scroll area, or 0
+    // Id of the innermost scroll area, or 0.
+    u32 scroll;
 } Surroundings;
 
 static HitKind hit_kind(const Node *node) {

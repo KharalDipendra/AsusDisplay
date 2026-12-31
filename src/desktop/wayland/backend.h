@@ -17,10 +17,9 @@ bool wayland_handle_events(void);
 
 // ---- window.c and picture.c
 
-bool wayland_window_open(Window *w, bool shown, Err *err);
+bool wayland_window_open(Window *w, Err *err);
 void wayland_window_close(void);
-void wayland_window_show(Window *w);
-void wayland_window_hide(Window *w);
+void wayland_window_show(void);
 void wayland_window_minimize(void);
 void wayland_window_toggle_maximize(const Window *w);
 void wayland_window_start_move(void);

@@ -3,6 +3,8 @@
 #include "font.h"
 #include "base/str_list.h"
 
-void font_files(Arena *a, StrList *out);             // full paths of all of them
-bool font_file_map(const char *path, FontData *out); // read-only memory mapping
+// Full paths of all of them.
+void font_files(Arena *a, StrList *out);
+// Read-only memory mapping.
+bool font_file_map(const char *path, FontData *out);
 void font_file_unmap(FontData data);

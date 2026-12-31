@@ -47,14 +47,9 @@ static bool is_letter_pair(u32 first, u32 second) {
     return letter_case(first) == SMALL && letter_case(second) == CAPITAL;
 }
 
-static bool is_keypad(u32 symbol) {
-    enum { KP_SPACE = 0xFF80, KP_EQUAL = 0xFFBD };
-    return symbol >= KP_SPACE && symbol <= KP_EQUAL;
-}
-
 const char *guess_key_type(const u32 symbols[KEYMAP_LEVELS], int levels) {
     bool letters = is_letter_pair(symbols[0], symbols[1]);
-    bool keypad = is_keypad(symbols[0]) || is_keypad(symbols[1]);
+    bool keypad = symbol_is_keypad(symbols[0]) || symbol_is_keypad(symbols[1]);
     if (levels == 1) return "ONE_LEVEL";
     if (levels == 2) {
         if (letters) return "ALPHABETIC";

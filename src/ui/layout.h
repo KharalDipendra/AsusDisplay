@@ -3,9 +3,12 @@
 #include "tree.h"
 
 typedef struct {
-    int width, height; // pixels
-    float scale;       // pixels per point
+    // Pixels.
+    int width, height;
+    // Pixels per point.
+    float scale;
 } WindowSize;
 
 void layout_tree(Node *root, WindowSize window);
-void layout_floating(Node *node, WindowSize window); // once its parent has its place
+// Once its parent has its place.
+void layout_floating(Node *node, WindowSize window);

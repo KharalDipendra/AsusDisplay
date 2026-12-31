@@ -18,33 +18,38 @@
 #include "requests.h"
 
 // ---- state
+// Any file may read all of it. The type of a member says which file it belongs to, and only that
+// one changes it; the others call its functions. The exception is wayland_stop(), which clears
+// everything at the end.
 
-// The objects that the compositor offers to everybody.
+// wayland.c: the objects that the compositor offers to everybody.
 typedef struct {
     u32 compositor, shm, seat, wm_base, data_device_manager;
     // 0 when the compositor lacks it.
     u32 decoration_manager, viewporter, fractional_scale_manager, cursor_shape_manager, activation;
     int compositor_version, seat_version;
-} Globals;
+} WaylandGlobals;
 
+// wayland.c: a monitor.
 typedef struct {
     // By which the registry announced it, and the object.
     u32 name, object;
     int scale;
     bool shows_window;
-} Output;
+} WaylandOutput;
 
-// A picture in memory that the compositor reads directly.
+// shared_buffer.c: a picture in memory that the compositor reads directly.
 typedef struct {
     // Its wl_buffer, 0 when there is none.
     u32 id;
     u32 *pixels;
     int width, height;
     size_t bytes;
-} SharedBuffer;
+} WaylandBuffer;
 
+// window.c
 typedef struct {
-    // 0 when the window isn't on the screen.
+    // 0 while no window is open.
     u32 surface, xdg_surface, toplevel, decoration, viewport, fractional_scale;
     // The size the compositor asked for last, and the one when not maximised. All sizes in here are
     // in the compositor's units, which are the app's points.
@@ -52,7 +57,7 @@ typedef struct {
     // A configuration comes in pieces; this one isn't complete yet.
     struct {
         int width, height;
-        bool maximized, suspended;
+        bool maximized;
     } announced;
     // The number of the last configuration, 0 before the first.
     u32 configured;
@@ -61,13 +66,14 @@ typedef struct {
     float scale;
 } WaylandWindow;
 
+// picture.c, and so is the next one.
 typedef struct {
-    SharedBuffer memory;
+    WaylandBuffer memory;
     // The compositor may be reading it.
     bool busy;
     // What was drawn since this buffer was last shown.
     Rect stale;
-} PictureBuffer;
+} WaylandPictureBuffer;
 
 typedef struct {
     // The app draws here.
@@ -84,9 +90,10 @@ typedef struct {
     Rect changed;
     // The callback that tells when to show the next one, 0 when we may at once.
     u32 frame;
-    PictureBuffer buffers[4];
+    WaylandPictureBuffer buffers[4];
 } WaylandPicture;
 
+// pointer.c
 typedef struct {
     // The wl_pointer, 0 while there is no mouse.
     u32 object;
@@ -104,8 +111,9 @@ typedef struct {
         bool any;
         double distance[2], steps[2];
     } scroll;
-} Pointer;
+} WaylandPointer;
 
+// cursor.c
 typedef struct {
     // Which one the compositor or we show now; CURSOR_COUNT when we can't know.
     Cursor shown;
@@ -114,9 +122,10 @@ typedef struct {
     u32 shape_device;
     // Or we do.
     u32 surface;
-    SharedBuffer image;
-} CursorState;
+    WaylandBuffer image;
+} WaylandCursor;
 
+// keyboard.c
 typedef struct {
     // The wl_keyboard, 0 while there is none.
     u32 object;
@@ -131,38 +140,39 @@ typedef struct {
         u8 keycode;
         u64 due;
     } repeat;
-} Keyboard;
+} WaylandKeyboard;
 
-// Someone else's text, or what else they copied.
+// clipboard.c: someone else's text, or what else they copied.
 typedef struct {
     u32 id;
     // The best form in which there is text, see clipboard.c.
     size_t type;
-} ClipboardOffer;
+} WaylandOffer;
 
+// clipboard.c
 typedef struct {
     u32 device;
     // Our text while we own the clipboard, and the object that offers it.
     char *owned;
     u32 source;
     // What is on the clipboard, and an offer of which we don't know yet what it is for.
-    ClipboardOffer current, announced;
-} Clipboard;
+    WaylandOffer current, announced;
+} WaylandClipboard;
 
 typedef struct {
-    Connection connection;
+    WaylandConnection connection;
     u32 registry, sync_callback;
-    Globals globals;
-    Output outputs[16];
+    WaylandGlobals globals;
+    WaylandOutput outputs[16];
     size_t output_count;
     // Displays that appear from now on are news.
     bool started;
     // The number of the last key press or click, by which we may take the clipboard.
     u32 input_serial;
-    Pointer pointer;
-    CursorState cursor;
-    Keyboard keyboard;
-    Clipboard clipboard;
+    WaylandPointer pointer;
+    WaylandCursor cursor;
+    WaylandKeyboard keyboard;
+    WaylandClipboard clipboard;
     WaylandWindow window;
     WaylandPicture picture;
 } Wayland;
@@ -172,44 +182,51 @@ extern Wayland wayland;
 
 // Waits until the compositor has handled everything sent so far.
 bool wayland_round_trip(void);
+// The window came onto an output or left it.
+void wayland_output_shows_window(u32 output, bool shows);
+void wayland_outputs_lost_window(void);
+// A key or a button went down in the event of this number.
+void wayland_person_acted(u32 serial);
 
 // ---- window.c
 
 // Of its surfaces and the scale.
-void wayland_window_event(Event *e);
+void wayland_window_event(WaylandEvent *e);
 // An output came, went or has another scale.
 void wayland_outputs_changed(void);
 
 // ---- picture.c
 
+// To be called when the window's surface is gone.
 void wayland_picture_free(void);
-// Everything has to be shown again, which happens when the window is configured.
-void wayland_picture_show_all(void);
-// The window has a new configuration with the size that the picture has. `first` is the one that
-// allows a first picture.
-void wayland_picture_same_size(bool first);
-// The window's surface goes, and with it all buffers.
-void wayland_picture_surface_gone(void);
+// The window has a new configuration with the size that the picture has.
+void wayland_picture_same_size(void);
 void wayland_picture_frame_done(u32 callback);
 void wayland_picture_buffer_released(u32 buffer);
 
 // ---- shared_buffer.c
 
-bool shared_buffer_make(SharedBuffer *b, int width, int height, u32 format);
-void shared_buffer_free(SharedBuffer *b);
+bool shared_buffer_make(WaylandBuffer *b, int width, int height, u32 format);
+void shared_buffer_free(WaylandBuffer *b);
 
 // ---- pointer.c and cursor.c
 
 void wayland_pointer_start(void);
 void wayland_pointer_stop(void);
-void wayland_pointer_event(Event *e);
+void wayland_pointer_event(WaylandEvent *e);
+// The surface that it was over is gone, or it left it.
+void wayland_pointer_left(void);
+// The pointer comes with whatever shape the last window gave it.
+void wayland_cursor_forget(void);
+// To be called before the pointer is given back.
+void wayland_cursor_pointer_gone(void);
 void wayland_cursor_free(void);
 
 // ---- keyboard.c, keymap.c and symbol_names.c
 
 void wayland_keyboard_start(void);
 void wayland_keyboard_stop(void);
-void wayland_keyboard_event(Event *e);
+void wayland_keyboard_event(WaylandEvent *e);
 void wayland_keyboard_focus(bool in);
 // Reads the text form of a keyboard layout, as compositors send it.
 bool wayland_keymap_read(Keymap *map, const char *text);
@@ -224,4 +241,4 @@ u32 symbol_from_name(const char *name, size_t len);
 
 void wayland_clipboard_start(void);
 void wayland_clipboard_stop(void);
-void wayland_clipboard_event(Event *e);
+void wayland_clipboard_event(WaylandEvent *e);

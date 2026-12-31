@@ -36,7 +36,8 @@ enum {
     OP_VHCURVETO = 30,
     OP_HVCURVETO = 31,
 };
-enum { OP_HFLEX = 34, OP_FLEX = 35, OP_HFLEX1 = 36, OP_FLEX1 = 37 }; // after OP_ESCAPE
+// After OP_ESCAPE.
+enum { OP_HFLEX = 34, OP_FLEX = 35, OP_HFLEX1 = 36, OP_FLEX1 = 37 };
 
 enum { FIRST_NUMBER = 32, FIXED_NUMBER = 255 };
 
@@ -44,7 +45,8 @@ typedef struct {
     const Font *font;
     Outline *out;
     u32 local_subrs;
-    float stack[48]; // zero above `depth`, so that missing operands count as 0
+    // Zero above `depth`, so that missing operands count as 0.
+    float stack[48];
     int depth;
     float x, y;
     int stem_count;

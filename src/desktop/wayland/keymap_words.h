@@ -34,7 +34,6 @@ bool token_is(const Token *t, const char *s);
 void copy_token(char *out, size_t size, const Token *t);
 
 bool at_end(const Words *w);
-bool at_word(const Words *w, const char *s);
 bool at_sign(const Words *w, char c);
 // Goes past it if it is there.
 bool accept_word(Words *w, const char *s);

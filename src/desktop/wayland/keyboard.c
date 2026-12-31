@@ -7,7 +7,7 @@
 #include <unistd.h>
 
 void wayland_keyboard_start(void) {
-    Keyboard *k = &wayland.keyboard;
+    WaylandKeyboard *k = &wayland.keyboard;
     if (!k->object) k->object = wl_seat_get_keyboard(wayland.globals.seat);
     // Until the compositor says.
     if (!k->repeat.delay_ms) {
@@ -18,13 +18,16 @@ void wayland_keyboard_start(void) {
 
 void wayland_keyboard_stop(void) {
     enum { RELEASE_SINCE = 3 };
-    Keyboard *k = &wayland.keyboard;
+    WaylandKeyboard *k = &wayland.keyboard;
     if (k->object && wayland.globals.seat_version >= RELEASE_SINCE) wl_keyboard_release(k->object);
     k->object = 0;
     k->repeat.keycode = 0;
+    // The next keyboard brings its own layout.
+    arena_release(&k->map.arena);
+    k->map = (Keymap){0};
 }
 
-static void keymap(Event *e) {
+static void keymap(WaylandEvent *e) {
     enum { FORMAT_XKB_V1 = 1, LARGEST = 16 << 20 };
     u32 format = event_uint(e), size = event_uint(e);
     int fd = event_take_fd();
@@ -43,21 +46,16 @@ static void keymap(Event *e) {
 // ---- typing
 
 static u32 symbol_of(u8 keycode) {
-    const Keyboard *k = &wayland.keyboard;
+    const WaylandKeyboard *k = &wayland.keyboard;
     return keymap_symbol(&k->map, keycode, k->state, k->group);
 }
 
-static void push_key_event(DesktopEventKind kind, u8 keycode, bool repeat) {
-    const Keyboard *k = &wayland.keyboard;
-    push_event((DesktopEvent){.kind = kind,
+static void press_key(u8 keycode, bool repeat) {
+    WaylandKeyboard *k = &wayland.keyboard;
+    push_event((DesktopEvent){.kind = EV_KEY_DOWN,
                               .key = {.code = keymap_key(&k->map, keycode, k->state, k->group),
                                       .mods = state_mods(k->state),
                                       .repeat = repeat}});
-}
-
-static void press_key(u8 keycode, bool repeat) {
-    Keyboard *k = &wayland.keyboard;
-    push_key_event(EV_KEY_DOWN, keycode, repeat);
     u32 symbol = symbol_of(keycode);
     if (!symbol || state_mods(k->state) & (MOD_CTRL | MOD_ALT | MOD_SUPER)) return;
     DesktopEvent text = {.kind = EV_TEXT};
@@ -65,10 +63,10 @@ static void press_key(u8 keycode, bool repeat) {
     if (text.text[0]) push_event(text);
 }
 
-static void key(Event *e) {
+static void key(WaylandEvent *e) {
     enum { FROM_KERNEL_TO_KEYCODE = 8, LAST_KEYCODE = 255 };
-    Keyboard *k = &wayland.keyboard;
-    wayland.input_serial = event_uint(e);
+    WaylandKeyboard *k = &wayland.keyboard;
+    wayland_person_acted(event_uint(e));
     event_uint(e); // the time
     u32 code = event_uint(e) + FROM_KERNEL_TO_KEYCODE;
     bool pressed = event_uint(e);
@@ -76,7 +74,6 @@ static void key(Event *e) {
     u8 keycode = (u8)code;
     if (!pressed) {
         if (k->repeat.keycode == keycode) k->repeat.keycode = 0;
-        push_key_event(EV_KEY_UP, keycode, false);
         return;
     }
     press_key(keycode, false);
@@ -86,7 +83,7 @@ static void key(Event *e) {
     k->repeat.due = now_ms() + (u64)k->repeat.delay_ms;
 }
 
-static void modifiers(Event *e) {
+static void modifiers(WaylandEvent *e) {
     enum { GROUPS = 4 };
     event_uint(e); // the serial
     u32 depressed = event_uint(e), latched = event_uint(e), locked = event_uint(e);
@@ -96,7 +93,7 @@ static void modifiers(Event *e) {
 
 // ---- repeating
 
-static void repeat_info(Event *e) {
+static void repeat_info(WaylandEvent *e) {
     enum { FASTEST = 1000, LONGEST_DELAY_MS = 60000 };
     int rate = event_int(e), delay = event_int(e);
     wayland.keyboard.repeat.per_second = CLAMP(rate, 0, FASTEST);
@@ -104,13 +101,13 @@ static void repeat_info(Event *e) {
 }
 
 int wayland_next_repeat(void) {
-    const Keyboard *k = &wayland.keyboard;
+    const WaylandKeyboard *k = &wayland.keyboard;
     if (!k->repeat.keycode || k->repeat.per_second <= 0) return -1;
     return (int)MAX((i64)k->repeat.due - (i64)now_ms(), 0);
 }
 
 void wayland_repeat_key(void) {
-    Keyboard *k = &wayland.keyboard;
+    WaylandKeyboard *k = &wayland.keyboard;
     if (wayland_next_repeat() != 0) return;
     // Counted from now, so that a program that was busy doesn't get all the missed ones at once.
     k->repeat.due = now_ms() + (u64)MAX(1000 / k->repeat.per_second, 1);
@@ -127,7 +124,7 @@ void wayland_keyboard_focus(bool in) {
     push_event((DesktopEvent){.kind = in ? EV_FOCUS : EV_BLUR});
 }
 
-void wayland_keyboard_event(Event *e) {
+void wayland_keyboard_event(WaylandEvent *e) {
     if (e->object != wayland.keyboard.object) {
         // One that we have given back; its descriptor comes all the same.
         if (e->opcode == WL_KEYBOARD_KEYMAP) close(event_take_fd());
@@ -136,7 +133,7 @@ void wayland_keyboard_event(Event *e) {
     switch (e->opcode) {
     case WL_KEYBOARD_KEYMAP: keymap(e); break;
     case WL_KEYBOARD_ENTER:
-        wayland.input_serial = event_uint(e);
+        wayland_person_acted(event_uint(e));
         wayland_keyboard_focus(true);
         break;
     case WL_KEYBOARD_LEAVE: wayland_keyboard_focus(false); break;

@@ -81,7 +81,7 @@ static bool ask_portal(void) {
     d->request = request_path(&d->arena, bus, token);
 
     char parent[32] = "";
-    const void *window = window_native(&desktop.window);
+    const void *window = window_native();
     if (window) snprintf(parent, sizeof parent, "x11:%x", (unsigned)(uintptr_t)window);
     dbus_begin_call(bus, PORTAL_NAME, PORTAL_PATH, "org.freedesktop.portal.FileChooser",
                     d->wanted.kind == DIALOG_SAVE_FILE ? "SaveFile" : "OpenFile", "ssa{sv}");
@@ -96,19 +96,15 @@ static void ask_without_portal(void) {
     if (!dialog_program_start()) file_dialog_closed(NULL);
 }
 
-static char *copy_or_null(Arena *a, const char *text) {
-    return text ? str_dup(a, text) : NULL;
-}
-
 bool dialog_open(const DialogOptions *o) {
     FileDialog *d = &buses.dialog;
     if (d->state != DIALOG_CLOSED) return false;
     arena_reset(&d->arena);
     d->path = NULL;
     d->wanted = (DialogOptions){.kind = o->kind,
-                                .title = copy_or_null(&d->arena, o->title),
-                                .name = copy_or_null(&d->arena, o->name),
-                                .filter = copy_or_null(&d->arena, o->filter)};
+                                .title = str_dup(&d->arena, o->title),
+                                .name = str_dup(&d->arena, o->name),
+                                .filter = str_dup(&d->arena, o->filter)};
     // Its answer may take a second when the portal has to be started first.
     d->state = PORTAL_ASKED;
     if (!ask_portal()) ask_without_portal();

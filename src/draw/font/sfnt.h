@@ -33,6 +33,3 @@ static inline float read_f2dot14(const Font *f, u64 at) {
 
 // The name of a table as a number.
 #define TAG(a, b, c, d) ((u32)(a) << 24 | (u32)(b) << 16 | (u32)(c) << 8 | (u32)(d))
-
-// `directory`: where the font's list of tables begins.
-FontTable find_table(const Font *f, u32 directory, u32 tag);

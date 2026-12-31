@@ -78,14 +78,13 @@ u8 mods_now(void) {
     return mods;
 }
 
-static void push_key(DesktopEventKind kind, const MSG *m) {
-    enum { WAS_DOWN = 1 << 30 };
+static void push_key(const MSG *m) {
     // An input method has the key, and its text follows.
     if (m->wParam == VK_PROCESSKEY || m->wParam == VK_PACKET) return;
-    push_event((DesktopEvent){.kind = kind,
+    push_event((DesktopEvent){.kind = EV_KEY_DOWN,
                               .key = {.code = virtual_to_key((int)m->wParam),
                                       .mods = mods_now(),
-                                      .repeat = kind == EV_KEY_DOWN && m->lParam & WAS_DOWN}});
+                                      .repeat = HIWORD(m->lParam) & KF_REPEAT}});
 }
 
 static void push_text(const wchar_t *text, int length) {
@@ -124,10 +123,10 @@ static void place_input_method(const Window *w) {
 // window: Alt+F4 closes it and Alt+Space opens its menu.
 bool keyboard_message(Window *w, const MSG *m) {
     switch (m->message) {
-    case WM_KEYDOWN: push_key(EV_KEY_DOWN, m); return true;
-    case WM_SYSKEYDOWN: push_key(EV_KEY_DOWN, m); return m->wParam != VK_F4;
+    case WM_KEYDOWN: push_key(m); return true;
+    case WM_SYSKEYDOWN: push_key(m); return m->wParam != VK_F4;
     case WM_KEYUP:
-    case WM_SYSKEYUP: push_key(EV_KEY_UP, m); return true;
+    case WM_SYSKEYUP: return true;
     case WM_CHAR: character_typed(w, (wchar_t)m->wParam); return true;
     case WM_SYSCHAR: return m->wParam != ' '; // the system would beep at any other
     case WM_IME_STARTCOMPOSITION: place_input_method(w); return false;

@@ -22,6 +22,7 @@ Ui *ui_new(Err *err) {
 void ui_free(Ui *ui) {
     if (!ui) return;
     tree_release(&ui->tree);
+    hits_release(&ui->hits);
     input_release(&ui->input);
     canvas_free(ui->canvas);
     text_engine_free(ui->text);
@@ -88,7 +89,7 @@ RectList ui_frame_end(Ui *ui, u32 *pixels, int stride) {
     paint_frame(ui);
     RectList changed = canvas_finish(ui->canvas, (Picture){pixels, stride}, ui->repaint);
     ui->repaint = false;
-    text_end_frame(ui->text);
+    if (text_end_frame(ui->text)) ui_refresh(ui);
     menu_match_picture(ui);
     if (input_match_picture(ui)) ui_refresh(ui);
     ui->cursor = cursor_under_mouse(ui);

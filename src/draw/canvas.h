@@ -26,9 +26,12 @@ void canvas_clip(Canvas *c, Rect r);
 void canvas_unclip(Canvas *c);
 
 typedef struct {
-    Color fill, border; // alpha 0: none
-    int border_width;   // inside the box
-    float radius;       // of the outer edge; at most half the box counts
+    // Alpha 0: none.
+    Color fill, border;
+    // Inside the box.
+    int border_width;
+    // Of the outer edge; at most half the box counts.
+    float radius;
 } BoxPaint;
 void draw_box(Canvas *c, Rect r, BoxPaint paint);
 
@@ -43,8 +46,10 @@ void draw_text(Canvas *c, const TextLine *line, int start, int end, float x, int
                Color color);
 
 typedef struct {
-    u32 *pixels; // 0xAARRGGBB, premultiplied
-    int stride;  // pixels from one row to the next
+    // 0xAARRGGBB, premultiplied.
+    u32 *pixels;
+    // Pixels from one row to the next.
+    int stride;
 } Picture;
 // Paints what has changed. The picture must hold the last frame still, unless `everything` is set.
 // The areas are valid until the next call.

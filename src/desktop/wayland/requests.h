@@ -9,7 +9,7 @@
 u32 wl_display_sync(void);
 u32 wl_display_get_registry(void);
 u32 wl_registry_bind(u32 registry, u32 name, const char *interface_name, int version,
-                     Interface interface);
+                     WaylandInterface interface);
 u32 wl_compositor_create_surface(u32 compositor);
 
 u32 wl_shm_create_pool(u32 shm, int fd, size_t size);

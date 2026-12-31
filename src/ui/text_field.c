@@ -4,6 +4,7 @@
 #include "shell.h"
 #include "ui_state.h"
 #include "base/text.h"
+#include "desktop/clipboard.h"
 #include <string.h>
 
 // ---- places in the text, in bytes

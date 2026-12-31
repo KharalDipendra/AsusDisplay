@@ -75,6 +75,11 @@ u32 symbol_char(u32 symbol) {
     return old_symbol_char(symbol);
 }
 
+bool symbol_is_keypad(u32 symbol) {
+    enum { KP_SPACE = 0xFF80, KP_EQUAL = 0xFFBD };
+    return symbol >= KP_SPACE && symbol <= KP_EQUAL;
+}
+
 bool symbol_is_modifier(u32 symbol) {
     enum { SHIFT_L = 0xFFE1, HYPER_R = 0xFFEE, MODE_SWITCH = 0xFF7E };
     enum { ISO_LOCK = 0xFE01, ISO_LAST_LOCK = 0xFE1F };

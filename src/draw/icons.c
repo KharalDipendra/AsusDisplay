@@ -12,12 +12,13 @@ typedef struct {
     const char *data;
 } IconPath;
 typedef struct {
-    int grid; // the path data's own width and height
+    // The path data's own width and height.
+    int grid;
     IconPath paths[2];
 } IconShape;
 
 // clang-format off
-static const IconShape shapes[ICON_COUNT] = {
+static const IconShape SHAPES[ICON_COUNT] = {
     [ICON_LOGO] = {24, {
         {FILL_EVENODD, "M3 4.5A2.5 2.5 0 0 1 5.5 2h13A2.5 2.5 0 0 1 21 4.5v11a2.5 2.5 0 0 1-2.5 2.5h-4.75v2h2.75a1 1 0 1 1 0 2h-9"
         "a1 1 0 1 1 0-2h2.75v-2H5.5A2.5 2.5 0 0 1 3 15.5v-11ZM5.5 4a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h13"
@@ -163,7 +164,7 @@ const u8 *icon_mask(IconCache *cache, Icon icon, int size) {
         const IconPicture *known = &cache->at[i];
         if (known->icon == icon && known->size == size) return known->mask;
     }
-    u8 *mask = draw_icon_mask(&shapes[icon], size);
+    u8 *mask = draw_icon_mask(&SHAPES[icon], size);
     if (!mask) return NULL;
     // Only a window that went through many scales gets this far.
     if (cache->count == COUNT(cache->at)) icon_cache_clear(cache);

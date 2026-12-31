@@ -42,6 +42,10 @@ static void add_row_edge(float *row, float x0, float x1, float height) {
     row[last + 1] += height - before; // rounding: the row has to add up to exactly `height`
 }
 
+static float *row_of(const Raster *r, int y) {
+    return r->area + (size_t)y * (size_t)(r->width + 2);
+}
+
 // An edge that is inside the mask from left to right. Rows outside the mask are skipped.
 static void add_edge(Raster *r, float x0, float y0, float x1, float y1) {
     float sign = 1;
@@ -50,6 +54,11 @@ static void add_edge(Raster *r, float x0, float y0, float x1, float y1) {
         swap(&y0, &y1);
         sign = -1;
     }
+    // Curves come in short pieces, and most stay in one row.
+    if (y0 >= 0 && y1 <= (float)r->height && y1 <= (float)((int)y0 + 1)) {
+        add_row_edge(row_of(r, (int)y0), x0, x1, sign * (y1 - y0));
+        return;
+    }
     float slope = (x1 - x0) / (y1 - y0), bottom = MIN(y1, (float)r->height);
     float y = MAX(y0, 0), x = x0 + (y - y0) * slope;
     for (int row = (int)y; y < bottom; row++) {
@@ -57,8 +66,7 @@ static void add_edge(Raster *r, float x0, float y0, float x1, float y1) {
         float next_x = next_y == y1 ? x1 : x0 + (next_y - y0) * slope;
         next_x = CLAMP(next_x, 0, (float)r->width);
         x = CLAMP(x, 0, (float)r->width);
-        add_row_edge(r->area + (size_t)row * (size_t)(r->width + 2), x, next_x,
-                     sign * (next_y - y));
+        add_row_edge(row_of(r, row), x, next_x, sign * (next_y - y));
         x = next_x;
         y = next_y;
     }
@@ -68,6 +76,12 @@ static void add_edge(Raster *r, float x0, float y0, float x1, float y1) {
 // left of the mask still covers everything to its right, and what lies right of it covers nothing.
 static void add_clipped_edge(Raster *r, float x0, float y0, float x1, float y1) {
     const float limits[2] = {0, (float)r->width};
+    if (MIN(x0, x1) >= 0 && MAX(x0, x1) < limits[1]) {
+        // Like a single part below: the sums round the end in the same way.
+        float xb = x0 + (x1 - x0), yb = y0 + (y1 - y0);
+        if (y0 != yb) add_edge(r, x0, y0, CLAMP(xb, 0, limits[1]), yb);
+        return;
+    }
     float cuts[4] = {0, 1, 1, 1};
     int count = 1;
     for (int i = 0; i < 2; i++) {
@@ -131,7 +145,7 @@ void raster_cubic(Raster *r, float c1x, float c1y, float c2x, float c2y, float x
 static inline float coverage(float winding, FillRule rule) {
     float cover = fabsf(winding);
     if (rule == FILL_EVENODD) {
-        cover = fmodf(cover, 2);
+        if (cover >= 2) cover = fmodf(cover, 2);
         if (cover > 1) cover = 2 - cover;
     }
     return MIN(cover, 1);
@@ -140,7 +154,7 @@ static inline float coverage(float winding, FillRule rule) {
 void raster_finish(Raster *r, FillRule rule, u8 *mask) {
     raster_close(r);
     for (int y = 0; y < r->height; y++) {
-        const float *row = r->area + (size_t)y * (size_t)(r->width + 2);
+        const float *row = row_of(r, y);
         float winding = 0; // how often the outline goes around this pixel
         for (int x = 0; x < r->width; x++) {
             winding += row[x];

@@ -10,15 +10,18 @@ typedef struct {
     float x[3], y[3];
 } Segment;
 
+// Needs only the arena to begin with.
 typedef struct {
     Segment *at;
     int count, room;
     Arena *arena;
-} Outline; // needs only the arena to begin with
+} Outline;
 
-int segment_points(SegmentKind kind); // 1 to 3
+// How many points one has: 1 to 3.
+int segment_points(SegmentKind kind);
 
-void outline_move(Outline *o, float x, float y); // begins a contour
+// A move begins a contour.
+void outline_move(Outline *o, float x, float y);
 void outline_line(Outline *o, float x, float y);
 void outline_quad(Outline *o, float cx, float cy, float x, float y);
 void outline_cubic(Outline *o, float c1x, float c1y, float c2x, float c2y, float x, float y);
@@ -26,4 +29,5 @@ void outline_cubic(Outline *o, float c1x, float c1y, float c2x, float c2y, float
 typedef struct {
     float left, bottom, right, top;
 } OutlineBox;
-OutlineBox outline_box(const Outline *o); // around all points, control points included
+// Around all points, control points included.
+OutlineBox outline_box(const Outline *o);

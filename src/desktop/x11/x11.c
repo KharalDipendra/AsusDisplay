@@ -9,10 +9,14 @@ static void intern_atoms(void) {
 
 // ---- events
 
+void x11_person_acted(u32 time) {
+    x11.time = time;
+}
+
 static void key_event(const XEvent *e) {
     // A key pressed after the change must use the new layout.
-    if (x11.keyboard.layout_changed) x11_keyboard_load_map();
-    x11.time = e->input.time;
+    if (x11.layout_changed) x11_keyboard_load_map();
+    x11_person_acted(e->input.time);
     if (!x11_shortcut_event(&e->input) && x11.window.id) x11_key_event(&e->input);
 }
 
@@ -30,13 +34,13 @@ static void handle_event(const XEvent *e, size_t len) {
         return;
     }
     if (type == x11.extensions.xkb.first_event) {
-        x11.keyboard.layout_changed = true;
+        x11.layout_changed = true;
         return;
     }
     switch (type) {
     case X_KEY_PRESS:
     case X_KEY_RELEASE: key_event(e); break;
-    case X_BUTTON_PRESS: x11.time = e->input.time; __attribute__((fallthrough));
+    case X_BUTTON_PRESS: x11_person_acted(e->input.time); __attribute__((fallthrough));
     case X_BUTTON_RELEASE:
     case X_MOTION_NOTIFY:
     case X_ENTER_NOTIFY:
@@ -67,8 +71,8 @@ bool x11_handle_events(void) {
     bool any = false;
     for (const XEvent *e; (e = x_next_event(&len)); any = true)
         handle_event(e, len);
-    if (x11.keyboard.layout_changed) {
-        x11.keyboard.layout_changed = false;
+    if (x11.layout_changed) {
+        x11.layout_changed = false;
         x11_keyboard_load_map();
         x11_shortcuts_grab_again();
     }
@@ -103,36 +107,42 @@ static bool sign_on(Err *err) {
     x11_keyboard_load_map();
     x11.helper_window = x_create_input_only_window(x11.screen.root, WANT_PROPERTIES);
     x_select_input(x11.screen.root, WANT_PROPERTIES | WANT_STRUCTURE);
+    x11_shortcuts_grab_again();
     if (x11.purpose == X11_FOR_SHORTCUTS) return true;
     watch_displays();
     x11_settings_start();
     return true;
 }
 
+// The list of shortcuts stays, for the server that may come back.
+static void sign_off(void) {
+    x_close();
+    x11_clipboard_forget();
+    x11_keyboard_stop();
+    typeof(x11.shortcuts) shortcuts = x11.shortcuts;
+    memset(&x11, 0, sizeof x11);
+    x11.shortcuts = shortcuts;
+}
+
 bool x11_start(X11Purpose purpose, Err *err) {
-    // Under Wayland the X server may have ended and come back.
-    x11_stop();
+    sign_off();
     x11.purpose = purpose;
     if (sign_on(err)) return true;
-    x11_stop();
+    sign_off();
     return false;
 }
 
 void x11_stop(void) {
-    x_close();
-    x11_clipboard_forget();
-    arena_release(&x11.keyboard.map.arena);
-    // The list of shortcuts stays, for the server that may come back.
-    typeof(x11.shortcuts) shortcuts = x11.shortcuts;
-    x11 = (X11){.connection = {.fd = -1, .dead = true}, .shortcuts = shortcuts};
+    sign_off();
+    x11.shortcuts.count = 0;
 }
 
 bool x11_gone(void) {
-    return x11.connection.dead;
+    return x11.connection.state != X_OPEN;
 }
 
 int x11_socket(void) {
-    return x11.connection.dead ? -1 : x11.connection.fd;
+    return x11.connection.state == X_OPEN ? x11.connection.fd : -1;
 }
 
 void x11_flush(void) {

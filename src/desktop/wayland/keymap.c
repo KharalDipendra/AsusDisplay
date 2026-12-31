@@ -348,7 +348,6 @@ static void finish_keymap(const Reader *r, Keymap *map) {
     map->type_count = r->type_count;
     memcpy(map->keys, r->keys, sizeof map->keys);
     map->symbols = r->symbols;
-    map->symbol_count = KEYS * SYMBOLS_PER_KEY;
     for (size_t k = 0; k < KEYS; k++)
         if (r->keys[k].groups && r->symbols[r->keys[k].first] == SYMBOL_NUM_LOCK)
             map->num_lock = r->modifier_map[k];

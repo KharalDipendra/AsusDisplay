@@ -27,12 +27,14 @@
 #include "base/error.h"
 #include "base/thread.h"
 
-enum { WM_RUN_JOB = WM_APP + 1, WM_LEAVE }; // what the main thread sends to the helper window
+// What the main thread sends to the helper window.
+enum { WM_RUN_JOB = WM_APP + 1, WM_LEAVE };
 
 typedef struct {
     void (*run)(void *);
     void *job;
-    HANDLE done; // NULL for one that was sent: its sender goes on when the message is answered
+    // NULL for one that was sent: its sender goes on when the message is answered.
+    HANDLE done;
 } Job;
 
 // ---- on the main thread

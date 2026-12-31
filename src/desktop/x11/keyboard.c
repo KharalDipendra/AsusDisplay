@@ -2,7 +2,6 @@
 // repeats a key that is held down.
 #include "x11.h"
 #include "base/error.h"
-#include <string.h>
 
 // Stands for whatever keyboard the person types on.
 enum { XKB_USE_CORE_KBD = 0x100 };
@@ -21,7 +20,7 @@ bool x11_keyboard_start(Err *err) {
     // The reply's detail says whether the version suits the server.
     if (!reply || !reply->detail) return fail(err, "The X server has no XKEYBOARD extension");
 
-    // A held key then sends only presses, so that we can tell a repeat from typing it again.
+    // A held key then sends only presses until it is let go.
     enum { DETECTABLE_AUTO_REPEAT = 1 << 0 };
     x_call(xkb, XKB_PER_CLIENT_FLAGS, XKB_USE_CORE_KBD, DETECTABLE_AUTO_REPEAT,
            DETECTABLE_AUTO_REPEAT, 0, 0, 0);
@@ -45,30 +44,47 @@ void x11_keyboard_load_map(void) {
     if (reply) x11_keymap_read(&x11.keyboard.map, reply, len);
 }
 
-void x11_forget_keys(void) {
-    memset(x11.keyboard.down, 0, sizeof x11.keyboard.down);
-    x11.keyboard.compose = (Compose){0};
-}
-
 static void type_symbol(u32 symbol) {
     DesktopEvent e = {.kind = EV_TEXT};
     compose_feed(&x11.keyboard.compose, symbol, e.text);
     if (e.text[0]) push_event(e);
 }
 
+void x11_keyboard_forget(void) {
+    x11.keyboard.compose = (Compose){0};
+    x11.keyboard.held = 0;
+}
+
+void x11_keyboard_stop(void) {
+    arena_release(&x11.keyboard.map.arena);
+    x11.keyboard = (X11Keyboard){0};
+}
+
+// Follows which key is down. True when this press is only the server repeating it.
+static bool is_repeat(bool pressed, u8 keycode) {
+    u8 *held = &x11.keyboard.held;
+    if (!pressed) {
+        if (*held == keycode) *held = 0;
+        return false;
+    }
+    bool again = *held == keycode;
+    *held = keycode;
+    return again;
+}
+
 void x11_key_event(const XInputEvent *e) {
     const Keymap *map = &x11.keyboard.map;
-    bool pressed = x_event_type((const XEvent *)e) == X_KEY_PRESS;
     u8 keycode = e->detail, state = (u8)e->state;
+    bool pressed = x_event_type((const XEvent *)e) == X_KEY_PRESS;
+    bool repeat = is_repeat(pressed, keycode);
+    if (!pressed) return;
     // Which of the person's layouts is in use.
     int group = e->state >> 13 & 3;
     u8 mods = state_mods(state);
-    bool repeat = pressed && x11.keyboard.down[keycode];
-    x11.keyboard.down[keycode] = pressed;
     push_event((DesktopEvent){
-        .kind = pressed ? EV_KEY_DOWN : EV_KEY_UP,
+        .kind = EV_KEY_DOWN,
         .key = {.code = keymap_key(map, keycode, state, group), .mods = mods, .repeat = repeat}});
-    if (!pressed || mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) return;
+    if (mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) return;
     u32 symbol = keymap_symbol(map, keycode, state, group);
     if (symbol) type_symbol(symbol);
 }

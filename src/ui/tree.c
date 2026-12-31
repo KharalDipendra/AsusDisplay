@@ -1,6 +1,7 @@
 // Building the tree, and the ids of what is in it.
 #include "ui_state.h"
 #include "base/buf.h"
+#include <stdlib.h>
 #include <string.h>
 
 int border_pixels(const Box *box, float scale) {
@@ -91,7 +92,7 @@ u32 ui_id(const Ui *ui, const char *name) {
 
 void ui_push_index(Ui *ui, int index) {
     Tree *tree = &ui->tree;
-    if (tree->seed_count == COUNT(tree->seeds)) return;
+    if (tree->seed_count == COUNT(tree->seeds)) abort(); // a ui_pop_index() is missing somewhere
     // Not the same as what a name of these bytes would give.
     u32 start = current_seed(tree) ^ 0x9e3779b9u;
     tree->seeds[tree->seed_count++] = hash_bytes(start, (const char *)&index, sizeof index);

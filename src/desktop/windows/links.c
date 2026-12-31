@@ -3,6 +3,7 @@
 #include "windows_desktop.h"
 #include "base/text.h"
 #include "base/utf16.h"
+#include "desktop/links.h"
 #include <objbase.h>
 #include <shellapi.h>
 

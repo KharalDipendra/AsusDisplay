@@ -65,10 +65,11 @@ void picture_free(Picture *p) {
     mutex_unlock(&p->lock);
 }
 
-u32 *window_pixels(Window *w, int *stride) {
-    GdiFlush(); // the last frame's copying must be done
-    *stride = w->picture.width;
-    return w->picture.pixels;
+u32 *window_pixels(int *stride) {
+    // The last frame's copying must be done.
+    GdiFlush();
+    *stride = desktop.window.picture.width;
+    return desktop.window.picture.pixels;
 }
 
 // ---- to the screen
@@ -102,14 +103,15 @@ static bool has_newest_size(Window *w) {
     return newest;
 }
 
-void window_present(Window *w, const Rect *changed, size_t count) {
-    const Rect all = {0, 0, w->width, w->height};
-    if (count)
-        copy_changes(w, changed, count);
-    else
-        copy_changes(w, &all, 1);
+void window_present(const Rect *changed, size_t count) {
+    Window *w = &desktop.window;
+    copy_changes(w, changed, count);
     if (has_newest_size(w)) SetEvent(desktop.window_thread.size_drawn);
-    if (w->show_when_drawn) window_show(w);
+    if (w->show_when_drawn) window_show();
+}
+
+void window_present_all(void) {
+    window_present(&(Rect){0, 0, desktop.window.width, desktop.window.height}, 1);
 }
 
 void picture_paint(Window *w) {

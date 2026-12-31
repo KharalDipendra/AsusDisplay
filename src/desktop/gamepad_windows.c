@@ -14,7 +14,8 @@ static struct {
     GetState get_state;
     HANDLE interrupted;
     bool connected[XUSER_MAX_COUNT];
-    u64 looked_at; // when all four were asked last
+    // When all four were asked last.
+    u64 looked_at;
 } xinput;
 
 // ---- opening

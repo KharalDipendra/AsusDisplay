@@ -85,8 +85,10 @@ static u32 find_variation_data(const Font *f, u32 glyph) {
 
 typedef struct {
     u32 data_size;
-    u32 peak;   // offset of a number for each axis
-    u32 region; // offset of a start for each axis and then an end for each; 0: from 0 to the peak
+    // Offset of a number for each axis.
+    u32 peak;
+    // Offset of a start for each axis and then an end for each; 0: from 0 to the peak.
+    u32 region;
     bool private_points;
 } TupleHeader;
 
@@ -170,7 +172,8 @@ static u64 read_point_numbers(const Font *f, u64 at, PointNumbers *numbers, int 
 
 typedef struct {
     float x, y;
-    bool known; // the font says it; otherwise it follows from its neighbours
+    // The font says it; otherwise it follows from its neighbours.
+    bool known;
 } Delta;
 typedef enum { AXIS_X, AXIS_Y } DeltaAxis;
 

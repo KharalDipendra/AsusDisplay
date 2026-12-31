@@ -38,13 +38,13 @@ bool desktop_prefers_subpixel(void) {
 
 // ---- sleep and the end of the session
 
-// The same news can come twice.
+// The news that it is back can come twice.
 static void power_changed(WPARAM what) {
     bool sleeps = what == PBT_APMSUSPEND;
     bool wakes = what == PBT_APMRESUMEAUTOMATIC || what == PBT_APMRESUMESUSPEND;
     if ((!sleeps && !wakes) || sleeps == desktop.news.asleep) return;
     desktop.news.asleep = sleeps;
-    push_event((DesktopEvent){.kind = sleeps ? EV_SLEEP : EV_RESUME});
+    if (wakes) push_event((DesktopEvent){.kind = EV_RESUME});
 }
 
 // Windows ends the program as soon as this message has been answered, so the app gets time to save
@@ -60,7 +60,7 @@ static void session_ends(void) {
 bool news_message(const MSG *m, LRESULT *answer) {
     switch (m->message) {
     case WM_HOTKEY:
-        push_event((DesktopEvent){.kind = EV_HOTKEY, .shortcut = (int)m->wParam});
+        push_event((DesktopEvent){.kind = EV_SHORTCUT, .shortcut = (int)m->wParam});
         return true;
     case WM_DISPLAYCHANGE: push_event((DesktopEvent){.kind = EV_DISPLAYS}); return true;
     case WM_POWERBROADCAST:

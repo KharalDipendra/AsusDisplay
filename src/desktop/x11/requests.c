@@ -8,7 +8,6 @@ enum {
     X_CHANGE_WINDOW_ATTRIBUTES = 2,
     X_DESTROY_WINDOW = 4,
     X_MAP_WINDOW = 8,
-    X_UNMAP_WINDOW = 10,
     X_CONFIGURE_WINDOW = 12,
     X_INTERN_ATOM = 16,
     X_CHANGE_PROPERTY = 18,
@@ -20,7 +19,6 @@ enum {
     X_UNGRAB_POINTER = 27,
     X_GRAB_KEY = 33,
     X_UNGRAB_KEY = 34,
-    X_TRANSLATE_COORDINATES = 40,
     X_GET_INPUT_FOCUS = 43,
     X_OPEN_FONT = 45,
     X_CREATE_PIXMAP = 53,
@@ -125,32 +123,10 @@ void x_map_window(u32 window) {
     x_call(X_MAP_WINDOW, 0, window);
 }
 
-void x_unmap_window(u32 window) {
-    x_call(X_UNMAP_WINDOW, 0, window);
-}
-
-enum { CONFIGURE_X = 1, CONFIGURE_Y = 2, CONFIGURE_WIDTH = 4, CONFIGURE_HEIGHT = 8 };
-
-void x_move_window(u32 window, int x, int y) {
-    x_call(X_CONFIGURE_WINDOW, 0, window, CONFIGURE_X | CONFIGURE_Y, (u32)x, (u32)y);
-}
-
 void x_resize_window(u32 window, int width, int height) {
+    enum { CONFIGURE_WIDTH = 4, CONFIGURE_HEIGHT = 8 };
     x_call(X_CONFIGURE_WINDOW, 0, window, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, (u32)width,
            (u32)height);
-}
-
-bool x_translate_origin(u32 source, u32 destination, int *x, int *y) {
-    u32 request = x_call(X_TRANSLATE_COORDINATES, 0, source, destination, x_pair(0, 0));
-    const struct {
-        X_REPLY_HEADER;
-        u32 child;
-        i16 dst_x, dst_y;
-    } *reply = x_reply(request, sizeof *reply, NULL);
-    if (!reply) return false;
-    *x = reply->dst_x;
-    *y = reply->dst_y;
-    return true;
 }
 
 // ---- properties

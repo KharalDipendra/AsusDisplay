@@ -11,10 +11,10 @@
 // ---- the connection
 
 typedef struct {
-    // -1 when closed.
+    // Once the server has hung up every call is harmless.
+    enum { X_CLOSED, X_OPEN, X_HUNG_UP } state;
+    // Ours to close unless it is closed.
     int fd;
-    // The server hung up; every call is harmless from then on.
-    bool dead;
     // A socket on this machine, so shared memory and file descriptors may work.
     bool local;
     // The server accepts no longer request, in bytes.
@@ -94,7 +94,6 @@ enum {
     X_FOCUS_OUT = 10,
     X_KEYMAP_NOTIFY = 11,
     X_EXPOSE = 12,
-    X_UNMAP_NOTIFY = 18,
     X_CONFIGURE_NOTIFY = 22,
     X_PROPERTY_NOTIFY = 28,
     X_SELECTION_CLEAR = 29,
@@ -140,13 +139,6 @@ typedef struct {
     u32 window;
     u16 x, y, width, height, count, unused2[7];
 } XExposeEvent;
-
-typedef struct {
-    u8 type, unused;
-    u16 sequence;
-    u32 event, window;
-    u8 from_configure, unused2[19];
-} XUnmapEvent;
 
 typedef struct {
     u8 type, unused;
@@ -202,7 +194,6 @@ typedef union {
     XCrossingEvent crossing;
     XFocusEvent focus;
     XExposeEvent expose;
-    XUnmapEvent unmap;
     XConfigureEvent configure;
     XPropertyEvent property;
     XSelectionRequestEvent selection_request;

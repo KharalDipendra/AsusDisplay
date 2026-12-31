@@ -14,14 +14,18 @@ typedef enum { FILL_NONZERO, FILL_EVENODD } FillRule;
 
 // Coordinates are in pixels, y points down. What lies outside the mask is cut off correctly.
 typedef struct {
-    float *area; // `width` + 2 cells per row, see raster.c
+    // `width` + 2 cells per row, see raster.c.
+    float *area;
     int width, height;
-    float x, y;             // the pen
-    float start_x, start_y; // where the contour in progress began
+    // The pen.
+    float x, y;
+    // Where the contour in progress began.
+    float start_x, start_y;
 } Raster;
 
 void raster_start(Raster *r, Arena *a, int width, int height);
-void raster_move(Raster *r, float x, float y); // closes the contour before it
+// Closes the contour before it.
+void raster_move(Raster *r, float x, float y);
 void raster_line(Raster *r, float x, float y);
 void raster_quad(Raster *r, float cx, float cy, float x, float y);
 void raster_cubic(Raster *r, float c1x, float c1y, float c2x, float c2y, float x, float y);

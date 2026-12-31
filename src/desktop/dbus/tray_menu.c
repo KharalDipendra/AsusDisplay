@@ -1,7 +1,8 @@
 // The tray's menu, as com.canonical.dbusmenu: the panel asks for the whole tree, draws it, and
 // tells us what was clicked.
 //
-// The panel knows an item by its place in our list plus one; 0 is the menu itself.
+// The panel knows an item by its id, and 0 is the menu itself. In here an item goes by its number:
+// its place in our list plus one.
 #include "session.h"
 #include "base/text.h"
 
@@ -16,6 +17,18 @@ static int depth_of(size_t number) {
 
 static bool has_children(size_t number) {
     return number < buses.tray.count && depth_of(number + 1) > depth_of(number);
+}
+
+static u32 id_of(size_t number) {
+    return number ? (u32)buses.tray.items[number - 1].id : 0;
+}
+
+// The panel may ask about an item that is gone. Then the number is one too high.
+static size_t number_of(u32 id) {
+    size_t number = 0;
+    while (number <= buses.tray.count && id_of(number) != id)
+        number++;
+    return number;
 }
 
 static void put_item_entries(BusWriter *w, const TrayItem *item) {
@@ -40,12 +53,12 @@ static void put_properties(BusWriter *w, size_t number) {
     put_array_end(w, entries);
 }
 
-// An item as (ia{sv}av): its number, properties and children. `levels` limits how deep to go;
+// An item as (ia{sv}av): its id, properties and children. `levels` limits how deep to go;
 // negative means all the way.
 static void put_layout(BusWriter *w, size_t number, int levels) {
     size_t count = buses.tray.count;
     put_struct(w);
-    put_u32(w, (u32)number);
+    put_u32(w, id_of(number));
     put_properties(w, number);
     BusArray children = put_array(w, 1);
     for (size_t i = number + 1; levels && i <= count && depth_of(i) > depth_of(number); i++) {
@@ -61,7 +74,7 @@ static void put_layout(BusWriter *w, size_t number, int levels) {
 
 static bool get_layout(DBus *bus, const DBusMessage *m) {
     BusReader r = dbus_body(m);
-    u32 number = read_u32(&r);
+    size_t number = number_of(read_u32(&r));
     int levels = (int)read_u32(&r);
     if (!r.ok || number > buses.tray.count) return false;
     dbus_begin_reply(bus, m, "u(ia{sv}av)");
@@ -70,25 +83,25 @@ static bool get_layout(DBus *bus, const DBusMessage *m) {
     return true;
 }
 
-static void put_item_properties(BusWriter *w, u32 number) {
+static void put_item_properties(BusWriter *w, size_t number) {
     if (number > buses.tray.count) return;
     put_struct(w);
-    put_u32(w, number);
+    put_u32(w, id_of(number));
     put_properties(w, number);
 }
 
-// Of the items with these numbers, or of all when there are none.
+// Of the items with these ids, or of all when there are none.
 static bool get_group_properties(DBus *bus, const DBusMessage *m) {
     // A wrong question must not make a huge answer.
     enum { MOST = 4096 };
     BusReader r = dbus_body(m);
-    BusReader numbers = read_array(&r);
+    BusReader ids = read_array(&r);
     dbus_begin_reply(bus, m, "a(ia{sv})");
     BusArray list = put_array(&bus->out, 8);
     int read = 0;
-    for (; read < MOST && read_item(&numbers); read++)
-        put_item_properties(&bus->out, read_u32(&numbers));
-    for (u32 i = 0; !read && i <= buses.tray.count; i++)
+    for (; read < MOST && read_item(&ids); read++)
+        put_item_properties(&bus->out, number_of(read_u32(&ids)));
+    for (size_t i = 0; !read && i <= buses.tray.count; i++)
         put_item_properties(&bus->out, i);
     put_array_end(&bus->out, list);
     return true;
@@ -96,7 +109,7 @@ static bool get_group_properties(DBus *bus, const DBusMessage *m) {
 
 // Item, what happened, a value that depends on it, and the time.
 static void take_event(BusReader *r) {
-    u32 number = read_u32(r);
+    size_t number = number_of(read_u32(r));
     const char *event = read_text_value(r);
     read_variant(r);
     read_u32(r);
@@ -111,7 +124,7 @@ static bool take_events(DBus *bus, const DBusMessage *m) {
     BusReader events = read_array(&r);
     while (read_item(&events) && read_struct(&events))
         take_event(&events);
-    // The numbers that we didn't know: none.
+    // The ids that we didn't know: none.
     dbus_begin_reply(bus, m, "ai");
     put_array_end(&bus->out, put_array(&bus->out, 4));
     return true;

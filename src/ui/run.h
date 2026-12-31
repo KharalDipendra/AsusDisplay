@@ -16,15 +16,19 @@
 #include "desktop/window.h"
 #include "ui.h"
 
-Ui *ui_new(Err *err); // finds the fonts; NULL when there are none
+// Finds the fonts; NULL when there are none.
+Ui *ui_new(Err *err);
 void ui_free(Ui *ui);
 
 // ---- before a frame
 
-void ui_event(Ui *ui, const DesktopEvent *event); // ignores what it has no use for
+// Ignores what it has no use for.
+void ui_event(Ui *ui, const DesktopEvent *event);
 bool ui_needs_frame(const Ui *ui);
-void ui_refresh(Ui *ui); // what the pages show has changed: asks for a frame
-void ui_repaint(Ui *ui); // the picture was lost: asks for a frame that paints all of it
+// What the pages show has changed: asks for a frame.
+void ui_refresh(Ui *ui);
+// The picture was lost: asks for a frame that paints all of it.
+void ui_repaint(Ui *ui);
 
 // These take effect with the next frame. Call ui_refresh() after a change.
 void ui_set_palette(Ui *ui, PaletteName name);
@@ -32,7 +36,8 @@ void ui_set_text_style(Ui *ui, HanStyle han, bool subpixel);
 
 // ---- a frame
 
-void ui_frame_begin(Ui *ui, int width, int height, float scale); // pixels
+// Pixels.
+void ui_frame_begin(Ui *ui, int width, int height, float scale);
 // Paints into `pixels`, which have to hold the last frame still. Returns the areas that changed:
 // none when nothing looks different, or when another frame has to be drawn at once.
 RectList ui_frame_end(Ui *ui, u32 *pixels, int stride);
@@ -40,12 +45,14 @@ RectList ui_frame_end(Ui *ui, u32 *pixels, int stride);
 // ---- after it
 
 Cursor ui_cursor(const Ui *ui);
-Rect ui_maximize_button(const Ui *ui); // where the title bar shows it
+// Where the title bar shows it.
+Rect ui_maximize_button(const Ui *ui);
 
 // What the title bar and the window's edges were used for. Asking takes it back.
 typedef enum { ASK_NOTHING, ASK_MOVE, ASK_RESIZE, ASK_MINIMIZE, ASK_MAXIMIZE, ASK_CLOSE } AskKind;
 typedef struct {
     AskKind kind;
-    Edge edge; // ASK_RESIZE
+    // ASK_RESIZE.
+    Edge edge;
 } WindowAsk;
 WindowAsk ui_window_ask(Ui *ui);

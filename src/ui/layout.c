@@ -59,7 +59,8 @@ static void want_widths(Node *node, float scale) {
 
 // ---- widths, from the root down: what each box gets
 
-enum { NO_WIDTH = -1 }; // of a growing child that did not get its share yet
+// Of a growing child that did not get its share yet.
+enum { NO_WIDTH = -1 };
 
 // One child whose equal share would be below its minimum, or NULL.
 static Node *find_too_narrow(const Node *node, int share) {

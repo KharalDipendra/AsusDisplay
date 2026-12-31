@@ -60,20 +60,18 @@ static void shm_put_image(const X11Picture *p, Rect r) {
 
 static bool share_file(X11Picture *p) {
     if (!shm_can_attach_fd()) return false;
-    int fd = memfd_create("asusdisplay-window", MFD_CLOEXEC);
+    void *memory;
+    int fd = shared_memory_make(p->bytes, &memory);
     if (fd < 0) return false;
-    void *memory = MAP_FAILED;
-    if (ftruncate(fd, (off_t)p->bytes) == 0)
-        memory = mmap(NULL, p->bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (memory != MAP_FAILED) p->segment = shm_attach_fd(fd);
+    p->segment = shm_attach_fd(fd);
     close(fd);
-    if (p->segment) {
-        p->pixels = memory;
-        p->mapped_file = true;
-        return true;
+    if (!p->segment) {
+        munmap(memory, p->bytes);
+        return false;
     }
-    if (memory != MAP_FAILED) munmap(memory, p->bytes);
-    return false;
+    p->pixels = memory;
+    p->mapped_file = true;
+    return true;
 }
 
 static bool share_segment(X11Picture *p) {
@@ -168,10 +166,7 @@ static void send_rect(const X11Picture *p, Rect r) {
 void x11_picture_present(const Rect *changed, size_t count) {
     X11Picture *p = &x11.picture;
     const Rect all = {0, 0, p->width, p->height};
-    if (!count) {
-        changed = &all;
-        count = 1;
-    }
+    p->drawn = true;
     for (size_t i = 0; i < count; i++) {
         Rect r = rect_intersect(changed[i], all);
         if (r.w <= 0 || r.h <= 0) continue;

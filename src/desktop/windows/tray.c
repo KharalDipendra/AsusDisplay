@@ -1,10 +1,10 @@
-// The icon in the notification area, and notifications. A notification hangs on an icon there, so
-// without a tray icon one is added for as long as the notification lasts.
+// The icon in the notification area.
 #include "windows_desktop.h"
-#include "base/buf.h"
+#include "base/memory.h"
 #include "base/text.h"
 #include "base/utf16.h"
 #include <shellapi.h>
+#include <stdlib.h>
 
 enum { WM_TRAY = WM_APP + 100, ICON_ID = 1 };
 
@@ -58,18 +58,29 @@ static void keep_items(Tray *tray, const TrayItem *items, size_t count) {
     }
 }
 
+// Most calls only change the menu or the tooltip.
+static void set_picture(Tray *tray, const u32 *argb, int size) {
+    size_t bytes = (size_t)size * (size_t)size * sizeof *argb;
+    if (tray->icon && size == tray->picture_size && !memcmp(argb, tray->picture, bytes)) return;
+    HICON old = tray->icon;
+    tray->icon = icon_from_picture(argb, size, size,
+                                   GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()));
+    if (old) DestroyIcon(old);
+    free(tray->picture);
+    tray->picture = new_memory(bytes);
+    memcpy(tray->picture, argb, bytes);
+    tray->picture_size = size;
+}
+
 static void show_job(void *job) {
     ShowJob *j = job;
     Tray *tray = &desktop.tray;
-    HICON old = tray->icon;
     arena_reset(&tray->arena);
     keep_items(tray, j->items, j->count);
     lstrcpynW(tray->tooltip, utf16(&tray->arena, j->tooltip), COUNT(tray->tooltip));
-    tray->icon = icon_from_picture(j->argb, j->size, j->size,
-                                   GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()));
+    set_picture(tray, j->argb, j->size);
     tray->wanted = true;
     j->shown = put_icon(tray);
-    if (old) DestroyIcon(old);
 }
 
 bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count) {
@@ -78,13 +89,25 @@ bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, 
     return j.shown;
 }
 
+static void is_shown_job(void *shown) {
+    *(bool *)shown = desktop.tray.added;
+}
+
+bool tray_is_shown(void) {
+    bool shown = false;
+    run_on_window_thread(is_shown_job, &shown);
+    return shown;
+}
+
 static void hide_job(void *unused) {
     (void)unused;
     Tray *tray = &desktop.tray;
     remove_icon(tray);
     if (tray->icon) DestroyIcon(tray->icon);
+    free(tray->picture);
     arena_release(&tray->arena);
     tray->icon = NULL;
+    tray->picture = NULL;
     tray->items = NULL;
     tray->count = 0;
     tray->wanted = false;
@@ -94,33 +117,6 @@ void tray_hide(void) {
     run_on_window_thread(hide_job, NULL);
 }
 
-// ---- notifications
-
-typedef struct {
-    const wchar_t *title, *text;
-    bool shown;
-} NotifyJob;
-
-static void notify_job(void *job) {
-    NotifyJob *j = job;
-    if (!desktop.tray.added && !put_icon(&desktop.tray)) return;
-    // An empty text would take the notification away.
-    const wchar_t *text = *j->text ? j->text : L" ";
-    NOTIFYICONDATAW data = icon_data(NIF_INFO);
-    lstrcpynW(data.szInfoTitle, j->title, COUNT(data.szInfoTitle));
-    lstrcpynW(data.szInfo, text, COUNT(data.szInfo));
-    data.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
-    j->shown = Shell_NotifyIconW(NIM_MODIFY, &data);
-}
-
-bool notify(const char *title, const char *text) {
-    Arena a = {0};
-    NotifyJob j = {.title = utf16(&a, title), .text = utf16(&a, text)};
-    run_on_window_thread(notify_job, &j);
-    arena_release(&a);
-    return j.shown;
-}
-
 // ---- what the taskbar says
 
 static void taskbar_is_new(Tray *tray) {
@@ -128,21 +124,11 @@ static void taskbar_is_new(Tray *tray) {
     if (tray->wanted) put_icon(tray);
 }
 
-static void notification_gone(Tray *tray) {
-    if (!tray->wanted) remove_icon(tray);
-}
-
 static void icon_message(const MSG *m) {
     switch (LOWORD(m->lParam)) {
     case NIN_SELECT:
     case NIN_KEYSELECT: push_event((DesktopEvent){.kind = EV_TRAY_CLICK}); break;
     case WM_CONTEXTMENU: tray_open_menu(GET_X_LPARAM(m->wParam), GET_Y_LPARAM(m->wParam)); break;
-    case NIN_BALLOONUSERCLICK:
-        push_event((DesktopEvent){.kind = EV_TRAY_CLICK});
-        notification_gone(&desktop.tray);
-        break;
-    case NIN_BALLOONHIDE:
-    case NIN_BALLOONTIMEOUT: notification_gone(&desktop.tray); break;
     default: break;
     }
 }

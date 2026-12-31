@@ -35,17 +35,29 @@ static void release_item_name(DBus *bus) {
     dbus_send(bus);
 }
 
+// The answer says whether there is a tray. Without one it comes from the bus, as an error.
 static void register_item(DBus *bus) {
     dbus_begin_call(bus, WATCHER_NAME, "/StatusNotifierWatcher", WATCHER_NAME,
                     "RegisterStatusNotifierItem", "s");
     put_item_name(&bus->out);
-    dbus_send(bus);
+    buses.tray.question = dbus_send(bus);
+}
+
+void tray_answer(const DBusMessage *m) {
+    Tray *t = &buses.tray;
+    if (t->question && m->reply_to == t->question) t->registered = m->kind == BUS_RETURN;
 }
 
 // The panel may start after us or be restarted: we register again with whoever takes the name.
 void tray_signal(const DBusMessage *m) {
     const char *watcher = dbus_new_owner(m, WATCHER_NAME);
-    if (watcher && *watcher && buses.tray.shown) register_item(&buses.session);
+    if (!watcher) return;
+    buses.tray.registered = false;
+    if (*watcher && buses.tray.shown) register_item(&buses.session);
+}
+
+bool tray_is_shown(void) {
+    return session_bus() && buses.tray.registered;
 }
 
 // ---- what the panel calls
@@ -173,12 +185,12 @@ bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, 
     bool new_icon = !t->shown || !same_icon(&t->icons[0], argb, size);
     bool new_text = !t->shown || !same_text(text, t->text);
     bool new_menu = !t->shown || count != t->count || !same_items(items, t->items, count);
-    if (!new_icon && !new_text && !new_menu) return true;
+    if (!new_icon && !new_text && !new_menu) return t->registered;
     remember(argb, size, text, items, count);
     if (new_menu) t->revision++;
     if (!t->shown) {
         t->shown = show_first(bus);
-        return t->shown;
+        return false;
     }
     if (new_icon) item_changed(bus, "NewIcon");
     if (new_text) {
@@ -186,7 +198,7 @@ bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, 
         item_changed(bus, "NewToolTip");
     }
     if (new_menu) tray_menu_changed();
-    return true;
+    return t->registered;
 }
 
 void tray_hide(void) {

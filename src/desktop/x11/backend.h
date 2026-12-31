@@ -8,6 +8,8 @@
 
 // Under Wayland the X server that runs beside it may still take our global shortcuts.
 typedef enum { X11_FOR_EVERYTHING, X11_FOR_SHORTCUTS } X11Purpose;
+// Under Wayland the server may have ended and come back: then this signs on again and takes the
+// shortcuts that there were.
 bool x11_start(X11Purpose purpose, Err *err);
 void x11_stop(void);
 bool x11_gone(void);
@@ -23,8 +25,7 @@ bool x11_window_open(Window *w, Err *err);
 void x11_window_close(void);
 // The window's number at the server, 0 when it isn't open.
 u32 x11_window_id(void);
-void x11_window_show(Window *w);
-void x11_window_hide(Window *w);
+void x11_window_show(void);
 void x11_window_minimize(void);
 void x11_window_toggle_maximize(void);
 void x11_window_start_move(void);
@@ -39,5 +40,7 @@ void x11_window_present(const Rect *changed, size_t count);
 
 char *x11_clipboard_get(Arena *a);
 void x11_clipboard_set(const char *text);
-bool x11_shortcut_register(int id, u8 mods, int key, Err *err);
+// `once`: not again while the keys are held down.
+bool x11_shortcut_register(int id, u8 mods, int key, bool once, Err *err);
 void x11_shortcut_unregister(int id);
+bool x11_has_shortcuts(void);

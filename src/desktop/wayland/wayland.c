@@ -11,7 +11,7 @@
 static const struct {
     const char *name;
     int version;
-    Interface interface;
+    WaylandInterface interface;
     u32 *object;
     int *bound_version;
 } WANTED[] = {
@@ -41,13 +41,14 @@ static void add_output(u32 name, int version) {
     if (wayland.output_count == COUNT(wayland.outputs)) return;
     u32 object = wl_registry_bind(wayland.registry, name, "wl_output", MIN(version, NEWEST),
                                   WL_OUTPUT);
-    wayland.outputs[wayland.output_count++] = (Output){.name = name, .object = object, .scale = 1};
+    wayland.outputs[wayland.output_count++] = (WaylandOutput){
+        .name = name, .object = object, .scale = 1};
     push_displays_event();
 }
 
 static void remove_output(u32 name) {
     for (size_t i = 0; i < wayland.output_count; i++) {
-        Output *output = &wayland.outputs[i];
+        WaylandOutput *output = &wayland.outputs[i];
         if (output->name != name) continue;
         forget_object(output->object);
         *output = wayland.outputs[--wayland.output_count];
@@ -68,7 +69,7 @@ static void add_global(u32 name, const char *interface, int version) {
     }
 }
 
-static void registry_event(Event *e) {
+static void registry_event(WaylandEvent *e) {
     u32 name = event_uint(e);
     if (e->opcode == WL_REGISTRY_GLOBAL_REMOVE) {
         remove_output(name);
@@ -78,9 +79,9 @@ static void registry_event(Event *e) {
     }
 }
 
-static void output_event(Event *e) {
+static void output_event(WaylandEvent *e) {
     enum { LARGEST_SCALE = 10 };
-    Output *output = NULL;
+    WaylandOutput *output = NULL;
     for (size_t i = 0; i < wayland.output_count; i++)
         if (wayland.outputs[i].object == e->object) output = &wayland.outputs[i];
     if (!output) return;
@@ -92,8 +93,22 @@ static void output_event(Event *e) {
     if (e->opcode == WL_OUTPUT_MODE) push_displays_event();
 }
 
+void wayland_output_shows_window(u32 output, bool shows) {
+    for (size_t i = 0; i < wayland.output_count; i++)
+        if (wayland.outputs[i].object == output) wayland.outputs[i].shows_window = shows;
+}
+
+void wayland_outputs_lost_window(void) {
+    for (size_t i = 0; i < wayland.output_count; i++)
+        wayland.outputs[i].shows_window = false;
+}
+
+void wayland_person_acted(u32 serial) {
+    wayland.input_serial = serial;
+}
+
 // A mouse or a keyboard can come and go.
-static void seat_event(Event *e) {
+static void seat_event(WaylandEvent *e) {
     enum { HAS_POINTER = 1, HAS_KEYBOARD = 2 };
     if (e->opcode != WL_SEAT_CAPABILITIES) return;
     u32 capabilities = event_uint(e);
@@ -109,7 +124,7 @@ static void seat_event(Event *e) {
 
 // ---- events
 
-static void handle_event(Event *e) {
+static void handle_event(WaylandEvent *e) {
     switch (e->interface) {
     case WL_REGISTRY: registry_event(e); break;
     case WL_CALLBACK_SYNC: wayland.sync_callback = 0; break;
@@ -132,7 +147,7 @@ static void handle_event(Event *e) {
 
 bool wayland_handle_events(void) {
     bool any = false;
-    for (Event e; event_next(&e); any = true)
+    for (WaylandEvent e; event_next(&e); any = true)
         handle_event(&e);
     return any;
 }
@@ -153,7 +168,7 @@ static bool find_globals(Err *err) {
     wayland.registry = wl_display_get_registry();
     if (!wayland_round_trip()) return fail(err, "The Wayland compositor does not answer");
     enum { DAMAGE_BUFFER_SINCE = 4 };
-    const Globals *g = &wayland.globals;
+    const WaylandGlobals *g = &wayland.globals;
     if (!g->shm || !g->wm_base || g->compositor_version < DAMAGE_BUFFER_SINCE)
         return fail(err, "The Wayland compositor is too old");
     return true;
@@ -181,8 +196,5 @@ void wayland_stop(void) {
     wayland_cursor_free();
     wayland_clipboard_stop();
     connection_close();
-    arena_release(&wayland.keyboard.map.arena);
     memset(&wayland, 0, sizeof wayland);
-    wayland.connection.fd = -1;
-    wayland.connection.dead = true;
 }

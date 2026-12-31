@@ -88,7 +88,8 @@ static LRESULT part_at(Window *w, const MSG *m) {
     return over_maximize_button(w, at) ? HTMAXBUTTON : HTCLIENT;
 }
 
-void window_set_maximize_button(Window *w, Rect r) {
+void window_set_maximize_button(Rect r) {
+    Window *w = &desktop.window;
     mutex_lock(&w->lock);
     w->maximize_button = r;
     mutex_unlock(&w->lock);

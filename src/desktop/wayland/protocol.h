@@ -42,13 +42,13 @@ typedef enum {
     WP_CURSOR_SHAPE_MANAGER,
     WP_CURSOR_SHAPE_DEVICE,
     XDG_ACTIVATION,
-} Interface;
+} WaylandInterface;
 
 // The connection itself is the first object.
 enum { DISPLAY_OBJECT = 1 };
 
 // The number for a new object, to pass in the request that makes it.
-u32 new_object(Interface interface);
+u32 new_object(WaylandInterface interface);
 // Events that are still on their way to it are dropped.
 void forget_object(u32 object);
 
@@ -57,10 +57,10 @@ void forget_object(u32 object);
 enum { WAYLAND_OUT_SIZE = 64 * 1024, WAYLAND_IN_SIZE = 128 * 1024, WAYLAND_FDS_AT_ONCE = 28 };
 
 typedef struct {
-    // -1 when closed.
+    // Once the compositor has hung up every call is harmless.
+    enum { CONNECTION_CLOSED, CONNECTION_OPEN, CONNECTION_HUNG_UP } state;
+    // Ours to close unless it is closed.
     int fd;
-    // The compositor hung up; every call is harmless from then on.
-    bool dead;
 
     u8 out[WAYLAND_OUT_SIZE];
     size_t out_len;
@@ -74,13 +74,13 @@ typedef struct {
     int in_fds[WAYLAND_FDS_AT_ONCE * 4];
     size_t in_fd_count;
 
-    // The Interface of every object of ours, by its number.
+    // The WaylandInterface of every object of ours, by its number.
     u8 *interfaces;
     size_t object_count, object_room;
     // Numbers that the compositor has given back.
     u32 *unused;
     size_t unused_count, unused_room;
-} Connection;
+} WaylandConnection;
 
 // The compositor that $WAYLAND_DISPLAY names.
 bool connection_open(Err *err);
@@ -98,30 +98,30 @@ void request_put_fd(int fd);
 void request_end(void);
 
 // A request of words alone.
-void request_send(u32 object, u32 opcode, const u32 *words, size_t count);
-#define request(object, opcode, ...)                                      \
-    request_send((object), (opcode), (const u32[]){0, ##__VA_ARGS__} + 1, \
-                 sizeof((const u32[]){0, ##__VA_ARGS__}) / sizeof(u32) - 1)
+void request_words(u32 object, u32 opcode, const u32 *words, size_t count);
+#define request(object, opcode, ...)                                       \
+    request_words((object), (opcode), (const u32[]){0, ##__VA_ARGS__} + 1, \
+                  sizeof((const u32[]){0, ##__VA_ARGS__}) / sizeof(u32) - 1)
 
 // ---- reading an event: next, then its arguments in order
 
 typedef struct {
     u32 object, opcode;
-    Interface interface;
+    WaylandInterface interface;
     const u8 *at, *end;
-} Event;
+} WaylandEvent;
 // The next event that has arrived. Valid until the next call.
-bool event_next(Event *e);
+bool event_next(WaylandEvent *e);
 // Each gives 0 or "" when the message is too short.
-u32 event_uint(Event *e);
-static inline i32 event_int(Event *e) {
+u32 event_uint(WaylandEvent *e);
+static inline i32 event_int(WaylandEvent *e) {
     return (i32)event_uint(e);
 }
-static inline double event_fixed(Event *e) {
+static inline double event_fixed(WaylandEvent *e) {
     return event_int(e) / 256.0;
 }
-const char *event_string(Event *e);
-Bytes event_array(Event *e);
+const char *event_string(WaylandEvent *e);
+Bytes event_array(WaylandEvent *e);
 // The descriptor that came with an event, ours to close, or -1. Every one that comes has to be
 // taken, or the next event would get the wrong one.
 int event_take_fd(void);

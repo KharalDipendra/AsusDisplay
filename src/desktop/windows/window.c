@@ -32,8 +32,8 @@ static bool window_message(Window *w, const MSG *m, LRESULT *answer) {
         window_state_changed(w);
         return true;
     case WM_DPICHANGED: dpi_changed(w, LOWORD(m->wParam), (const RECT *)m->lParam); return true;
-    case WM_SETFOCUS: window_focus_changed(w, true); return true;
-    case WM_KILLFOCUS: window_focus_changed(w, false); return true;
+    case WM_SETFOCUS: push_event((DesktopEvent){.kind = EV_FOCUS}); return true;
+    case WM_KILLFOCUS: push_event((DesktopEvent){.kind = EV_BLUR}); return true;
     case WM_SYSCOMMAND: return goes_to_menu_bar(m);
     case WM_CLOSE: push_event((DesktopEvent){.kind = EV_CLOSE}); return true;
     default: return false;
@@ -115,73 +115,64 @@ static void open_job(void *job) {
     SetWindowPos(hwnd, NULL, at.left, at.top, at.right - at.left, at.bottom - at.top,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     window_size_changed(w);
-    w->state.visible = !o->hidden; // it appears with its first picture
 }
 
-Window *window_open(const WindowOptions *o, Err *err) {
+bool window_open(const WindowOptions *o, Err *err) {
     Window *w = &desktop.window;
-    if (w->hwnd) return fail(err, "The window is already open"), NULL;
+    if (w->hwnd) return fail(err, "The window is already open");
     Arena a = {0};
     OpenJob j = {.options = o, .title = utf16(&a, o->title)};
     run_on_window_thread(open_job, &j);
     arena_release(&a);
-    if (!w->hwnd) return fail(err, "Cannot create the window (error %lu)", j.error), NULL;
-    w->show_when_drawn = !o->hidden;
+    if (!w->hwnd) return fail(err, "Cannot create the window (error %lu)", j.error);
+    w->show_when_drawn = true;
     window_take_size(w, w->client_width, w->client_height, scale_of(w->dpi));
-    return w;
+    return true;
 }
 
 // ---- closing
 
-static void close_job(void *job) {
-    Window *w = job;
+static void close_job(void *unused) {
+    (void)unused;
+    Window *w = &desktop.window;
     DestroyWindow(w->hwnd);
     w->hwnd = NULL;
     window_icon_free(&w->icon);
 }
 
-void window_close(Window *w) {
-    if (!w || !w->hwnd) return;
+void window_close(void) {
+    if (!desktop.window.hwnd) return;
     dialog_cancel();
-    run_on_window_thread(close_job, w);
-    picture_free(&w->picture);
+    run_on_window_thread(close_job, NULL);
+    picture_free(&desktop.window.picture);
 }
 
 // ---- what the app asks of it
 
-void *window_native(const Window *w) {
-    return w->hwnd;
+void *window_native(void) {
+    return desktop.window.hwnd;
 }
 
-static void show_job(void *job) {
-    const Window *w = job;
-    ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
-    UpdateWindow(w->hwnd);
-    SetForegroundWindow(w->hwnd);
+static void show_job(void *unused) {
+    (void)unused;
+    HWND hwnd = desktop.window.hwnd;
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
 }
 
-void window_show(Window *w) {
-    w->show_when_drawn = false;
-    run_on_window_thread(show_job, w);
-}
-
-static void hide_job(void *job) {
-    Window *w = job;
-    ShowWindow(w->hwnd, SW_HIDE);
-    window_state_changed(w); // Windows says nothing when it had not been shown yet
-}
-
-void window_hide(Window *w) {
-    w->show_when_drawn = false;
-    run_on_window_thread(hide_job, w);
+void window_show(void) {
+    desktop.window.show_when_drawn = false;
+    run_on_window_thread(show_job, NULL);
 }
 
 // These two are requests and not jobs: the system shows an animation, and the new size waits for
 // the app to draw it.
-void window_minimize(Window *w) {
-    PostMessageW(w->hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+void window_minimize(void) {
+    PostMessageW(desktop.window.hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
 }
 
-void window_toggle_maximize(Window *w) {
-    PostMessageW(w->hwnd, WM_SYSCOMMAND, IsZoomed(w->hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+void window_toggle_maximize(void) {
+    HWND hwnd = desktop.window.hwnd;
+    PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
 }

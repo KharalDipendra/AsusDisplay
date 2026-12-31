@@ -8,10 +8,11 @@
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-Desktop desktop = {.wake_fd = -1};
+Desktop desktop;
 
 // ---- events for the app
 
@@ -63,20 +64,21 @@ static int wait_for_input(int timeout_ms, bool *woken) {
     return ready;
 }
 
-bool pump_events(int timeout_ms) {
+// Waits for something and handles it. False when nothing came.
+static bool pump_events(int timeout_ms) {
     if (display_gone()) return false;
     if (display_handle_events()) return true;
     buses_read();
     if (desktop.events.count) return true;
 
     display_flush();
-    int repeat = display_next_repeat();
-    bool repeats_first = repeat >= 0 && (timeout_ms < 0 || repeat < timeout_ms);
+    int timer = display_next_timer();
+    bool timer_first = timer >= 0 && (timeout_ms < 0 || timer < timeout_ms);
     bool woken;
-    int ready = wait_for_input(repeats_first ? repeat : timeout_ms, &woken);
+    int ready = wait_for_input(timer_first ? timer : timeout_ms, &woken);
     if (ready < 0 && errno == EINTR) return true;
-    if (repeat >= 0) display_repeat_key();
-    if (ready <= 0) return repeats_first;
+    if (timer >= 0) display_run_timers();
+    if (ready <= 0) return timer_first;
 
     if (woken) take_wake_up();
     display_handle_events();
@@ -101,6 +103,7 @@ bool desktop_next_event(DesktopEvent *out, int timeout_ms) {
 }
 
 void desktop_wake(void) {
+    if (!desktop.can_wake) return;
     u64 one = 1;
     // Full means that it is set already.
     if (write(desktop.wake_fd, &one, sizeof one) < 0) return;
@@ -144,6 +147,7 @@ bool desktop_start(const char *app_id, Err *err) {
                   sizeof desktop.activation_token);
     desktop.wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (desktop.wake_fd < 0) return fail(err, "eventfd failed");
+    desktop.can_wake = true;
     if (!display_start(err)) {
         desktop_stop();
         return false;
@@ -156,8 +160,8 @@ bool desktop_start(const char *app_id, Err *err) {
 void desktop_stop(void) {
     buses_stop();
     display_stop();
-    if (desktop.wake_fd >= 0) close(desktop.wake_fd);
-    desktop = (Desktop){.wake_fd = -1};
+    if (desktop.can_wake) close(desktop.wake_fd);
+    memset(&desktop, 0, sizeof desktop);
 }
 
 bool desktop_prefers_dark(void) {

@@ -209,16 +209,14 @@ static void axis_moved(u16 device, int number, double value, DesktopEvent *out) 
 }
 
 static void motion_event(const XIDeviceEvent *e, size_t len) {
-    int x = e->event_x >> 16, y = e->event_y >> 16;
-    moved_to(x, y);
+    moved_to(e->event_x >> 16, e->event_y >> 16);
     // From before we asked where the axes stand: the answer had it in already.
     if ((i16)(e->sequence - x11.pointer.axes_asked) < 0) return;
 
     size_t mask_len = (size_t)e->valuators_len * 4;
     const u8 *mask = (const u8 *)(e + 1) + (size_t)e->buttons_len * 4;
     const u8 *value = mask + mask_len, *end = (const u8 *)e + len;
-    DesktopEvent turn = {.kind = EV_WHEEL,
-                         .wheel = {.x = x, .y = y, .mods = state_mods((u8)e->effective_mods)}};
+    DesktopEvent turn = {.kind = EV_WHEEL, .wheel = {.mods = state_mods((u8)e->effective_mods)}};
     for (int axis = 0; axis < (int)mask_len * 8; axis++) {
         if (!(mask[axis / 8] >> axis % 8 & 1)) continue;
         if ((size_t)(end - value) < sizeof(Fp3232)) break;
@@ -238,7 +236,7 @@ void x11_xinput2_event(const XGenericEvent *generic, size_t len) {
     if (len < sizeof *e) return;
     size_t masks = ((size_t)e->buttons_len + e->valuators_len) * 4;
     if (len - sizeof *e < masks) return;
-    x11.time = e->time;
+    x11_person_acted(e->time);
     if (e->evtype == XI_MOTION)
         motion_event(e, len);
     else

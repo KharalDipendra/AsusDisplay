@@ -1,22 +1,24 @@
-// The message buses, and what the person's desktop does for us over them. Everything that we
-// remember about it is in here.
+// The message buses, and what the person's desktop does for us over them. bus/dbus.h has the
+// protocol. Everything that we remember about it is in here.
 //
-//   values.h, dbus.h     the protocol
 //   session.c            opens both buses and finds out whom a message is for
 //   appearance.c         light or dark
 //   file_dialog.c, dialog_program.c    the file dialog, from the desktop or from a program
-//   notify.c             notifications and opening links
+//   links.c              opening a link in the browser
 //   tray.c, tray_menu.c, tray_properties.c    the tray icon
 #pragma once
 #include "base/process.h"
 #include "base/thread.h"
 #include "../desktop_linux.h"
+#include "../file_dialog.h"
 #include "bus/dbus.h"
 #include <stdatomic.h>
 
 // ---- state
+// Any file may read all of it. The type of a member says which file it belongs to, and only that
+// one changes it; the others call its functions.
 
-// The portal's own numbers.
+// appearance.c, with the portal's own numbers.
 typedef enum { SCHEME_ANY = 0, SCHEME_DARK = 1, SCHEME_LIGHT = 2 } ColorScheme;
 typedef struct {
     ColorScheme scheme;
@@ -24,6 +26,7 @@ typedef struct {
     u32 question;
 } Appearance;
 
+// file_dialog.c and dialog_program.c
 typedef enum { DIALOG_CLOSED, PORTAL_ASKED, PORTAL_SHOWS_IT, PROGRAM_SHOWS_IT } DialogState;
 typedef struct {
     DialogState state;
@@ -42,12 +45,16 @@ typedef struct {
     ProcResult printed;
 } FileDialog;
 
+// tray.c
 typedef struct {
     u32 *pixels;
     int size;
 } TrayIcon;
 typedef struct {
-    bool shown;
+    // We offer an icon, and a tray has taken it.
+    bool shown, registered;
+    // Our question to the tray whether it takes the icon.
+    u32 question;
     // Of everything below.
     Arena arena;
     // The one that we were given and one half as large.
@@ -59,6 +66,7 @@ typedef struct {
     u32 revision;
 } Tray;
 
+// The connections are session.c's.
 typedef struct {
     // The one of this login, and that of the whole computer, which knows when it goes to sleep.
     DBus session, system;
@@ -110,6 +118,7 @@ bool dialog_program_start(void);
 
 #define TRAY_ITEM_PATH "/StatusNotifierItem"
 #define TRAY_MENU_PATH "/MenuBar"
+void tray_answer(const DBusMessage *m);
 void tray_signal(const DBusMessage *m);
 // Answers a call from the panel. False when it isn't for the tray.
 bool tray_call(const DBusMessage *m);

@@ -15,17 +15,26 @@ struct Ui {
     const Palette *palette;
 
     // See run.c.
-    int width, height; // pixels
-    float scale;       // pixels per point
+    // Pixels.
+    int width, height;
+    // Pixels per point.
+    float scale;
     bool needs_frame;
-    bool repaint; // all of it, and not only what changed
+    // All of it, and not only what changed.
+    bool repaint;
     bool settling;
     Cursor cursor;
 
-    Tree tree;           // the boxes of the frame in progress
-    Hits hits;           // what is where in the picture on the screen
-    Input input;         // mouse and keyboard
-    Scrolling scrolling; // how far everything is scrolled
-    Menu menu;           // the open dropdown
-    WindowFrame window;  // title bar and edges
+    // The boxes of the frame in progress.
+    Tree tree;
+    // What is where in the picture on the screen.
+    Hits hits;
+    // Mouse and keyboard.
+    Input input;
+    // How far everything is scrolled.
+    Scrolling scrolling;
+    // The open dropdown.
+    Menu menu;
+    // Title bar and edges.
+    WindowFrame window;
 };

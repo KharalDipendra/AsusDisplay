@@ -2,4 +2,5 @@
 #pragma once
 #include "tree.h"
 
-void paint_frame(Ui *ui); // onto the canvas, after giving everything its place
+// Onto the canvas, after giving everything its place.
+void paint_frame(Ui *ui);

@@ -4,7 +4,8 @@
 #include "draw/path.h"
 #include "tray.h"
 
-enum { GRID = 512, FULL = 255 }; // the paths' own size; coverage of a pixel that is all inside
+// The paths' own size; coverage of a pixel that is all inside.
+enum { GRID = 512, FULL = 255 };
 
 typedef struct {
     u32 color;
@@ -12,7 +13,7 @@ typedef struct {
     const char *path;
 } Layer;
 
-static const Layer layers[] = {
+static const Layer LAYERS[] = {
     {0x403D52, FILL_NONZERO,
      "M120 30h272a90 90 0 0 1 90 90v272a90 90 0 0 1-90 90h-272a90 90 0 0 1-90-90v-272a90 90 0 0 1 90-90Z"},
     {0x1C1A2A, FILL_NONZERO,
@@ -28,6 +29,7 @@ static const Layer layers[] = {
 // `over` on top of `under`, for colours that are not premultiplied.
 static u32 blend(u32 under, u32 over, u32 cover) {
     if (!cover) return under;
+    if (cover == FULL) return over | (u32)FULL << 24;
     u32 old = (under >> 24) * (FULL - cover) / FULL, alpha = cover + old, out = alpha << 24;
     for (int shift = 0; shift < 24; shift += 8) {
         u32 a = over >> shift & 0xFF, b = under >> shift & 0xFF;
@@ -40,13 +42,15 @@ u32 *app_icon(Arena *a, int size) {
     size_t count = (size_t)size * (size_t)size;
     u32 *pixels = NEW_ARRAY(a, u32, count);
     u8 *mask = NEW_ARRAY(a, u8, count);
-    for (size_t i = 0; i < COUNT(layers); i++) {
+    const ArenaMark start = arena_mark(a);
+    for (size_t i = 0; i < COUNT(LAYERS); i++) {
         Raster r;
         raster_start(&r, a, size, size);
-        raster_svg_path(&r, layers[i].path, (float)size / GRID, 0, 0);
-        raster_finish(&r, layers[i].rule, mask);
+        raster_svg_path(&r, LAYERS[i].path, (float)size / GRID, 0, 0);
+        raster_finish(&r, LAYERS[i].rule, mask);
         for (size_t p = 0; p < count; p++)
-            pixels[p] = blend(pixels[p], layers[i].color, mask[p]);
+            pixels[p] = blend(pixels[p], LAYERS[i].color, mask[p]);
+        arena_rewind(a, start);
     }
     return pixels;
 }

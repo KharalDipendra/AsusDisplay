@@ -126,6 +126,10 @@ static bool keys_click(const Ui *ui) {
     return focused && focused->focusable && focused->kind != HIT_FIELD && !ui->menu.open;
 }
 
+static bool is_repeated_click(int key, bool repeat) {
+    return repeat && (key == KEY_ENTER || key == KEY_SPACE);
+}
+
 static void press_key(Ui *ui, int key, u8 mods) {
     Input *input = &ui->input;
     input->by_keyboard = true;
@@ -168,7 +172,11 @@ static bool handle(Ui *ui, const DesktopEvent *event) {
         release_button(ui);
         return true;
     case EV_WHEEL: turn_wheel(ui, event->wheel.dy, event->wheel.mods); return true;
-    case EV_KEY_DOWN: press_key(ui, event->key.code, event->key.mods); return true;
+    case EV_KEY_DOWN:
+        // Holding a button's key down is one click, not one for each time it repeats.
+        if (is_repeated_click(event->key.code, event->key.repeat)) return false;
+        press_key(ui, event->key.code, event->key.mods);
+        return true;
     case EV_TEXT: copy_text(input->now.typed, sizeof input->now.typed, event->text); return true;
     case EV_BLUR: input->held = 0; return true;
     default: return false;
@@ -207,7 +215,7 @@ static void put_in_line(EventsInLine *line, const DesktopEvent *event) {
 
 void ui_event(Ui *ui, const DesktopEvent *event) {
     Input *input = &ui->input;
-    if (event->kind == EV_PAINT || event->kind == EV_RESIZE) ui_repaint(ui);
+    if (event->kind == EV_RESIZE) ui_repaint(ui);
     if (event->kind == EV_STATE || event->kind == EV_FOCUS) ui_refresh(ui);
     if (!is_input(event->kind)) return;
 

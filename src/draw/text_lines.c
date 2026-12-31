@@ -8,10 +8,10 @@
 
 // Closing brackets, full stops and the like.
 static bool may_not_start_line(u32 c) {
-    static const u32 marks[] = {0x3001, 0x3002, 0xff0c, 0xff0e, 0xff01,
+    static const u32 MARKS[] = {0x3001, 0x3002, 0xff0c, 0xff0e, 0xff01,
                                 0xff1f, 0xff09, 0x300d, 0x30fc, 0x30fb};
-    for (size_t i = 0; i < COUNT(marks); i++)
-        if (c == marks[i]) return true;
+    for (size_t i = 0; i < COUNT(MARKS); i++)
+        if (c == MARKS[i]) return true;
     return false;
 }
 
@@ -38,9 +38,9 @@ static void place_glyphs(TextLine *line, FontSet *fonts, const char *text, Weigh
         if (c < ' ') c = ' ';
         int number = font_set_choose(fonts, c, weight);
         Face *face = &fonts->faces[number];
-        u32 glyph = font_glyph(&face->font, c);
+        u32 glyph = face_glyph(face, c);
         float scale = line->size / (float)face->font.units_per_em;
-        if (number == last_face) x += font_kerning(&face->font, last_glyph, glyph) * scale;
+        if (number == last_face) x += face_kerning(face, last_glyph, glyph) * scale;
         glyphs[count++] = (Glyph){.index = (u16)glyph,
                                   .face = (u8)number,
                                   .space = is_space((int)c),
@@ -75,7 +75,8 @@ static u64 line_key(const FontSet *fonts, const char *text, size_t bytes, Weight
                     float pixel_size) {
     u32 size_bits;
     memcpy(&size_bits, &pixel_size, sizeof size_bits);
-    u64 style = (u64)size_bits << 32 | (u64)weight << 8 | (u64)fonts->han;
+    u64 style = (u64)size_bits << 32 | (u64)(fonts->generation & 0xffff) << 16 | (u64)weight << 8
+                | (u64)fonts->han;
     return hash_bytes((0xcbf29ce484222325ull ^ style) * 0x9e3779b97f4a7c15ull, text, bytes);
 }
 
@@ -130,10 +131,11 @@ static void clear_table(LineTable *table) {
     table->count = 0;
 }
 
-void text_end_frame(TextEngine *engine) {
+bool text_end_frame(TextEngine *engine) {
     LineCache *cache = &engine->lines;
     cache->current = !cache->current;
     clear_table(&cache->tables[cache->current]);
+    return font_set_search(&engine->fonts);
 }
 
 void line_cache_release(LineCache *cache) {

@@ -42,14 +42,16 @@
 
 typedef struct Ui Ui;
 
-const Palette *ui_colors(const Ui *ui); // the palette in use
+// The palette in use.
+const Palette *ui_colors(const Ui *ui);
 
 // ---- cards and rows
 
 // The small text below a label.
 typedef enum { HINT_PLAIN, HINT_WARNING, HINT_ERROR } HintTone;
 typedef struct {
-    const char *text; // NULL: none
+    // NULL: none.
+    const char *text;
     HintTone tone;
 } Hint;
 #define NO_HINT ((Hint){NULL, HINT_PLAIN})
@@ -103,8 +105,10 @@ bool ui_dropdown_sized(Ui *ui, const char *id, float width, Options options, int
 // A line of text to edit. It takes all the room there is. Returns true when Enter was pressed.
 typedef struct {
     char text[256];
-    int cursor, anchor; // bytes; the selection is between them
-    float scroll;       // pixels cut off on the left
+    // Bytes; the selection is between them.
+    int cursor, anchor;
+    // Pixels cut off on the left.
+    float scroll;
 } TextField;
 bool ui_text_field(Ui *ui, const char *id, TextField *field, const char *placeholder,
                    bool disabled);
@@ -152,7 +156,8 @@ void ui_slot(Ui *ui, float width, float height);
 void ui_dim(Ui *ui, bool dimmed);
 void ui_space(Ui *ui, float width, float height);
 
-void ui_end(Ui *ui); // closes what was opened last
+// Closes what was opened last.
+void ui_end(Ui *ui);
 
 // Until ui_pop_index(), ids count as different for every index: for the controls of a list's lines.
 void ui_push_index(Ui *ui, int index);

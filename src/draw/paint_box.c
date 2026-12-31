@@ -5,65 +5,7 @@
 #include "base/arena.h"
 #include <math.h>
 #include <stdlib.h>
-#ifdef __SSE2__
-#include <emmintrin.h>
-#endif
-
-// ---- plain fill
-
-#ifdef __SSE2__
-// Four pixels at a time. Return how many they did.
-static int fill_opaque(u32 *p, int count, u32 solid) {
-    const __m128i four = _mm_set1_epi32((int)solid);
-    int i = 0;
-    for (; i + 4 <= count; i += 4)
-        _mm_storeu_si128((__m128i *)(p + i), four);
-    return i;
-}
-
-// value / 255 in eight 16-bit numbers that have 128 for the rounding in them already.
-static inline __m128i divide255(__m128i value) {
-    return _mm_srli_epi16(_mm_add_epi16(value, _mm_srli_epi16(value, 8)), 8);
-}
-
-static int fill_translucent(u32 *p, int count, u32 solid, u32 alpha) {
-    const __m128i zero = _mm_setzero_si128(), half = _mm_set1_epi16(128);
-    const __m128i color = _mm_unpacklo_epi8(_mm_set1_epi32((int)solid), zero);
-    const __m128i over = _mm_add_epi16(_mm_mullo_epi16(color, _mm_set1_epi16((i16)alpha)), half);
-    const __m128i rest = _mm_set1_epi16((i16)(255 - alpha));
-    int i = 0;
-    for (; i + 4 <= count; i += 4) {
-        __m128i under = _mm_loadu_si128((const __m128i *)(p + i));
-        __m128i low = _mm_mullo_epi16(_mm_unpacklo_epi8(under, zero), rest);
-        __m128i high = _mm_mullo_epi16(_mm_unpackhi_epi8(under, zero), rest);
-        low = divide255(_mm_add_epi16(over, low));
-        high = divide255(_mm_add_epi16(over, high));
-        _mm_storeu_si128((__m128i *)(p + i), _mm_packus_epi16(low, high));
-    }
-    return i;
-}
-#else
-static int fill_opaque(u32 *p, int count, u32 solid) {
-    (void)p, (void)count, (void)solid;
-    return 0;
-}
-static int fill_translucent(u32 *p, int count, u32 solid, u32 alpha) {
-    (void)p, (void)count, (void)solid, (void)alpha;
-    return 0;
-}
-#endif
-
-static void fill_span(u32 *p, int count, Color color) {
-    u32 alpha = color >> 24, solid = color | OPAQUE;
-    if (!alpha) return;
-    if (alpha == 255) {
-        for (int i = fill_opaque(p, count, solid); i < count; i++)
-            p[i] = solid;
-    } else {
-        for (int i = fill_translucent(p, count, solid, alpha); i < count; i++)
-            p[i] = mix(solid, p[i], alpha);
-    }
-}
+#include <string.h>
 
 // ---- round corners
 
@@ -102,18 +44,26 @@ void corner_cache_free(CornerCache *cache) {
     *cache = (CornerCache){0};
 }
 
-// The covered part of a pixel of a rounded box. Opposite corners may share a pixel in tiny circles,
-// hence the sum.
-static u32 rounded_coverage(const Corner *corner, Rect box, int x, int y) {
-    if (!rect_contains(box, x, y)) return 0;
-    int left = x - box.x, top = y - box.y;
-    int right = box.w - 1 - left, bottom = box.h - 1 - top;
-    int size = corner->size, loss = 0;
-    if (top < size && left < size) loss += corner->loss[top * size + left];
-    if (top < size && right < size) loss += corner->loss[top * size + right];
-    if (bottom < size && left < size) loss += corner->loss[bottom * size + left];
-    if (bottom < size && right < size) loss += corner->loss[bottom * size + right];
-    return (u32)MAX(255 - loss, 0);
+// Takes from the pixels `start` to `end` what the corners take from their row. `first`: where pixel
+// 0 lies in the picture.
+static void cut_row(u8 *cover, int first, int start, int end, Rect box, const u8 *loss, int size) {
+    int left = box.x - first, right = left + box.w - 1; // the outermost pixels of the box
+    for (int i = start; i < MIN(end, left + size); i++)
+        cover[i] = (u8)MAX(cover[i] - loss[i - left], 0);
+    for (int i = MAX(start, right - size + 1); i < end; i++)
+        cover[i] = (u8)MAX(cover[i] - loss[right - i], 0);
+}
+
+// How much of each pixel in a part of a row lies in the rounded box. Opposite corners may share a
+// pixel in tiny circles, so each of the four is asked.
+static void cover_row(u8 *cover, int first, int count, int y, Rect box, const Corner *corner) {
+    int top = y - box.y, bottom = box.h - 1 - top, size = corner->size;
+    int start = CLAMP(box.x - first, 0, count), end = CLAMP(box.x + box.w - first, start, count);
+    memset(cover, 0, (size_t)count);
+    if (top < 0 || bottom < 0) return;
+    memset(cover + start, 255, (size_t)(end - start));
+    if (top < size) cut_row(cover, first, start, end, box, corner->loss + top * size, size);
+    if (bottom < size) cut_row(cover, first, start, end, box, corner->loss + bottom * size, size);
 }
 
 // ---- boxes
@@ -132,33 +82,50 @@ static Color lay_over(Color top, Color below) {
 }
 
 typedef struct {
-    Rect outer, inner; // around the border, and inside it
+    // Around the border, and inside it.
+    Rect outer, inner;
     Corner outer_corner, inner_corner;
     Color fill, border;
     int border_width;
 } BoxPlan;
 
-// A pixel that is part border, part fill and part what was there.
-static u32 mix_edge(const BoxPlan *plan, u32 under, u32 fill, u32 border) {
-    u32 total = MIN(fill + border, 255), out = 0;
-    Color fill_color = plan->fill | OPAQUE, border_color = plan->border | OPAQUE;
-    for (int shift = 0; shift < 32; shift += 8) {
-        u32 sum = (fill_color >> shift & 255) * fill + (border_color >> shift & 255) * border
-                  + (under >> shift & 255) * (255 - total) + 127;
-        out |= MIN(sum / 255, 255) << shift;
-    }
-    return out;
+static inline void paint_span(u32 *row, int count, Color color) {
+    if (color >> 24 == 255 && count < 4)
+        for (; count > 0; count--) // most are the sides of a thin border, or nothing at all
+            *row++ = color;
+    else if (color >> 24 == 255)
+        fill_row(row, count, color);
+    else if (color_visible(color))
+        tint_row(row, count, color | FULL_ALPHA, color >> 24);
 }
 
-// The pixels of a row from `from` to `to`, where the rounding may show.
+static void scale_cover(u8 *cover, int count, Color color) {
+    u32 alpha = color >> 24;
+    for (int i = 0; alpha < 255 && i < count; i++)
+        cover[i] = (u8)scale255(cover[i], alpha);
+}
+
+// The pixels of a row from `from` to `to`, where the rounding may show: part border, part fill and
+// part what was there.
 static void paint_round_part(const BoxPlan *plan, u32 *row, int y, int from, int to) {
-    for (int x = from; x < to; x++) {
-        u32 whole = rounded_coverage(&plan->outer_corner, plan->outer, x, y), inside = whole;
-        if (plan->border_width)
-            inside = MIN(rounded_coverage(&plan->inner_corner, plan->inner, x, y), whole);
-        u32 fill = scale255(plan->fill >> 24, inside);
-        u32 border = scale255(plan->border >> 24, whole - inside);
-        if (fill + border) row[x] = mix_edge(plan, row[x], fill, border);
+    u8 whole[TILE], inside[TILE];
+    for (int count; from < to; from += count) {
+        count = MIN(to - from, TILE);
+        cover_row(whole, from, count, y, plan->outer, &plan->outer_corner);
+        if (!plan->border_width) {
+            scale_cover(whole, count, plan->fill);
+            mask_row(row + from, count, plan->fill | FULL_ALPHA, whole);
+            continue;
+        }
+        cover_row(inside, from, count, y, plan->inner, &plan->inner_corner);
+        for (int i = 0; i < count; i++) {
+            inside[i] = MIN(inside[i], whole[i]);
+            whole[i] = (u8)(whole[i] - inside[i]);
+        }
+        scale_cover(inside, count, plan->fill);
+        scale_cover(whole, count, plan->border);
+        mask_row_two(row + from, count, plan->fill | FULL_ALPHA, inside, plan->border | FULL_ALPHA,
+                     whole);
     }
 }
 
@@ -189,10 +156,10 @@ void paint_box(const BoxShape *box, CornerCache *corners, Picture picture, Rect 
             paint_round_part(&plan, row, y, area.x, left);
             paint_round_part(&plan, row, y, right, end);
         } else {
-            fill_span(row + area.x, left - area.x, plan.border);
-            fill_span(row + right, end - right, plan.border);
+            paint_span(row + area.x, left - area.x, plan.border);
+            paint_span(row + right, end - right, plan.border);
         }
-        fill_span(row + left, right - left, in_border ? plan.border : plan.fill);
+        paint_span(row + left, right - left, in_border ? plan.border : plan.fill);
     }
 }
 
@@ -210,16 +177,16 @@ static u32 blurred_edge(int at, int start, int size, float sigma) {
 // `area` is not wider than a tile.
 static void paint_shadow_column(const ShadowShape *shadow, Picture picture, Rect area) {
     float sigma = MAX(0.5f * shadow->blur, 0.01f);
-    u32 solid = shadow->color | OPAQUE, alpha = shadow->color >> 24, across[TILE];
+    u32 solid = shadow->color | FULL_ALPHA, alpha = shadow->color >> 24, across[TILE];
+    u8 cover[TILE];
     for (int i = 0; i < area.w; i++)
         across[i] = alpha * blurred_edge(area.x + i, shadow->at.x, shadow->at.w, sigma);
     for (int y = area.y; y < area.y + area.h; y++) {
         u32 *row = picture_row(picture, y) + area.x;
         u32 down = blurred_edge(y, shadow->at.y, shadow->at.h, sigma);
-        for (int i = 0; i < area.w; i++) {
-            u32 cover = (across[i] * down + (1 << 15)) >> 16;
-            if (cover) row[i] = mix(solid, row[i], cover);
-        }
+        for (int i = 0; i < area.w; i++)
+            cover[i] = (u8)((across[i] * down + (1 << 15)) >> 16);
+        mask_row(row, area.w, solid, cover);
     }
 }
 

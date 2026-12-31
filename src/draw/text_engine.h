@@ -14,20 +14,25 @@ typedef struct {
 // What was used neither in this frame nor in the last is gone with its arena.
 typedef struct {
     LineTable tables[2];
-    int current; // the table of this frame; the other one is the last frame's
+    // The table of this frame; the other one is the last frame's.
+    int current;
 } LineCache;
 
 typedef struct {
-    u64 key; // 0: free
+    // 0: free.
+    u64 key;
     GlyphImage image;
 } GlyphSlot;
 
 #define GLYPH_SLOT_BITS 12
 typedef struct {
     GlyphSlot slots[1 << GLYPH_SLOT_BITS];
-    size_t count, bytes; // how many are in use, and the size of their masks
-    Arena arena;         // the masks
-    Arena scratch;       // for one glyph at a time
+    // How many are in use, and the size of their masks.
+    size_t count, bytes;
+    // The masks.
+    Arena arena;
+    // For one glyph at a time.
+    Arena scratch;
 } GlyphCache;
 
 struct TextEngine {

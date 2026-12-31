@@ -1,5 +1,5 @@
-// How large the window is and whether it is shown, maximised or in use. Windows decides about all
-// of it, and the app is told with an event.
+// How large the window is and whether it is maximised. Windows decides about both, and the app is
+// told with an event.
 #include "windows_desktop.h"
 #include "base/thread.h"
 
@@ -33,25 +33,13 @@ void window_size_changed(Window *w) {
         wait_for_main_thread(desktop.window_thread.size_drawn, PATIENCE_MS);
 }
 
-// ---- shown, maximised, in use, on the window thread
+// ---- maximised, on the window thread
 
 void window_state_changed(Window *w) {
-    mutex_lock(&w->lock);
-    WindowState before = w->state, *now = &w->state;
-    now->visible = IsWindowVisible(w->hwnd);
-    now->minimized = IsIconic(w->hwnd);
-    if (!now->minimized) now->maximized = IsZoomed(w->hwnd);
-    bool changed = before.visible != now->visible || before.minimized != now->minimized
-                   || before.maximized != now->maximized;
-    mutex_unlock(&w->lock);
-    if (changed) push_event((DesktopEvent){.kind = EV_STATE});
-}
-
-void window_focus_changed(Window *w, bool focused) {
-    mutex_lock(&w->lock);
-    w->state.focused = focused;
-    mutex_unlock(&w->lock);
-    push_event((DesktopEvent){.kind = focused ? EV_FOCUS : EV_BLUR});
+    if (IsIconic(w->hwnd)) return; // it comes back the way it was
+    bool maximized = IsZoomed(w->hwnd);
+    if (atomic_exchange(&w->maximized, maximized) == maximized) return;
+    push_event((DesktopEvent){.kind = EV_STATE});
 }
 
 // ---- what the app is told, on the main thread
@@ -64,19 +52,15 @@ void window_take_size(Window *w, int width, int height, float scale) {
     picture_fit(&w->picture, width, height);
 }
 
-float window_scale(const Window *w) {
-    return w->scale;
+float window_scale(void) {
+    return desktop.window.scale;
 }
 
-void window_size(const Window *w, int *width, int *height) {
-    *width = w->width;
-    *height = w->height;
+void window_size(int *width, int *height) {
+    *width = desktop.window.width;
+    *height = desktop.window.height;
 }
 
-WindowState window_state(const Window *w) {
-    Mutex *lock = (Mutex *)&w->lock; // taking it doesn't change the window
-    mutex_lock(lock);
-    WindowState now = w->state;
-    mutex_unlock(lock);
-    return now;
+bool window_is_maximized(void) {
+    return atomic_load(&desktop.window.maximized);
 }

@@ -2,8 +2,8 @@
 // symbols as text, and accents. The X11 and the Wayland side both fill in a Keymap and share the
 // rest.
 #pragma once
-#include "window.h"
 #include "base/arena.h"
+#include "base/keys.h"
 
 // ---- the layout
 
@@ -41,7 +41,6 @@ typedef struct {
     size_t type_count;
     KeyInfo keys[256];
     const u32 *symbols;
-    size_t symbol_count;
     // The modifier bit of Num Lock, 0 when there is none.
     u8 num_lock;
 } Keymap;
@@ -62,6 +61,7 @@ enum { SYMBOL_NUM_LOCK = 0xFF7F };
 u32 symbol_char(u32 symbol);
 // Shift, AltGr, Caps Lock and the like.
 bool symbol_is_modifier(u32 symbol);
+bool symbol_is_keypad(u32 symbol);
 
 // ---- accents
 

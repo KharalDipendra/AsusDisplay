@@ -7,19 +7,32 @@
 #include <string.h>
 
 #define MAX_CLIPS 32
+#define MAX_COVERS 32
+
+// A large part of a shape through which nothing can be seen.
+typedef struct {
+    size_t shape;
+    Rect at;
+} Cover;
 
 struct Canvas {
     int width, height;
     Shape *shapes;
     size_t shape_count, shape_room;
-    Rect clips[MAX_CLIPS]; // each is inside the one before; the first is the whole picture
+    // Each is inside the one before; the first is the whole picture.
+    Rect clips[MAX_CLIPS];
     int clip_count;
 
     // What each tile shows, as a hash over the shapes that touch it, in this and the last frame.
     u64 *tiles, *last_tiles;
     int columns, rows;
-    Rect *changed; // as many as there are tiles
+    // As many as there are tiles.
+    Rect *changed;
     bool resized;
+
+    // What hides the most of the shapes below it, from the bottom up.
+    Cover covers[MAX_COVERS];
+    size_t cover_count;
 
     // What painting needs again and again.
     TextEngine *text;
@@ -218,14 +231,15 @@ static RectList find_changes(Canvas *c) {
 
 // ---- painting
 
-// Whether nothing drawn before this shape can be seen in the area.
-static bool hides(const Shape *shape, Rect area) {
-    if (shape->kind != SHAPE_BOX || shape->box.paint.fill >> 24 != 255) return false;
+// Where nothing drawn before this shape can be seen: a rectangle inside its border and its round
+// corners. Empty when the shape is not solid.
+static Rect solid_part(const Shape *shape) {
+    if (shape->kind != SHAPE_BOX || shape->box.paint.fill >> 24 != 255) return (Rect){0};
     Rect at = shape->box.at;
-    int border = shape->box.paint.border_width, round = (int)ceilf(shape->box.paint.radius);
-    Rect filled = rect_intersect(rect_inset(at, border, border), shape->area);
-    return rect_covers(rect_intersect(filled, rect_inset(at, round, 0)), area)
-           || rect_covers(rect_intersect(filled, rect_inset(at, 0, round)), area);
+    int border = shape->box.paint.border_width;
+    int round = MAX((int)ceilf(shape->box.paint.radius), border);
+    Rect inside = at.w < at.h ? rect_inset(at, border, round) : rect_inset(at, round, border);
+    return rect_intersect(inside, shape->area);
 }
 
 static void clear(Picture picture, Rect area) {
@@ -233,9 +247,40 @@ static void clear(Picture picture, Rect area) {
         memset(picture_row(picture, y) + area.x, 0, (size_t)area.w * sizeof(u32));
 }
 
-static void paint_shape(Canvas *c, const Shape *shape, Picture picture, Rect area) {
+// Finds what hides a good part of `area`, from the shape `first` on.
+static void find_covers(Canvas *c, size_t first, Rect area) {
+    c->cover_count = 0;
+    for (size_t i = first; i < c->shape_count && c->cover_count < MAX_COVERS; i++) {
+        Rect solid = rect_intersect(solid_part(&c->shapes[i]), area);
+        if (solid.w >= TILE && solid.h >= TILE) c->covers[c->cover_count++] = (Cover){i, solid};
+    }
+}
+
+// Paints the part of a box in `area` that no later shape hides, going through the covers from
+// `next` on. Most of a window is boxes on top of boxes, so this halves the pixels to write.
+static void paint_box_around(Canvas *c, size_t box, size_t next, Picture picture, Rect area) {
+    if (!area.w || !area.h) return;
+    for (; next < c->cover_count; next++) {
+        Rect hole = rect_intersect(area, c->covers[next].at);
+        if (c->covers[next].shape <= box || !hole.w || !hole.h) continue;
+        int right = hole.x + hole.w, bottom = hole.y + hole.h;
+        const Rect around[] = {
+            {area.x, area.y, area.w, hole.y - area.y},
+            {area.x, hole.y, hole.x - area.x, hole.h},
+            {right, hole.y, area.x + area.w - right, hole.h},
+            {area.x, bottom, area.w, area.y + area.h - bottom},
+        };
+        for (size_t i = 0; i < COUNT(around); i++)
+            paint_box_around(c, box, next + 1, picture, around[i]);
+        return;
+    }
+    paint_box(&c->shapes[box].box, &c->corners, picture, area);
+}
+
+static void paint_shape(Canvas *c, size_t number, Picture picture, Rect area) {
+    const Shape *shape = &c->shapes[number];
     switch (shape->kind) {
-    case SHAPE_BOX: paint_box(&shape->box, &c->corners, picture, area); break;
+    case SHAPE_BOX: paint_box_around(c, number, 0, picture, area); break;
     case SHAPE_SHADOW: paint_shadow(&shape->shadow, picture, area); break;
     case SHAPE_ICON: paint_icon(&shape->icon, &c->icons, &c->contrasts, picture, area); break;
     case SHAPE_TEXT: paint_text(&shape->text, c->text, &c->contrasts, picture, area); break;
@@ -244,15 +289,16 @@ static void paint_shape(Canvas *c, const Shape *shape, Picture picture, Rect are
 
 static void paint_area(Canvas *c, Picture picture, Rect area) {
     size_t first = c->shape_count;
-    while (first > 0 && !hides(&c->shapes[first - 1], area))
+    while (first > 0 && !rect_covers(solid_part(&c->shapes[first - 1]), area))
         first--;
     if (first > 0)
         first--;
     else
         clear(picture, area);
+    find_covers(c, first, area);
     for (size_t i = first; i < c->shape_count; i++) {
         Rect part = rect_intersect(c->shapes[i].area, area);
-        if (part.w && part.h) paint_shape(c, &c->shapes[i], picture, part);
+        if (part.w && part.h) paint_shape(c, i, picture, part);
     }
 }
 

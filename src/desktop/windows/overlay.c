@@ -2,7 +2,6 @@
 // window in use. The message loop of the window thread runs them.
 #include "windows_desktop.h"
 #include "base/types.h"
-#include <string.h>
 
 enum { TIMER_ID = 1 };
 
@@ -138,7 +137,8 @@ static bool same_place(Rect a, Rect b) {
 }
 
 typedef struct {
-    const Rect *screen; // NULL: no veil
+    // NULL: no veil.
+    const Rect *screen;
 } VeilJob;
 
 static void veil_job(void *job) {

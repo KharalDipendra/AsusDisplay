@@ -26,10 +26,10 @@ static Rect both(Rect a, Rect b) {
 // ---- buffers
 
 // NULL when the compositor is still reading all of them.
-static PictureBuffer *free_buffer(void) {
+static WaylandPictureBuffer *free_buffer(void) {
     WaylandPicture *p = &wayland.picture;
     for (size_t i = 0; i < COUNT(p->buffers); i++) {
-        PictureBuffer *b = &p->buffers[i];
+        WaylandPictureBuffer *b = &p->buffers[i];
         if (b->busy) continue;
         if (b->memory.id && b->memory.width == p->width && b->memory.height == p->height) return b;
         shared_buffer_free(&b->memory);
@@ -41,7 +41,7 @@ static PictureBuffer *free_buffer(void) {
     return NULL;
 }
 
-static void copy_to_buffer(const PictureBuffer *b, Rect r) {
+static void copy_to_buffer(const WaylandPictureBuffer *b, Rect r) {
     const WaylandPicture *p = &wayland.picture;
     for (int y = r.y; y < r.y + r.h; y++) {
         size_t at = (size_t)y * (size_t)p->width + (size_t)r.x;
@@ -50,7 +50,7 @@ static void copy_to_buffer(const PictureBuffer *b, Rect r) {
 }
 
 // Brings a buffer up to date; the others then lack what changed.
-static void fill_buffer(PictureBuffer *b) {
+static void fill_buffer(WaylandPictureBuffer *b) {
     WaylandPicture *p = &wayland.picture;
     copy_to_buffer(b, both(b->stale, p->changed));
     for (size_t i = 0; i < COUNT(p->buffers); i++)
@@ -83,7 +83,7 @@ static void show_changes(void) {
     WaylandPicture *p = &wayland.picture;
     u32 surface = wayland.window.surface;
     if (!wayland.window.configured || p->frame || is_empty(p->changed)) return;
-    PictureBuffer *b = free_buffer();
+    WaylandPictureBuffer *b = free_buffer();
     if (!b) return;
     fill_buffer(b);
     b->busy = true;
@@ -110,19 +110,14 @@ void wayland_picture_buffer_released(u32 buffer) {
     show_changes();
 }
 
-void wayland_picture_same_size(bool first) {
+void wayland_picture_same_size(void) {
     WaylandPicture *p = &wayland.picture;
     // Otherwise the picture that is still to come is the answer.
     if (event_waiting(EV_RESIZE) || !p->pixels) return;
     p->to_confirm = wayland.window.configured;
-    if (first) show_changes();
-    if (first || p->awaited) return;
+    if (p->awaited) return;
     confirm_size();
     wl_surface_commit(wayland.window.surface);
-}
-
-void wayland_picture_show_all(void) {
-    wayland.picture.changed = whole_picture();
 }
 
 // ---- what the app asks
@@ -162,7 +157,6 @@ u32 *wayland_window_pixels(Window *w, int *stride) {
 
 void wayland_window_present(const Rect *changed, size_t count) {
     WaylandPicture *p = &wayland.picture;
-    if (!count) p->changed = whole_picture();
     for (size_t i = 0; i < count; i++)
         p->changed = both(p->changed, rect_intersect(changed[i], whole_picture()));
     show_changes();
@@ -170,17 +164,10 @@ void wayland_window_present(const Rect *changed, size_t count) {
 
 // ---- the end
 
-// The pixels stay, for the next time that the window is shown.
-void wayland_picture_surface_gone(void) {
-    WaylandPicture *p = &wayland.picture;
-    for (size_t i = 0; i < COUNT(p->buffers); i++) {
-        shared_buffer_free(&p->buffers[i].memory);
-        p->buffers[i] = (PictureBuffer){0};
-    }
-    p->to_confirm = p->confirmed = p->frame = 0;
-}
-
 void wayland_picture_free(void) {
-    free(wayland.picture.pixels);
+    WaylandPicture *p = &wayland.picture;
+    for (size_t i = 0; i < COUNT(p->buffers); i++)
+        shared_buffer_free(&p->buffers[i].memory);
+    free(p->pixels);
     wayland.picture = (WaylandPicture){0};
 }

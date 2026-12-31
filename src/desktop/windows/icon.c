@@ -89,22 +89,22 @@ void window_icon_free(WindowIcon *icon) {
 }
 
 typedef struct {
-    Window *window;
     const u32 *argb;
     int width, height;
 } IconJob;
 
 static void icon_job(void *job) {
     const IconJob *j = job;
-    WindowIcon *i = &j->window->icon;
+    Window *w = &desktop.window;
+    WindowIcon *i = &w->icon;
     size_t pixels = (size_t)j->width * (size_t)j->height;
     arena_reset(&i->arena);
     i->argb = memcpy(NEW_ARRAY(&i->arena, u32, pixels), j->argb, pixels * sizeof *j->argb);
     i->width = j->width;
     i->height = j->height;
-    window_icon_make(j->window, (UINT)j->window->dpi);
+    window_icon_make(w, (UINT)w->dpi);
 }
 
-void window_set_icon(Window *w, const u32 *argb, int width, int height) {
-    run_on_window_thread(icon_job, &(IconJob){w, argb, width, height});
+void window_set_icon(const u32 *argb, int width, int height) {
+    run_on_window_thread(icon_job, &(IconJob){argb, width, height});
 }

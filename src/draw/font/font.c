@@ -8,7 +8,8 @@
 #include "base/text.h"
 #include <math.h>
 
-FontTable find_table(const Font *f, u32 directory, u32 tag) {
+// `directory`: where the font's list of tables begins.
+static FontTable find_table(const Font *f, u32 directory, u32 tag) {
     enum { HEADER_SIZE = 12, RECORD_SIZE = 16 };
     u32 count = read_u16(f, directory + 4);
     for (u32 i = 0; i < count; i++) {
@@ -23,7 +24,8 @@ FontTable find_table(const Font *f, u32 directory, u32 tag) {
 
 // ---- characters
 
-enum { CMAP_SEGMENTS = 4, CMAP_GROUPS = 12 }; // formats: the first 65536 characters, and all
+// Formats: the first 65536 characters, and all.
+enum { CMAP_SEGMENTS = 4, CMAP_GROUPS = 12 };
 
 // Takes the Unicode map with the higher format.
 static void choose_cmap(Font *f, FontTable cmap) {

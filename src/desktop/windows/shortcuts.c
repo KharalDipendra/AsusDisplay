@@ -2,10 +2,12 @@
 // that hears WM_HOTKEY.
 #include "windows_desktop.h"
 #include "base/error.h"
+#include "desktop/shortcuts.h"
 
 typedef struct {
     int id;
-    UINT mods, virtual_key; // 0: only take away what the id stands for
+    // 0: only take away what the id stands for.
+    UINT mods, virtual_key;
     DWORD error;
 } ShortcutJob;
 
@@ -28,7 +30,7 @@ static UINT system_mods(u8 mods) {
     return out;
 }
 
-bool hotkey_register(int id, u8 mods, int key, Err *err) {
+bool shortcut_register(int id, u8 mods, int key, Err *err) {
     ShortcutJob j = {.id = id, .mods = system_mods(mods), .virtual_key = (UINT)key_to_virtual(key)};
     if (!j.virtual_key) return fail_shortcut(err, mods, key, "is not on this keyboard");
     run_on_window_thread(register_job, &j);
@@ -38,6 +40,6 @@ bool hotkey_register(int id, u8 mods, int key, Err *err) {
     return true;
 }
 
-void hotkey_unregister(int id) {
+void shortcut_unregister(int id) {
     run_on_window_thread(register_job, &(ShortcutJob){.id = id});
 }

@@ -1,11 +1,19 @@
 #include "hits.h"
+#include "base/memory.h"
+#include <stdlib.h>
 
 void hits_clear(Hits *hits) {
     hits->count = 0;
 }
 
+void hits_release(Hits *hits) {
+    free(hits->at);
+    *hits = (Hits){0};
+}
+
 void hits_add(Hits *hits, Hit hit) {
-    if (hits->count < COUNT(hits->at)) hits->at[hits->count++] = hit;
+    hits->at = grown_list(hits->at, &hits->room, hits->count + 1, sizeof(Hit));
+    hits->at[hits->count++] = hit;
 }
 
 const Hit *hits_find(const Hits *hits, u32 id) {

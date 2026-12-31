@@ -19,19 +19,23 @@ typedef enum { HIT_PLAIN, HIT_SLIDER, HIT_FIELD, HIT_SCROLL_AREA } HitKind;
 typedef struct {
     HitKind kind;
     u32 id;
-    Rect at, visible; // the whole box, and what the clips around it leave of it
+    // The whole box, and what the clips around it leave of it.
+    Rect at, visible;
     Layer layer;
     Cursor cursor;
     bool focusable;
-    u32 scroll; // id of the scroll area around it; for a scroll area, its own
+    // Id of the scroll area around it; for a scroll area, its own.
+    u32 scroll;
 } Hit;
 
 typedef struct {
-    Hit at[1024]; // in the order they were painted
-    size_t count;
+    // In the order they were painted.
+    Hit *at;
+    size_t count, room;
 } Hits;
 
 void hits_clear(Hits *hits);
+void hits_release(Hits *hits);
 void hits_add(Hits *hits, Hit hit);
 
 // NULL when there is none. If there are several, the uppermost.

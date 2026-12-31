@@ -52,9 +52,12 @@ static bool scan_flag(Scanner *s) {
 
 typedef struct {
     Raster *raster;
-    float scale, dx, dy;    // from the path's units to pixels
-    float x, y;             // in the units of the path, like everything below
-    float start_x, start_y; // of the contour
+    // From the path's units to pixels.
+    float scale, dx, dy;
+    // In the units of the path, like everything below.
+    float x, y;
+    // Of the contour.
+    float start_x, start_y;
 } SvgPen;
 
 static float pixel_x(const SvgPen *pen, float x) {
@@ -86,8 +89,10 @@ static void svg_cubic(SvgPen *pen, const float at[6]) {
 
 typedef struct {
     float radius;
-    bool large, clockwise; // which of the four pieces that fit
-    float x, y;            // the end
+    // Which of the four pieces that fit.
+    bool large, clockwise;
+    // The end.
+    float x, y;
 } Arc;
 
 // A piece of a circle, starting at the pen. No icon has an ellipse.

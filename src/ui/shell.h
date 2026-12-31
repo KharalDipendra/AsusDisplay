@@ -31,19 +31,24 @@ bool ui_toolbar_button(Ui *ui, const char *id, Icon icon, const char *label);
 
 // ---- below it
 
-void ui_window_body(Ui *ui); // opens: sidebar and content, side by side
+// Opens: sidebar and content, side by side.
+void ui_window_body(Ui *ui);
 
-void ui_sidebar(Ui *ui); // opens
+// Opens.
+void ui_sidebar(Ui *ui);
 bool ui_nav_item(Ui *ui, const char *id, Icon icon, const char *label, bool active);
-void ui_sidebar_heading(Ui *ui, const char *title, const char *name); // `name` may be NULL
+// `name` may be NULL.
+void ui_sidebar_heading(Ui *ui, const char *title, const char *name);
 void ui_sidebar_line(Ui *ui);
 
-void ui_content(Ui *ui); // opens: a page and perhaps a footer
+// Opens: a page and perhaps a footer.
+void ui_content(Ui *ui);
 // Opens a page that scrolls. Each id has a scroll position of its own. The title may be NULL.
 void ui_page(Ui *ui, const char *id, const char *title);
 
 #define FOOTER_HEIGHT 84.0f
-void ui_footer(Ui *ui); // opens
+// Opens.
+void ui_footer(Ui *ui);
 // Opens a bar with a dot and two lines of text, ready for the buttons on its right.
 void ui_banner(Ui *ui, Color dot, Color border, const char *title, const char *text);
 
@@ -59,10 +64,12 @@ bool ui_toast(Ui *ui, const char *id, const char *text, bool error, const char *
 
 // Opens a dialog. Returns true when the person wants to leave it: Escape, or a click beside it.
 bool ui_dialog(Ui *ui, const char *id, float width, const char *title, const char *text);
-void ui_dialog_buttons(Ui *ui); // opens the row of buttons at its end
+// Opens the row of buttons at its end.
+void ui_dialog_buttons(Ui *ui);
 
 // ---- the keyboard
 
-void ui_close_menu(Ui *ui); // the open dropdown, if any
+// The open dropdown, if any.
+void ui_close_menu(Ui *ui);
 // True when this KeyCode was pressed with these MOD_ keys and no control has used it.
 bool ui_key(Ui *ui, u8 mods, int key);

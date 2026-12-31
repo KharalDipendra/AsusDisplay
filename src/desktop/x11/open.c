@@ -339,7 +339,8 @@ static void enable_big_requests(void) {
 
 bool x_open(Err *err) {
     XConnection *c = &x11.connection;
-    *c = (XConnection){.fd = -1, .fd_to_send = -1, .dead = true};
+    memset(c, 0, sizeof *c);
+    c->fd_to_send = -1;
     x11.screen = (XScreen){0};
     const char *display = getenv("DISPLAY");
     DisplayName name = {0};
@@ -350,7 +351,7 @@ bool x_open(Err *err) {
     c->fd = c->local ? connect_local(name.display) : connect_tcp(&name);
     if (c->fd < 0)
         return fail(err, "Cannot connect to the X server at %s: %s", display, strerror(errno));
-    c->dead = false;
+    c->state = X_OPEN;
     Arena a = {0};
     bool ok = greet(find_cookie(&a, name.display), MAX(name.screen, 0), err);
     arena_release(&a);

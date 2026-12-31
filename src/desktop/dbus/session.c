@@ -40,6 +40,7 @@ static void session_message(const DBusMessage *m) {
     case BUS_ERROR:
         appearance_answer(m);
         file_dialog_answer(m);
+        tray_answer(m);
         break;
     case BUS_SIGNAL:
         tray_signal(m);
@@ -54,7 +55,7 @@ static void session_message(const DBusMessage *m) {
 static void system_message(const DBusMessage *m) {
     BusReader r = dbus_body(m);
     if (!str_eq(m->member, "PrepareForSleep") || !reader_is(&r, "b")) return;
-    push_event((DesktopEvent){.kind = read_u32(&r) ? EV_SLEEP : EV_RESUME});
+    if (!read_u32(&r)) push_event((DesktopEvent){.kind = EV_RESUME});
 }
 
 void buses_read(void) {

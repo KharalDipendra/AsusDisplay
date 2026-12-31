@@ -3,7 +3,8 @@
 #include "canvas.h"
 #include "base/types.h"
 
-#define TILE 64 // pixels; the picture is compared in squares of this size
+// Pixels; the picture is compared in squares of this size.
+#define TILE 64
 
 typedef enum { SHAPE_BOX, SHAPE_SHADOW, SHAPE_ICON, SHAPE_TEXT } ShapeKind;
 
@@ -12,7 +13,8 @@ typedef struct {
     BoxPaint paint;
 } BoxShape;
 typedef struct {
-    Rect at; // the box that casts it
+    // The box that casts it.
+    Rect at;
     float blur;
     Color color;
 } ShadowShape;
@@ -23,15 +25,18 @@ typedef struct {
 } IconDrawing;
 typedef struct {
     const TextLine *line;
-    int start, end; // glyphs
-    float x;        // of the first one
+    // Glyphs.
+    int start, end;
+    // Of the first one.
+    float x;
     int baseline;
     Color color;
 } TextShape;
 
 typedef struct {
     ShapeKind kind;
-    Rect area; // the pixels it may touch, clips included
+    // The pixels it may touch, clips included.
+    Rect area;
     union {
         BoxShape box;
         ShadowShape shadow;
@@ -45,7 +50,8 @@ typedef struct {
 typedef struct {
     float radius;
     int size;
-    u8 *loss; // size * size
+    // size * size of them.
+    u8 *loss;
 } Corner;
 // There are about a dozen for each scale of the window, so all of them are kept.
 typedef struct {
@@ -59,11 +65,13 @@ typedef struct {
     bool known;
     Color color;
     bool subpixel;
-    u8 channel[3][256]; // red, green and blue; only the first when `subpixel` is not set
+    // Red, green and blue; only the first when `subpixel` is not set.
+    u8 channel[3][256];
 } Contrast;
 typedef struct {
     Contrast at[16];
-    size_t next; // to be replaced
+    // To be replaced.
+    size_t next;
 } ContrastCache;
 
 // Each paints the part of the shape that is in `area`, which is inside the picture.

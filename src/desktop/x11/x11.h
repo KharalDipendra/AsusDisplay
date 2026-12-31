@@ -36,7 +36,6 @@
     X(A_NET_WM_STATE, "_NET_WM_STATE")                               \
     X(A_NET_WM_STATE_MAXIMIZED_VERT, "_NET_WM_STATE_MAXIMIZED_VERT") \
     X(A_NET_WM_STATE_MAXIMIZED_HORZ, "_NET_WM_STATE_MAXIMIZED_HORZ") \
-    X(A_NET_WM_STATE_HIDDEN, "_NET_WM_STATE_HIDDEN")                 \
     X(A_NET_WM_MOVERESIZE, "_NET_WM_MOVERESIZE")                     \
     X(A_NET_ACTIVE_WINDOW, "_NET_ACTIVE_WINDOW")                     \
     X(A_NET_STARTUP_ID, "_NET_STARTUP_ID")                           \
@@ -58,7 +57,11 @@
 typedef enum { X11_ATOMS(X11_ATOM_INDEX) X11_ATOM_COUNT } X11AtomIndex;
 
 // ---- state
+// Any file may read all of it. The type of a member says which file it belongs to, and only that
+// one changes it; the others call its functions. The exception is x11.c, which clears everything at
+// the end.
 
+// open.c
 typedef struct {
     u32 root, root_visual;
     int width, height;
@@ -68,12 +71,12 @@ typedef struct {
     u32 argb_visual;
 } XScreen;
 
+// keyboard.c, with the map read by keymap.c
 typedef struct {
     Keymap map;
-    // The new layout isn't loaded yet.
-    bool layout_changed;
-    bool down[256];
     Compose compose;
+    // The keycode that went down last, 0 when it is up again.
+    u8 held;
 } X11Keyboard;
 
 // A click: where it was in the window and on the screen, and which MOD_ keys were held.
@@ -91,6 +94,7 @@ typedef struct {
     double last;
 } X11ScrollAxis;
 
+// pointer.c has the last press, xinput2.c the rest.
 typedef struct {
     X11Press last_press;
     // Where the app was told that the pointer is.
@@ -102,6 +106,7 @@ typedef struct {
     u16 axes_asked;
 } X11Pointer;
 
+// clipboard.c
 typedef struct {
     // Our text while we own the clipboard.
     char *owned;
@@ -113,12 +118,16 @@ typedef struct {
     } incoming;
 } X11Clipboard;
 
+// shortcuts.c
 typedef struct {
     int id, key;
     // `keycode` is 0 when the key couldn't be had.
     u8 mods, keycode;
+    // Not again while the keys are held down.
+    bool once;
 } X11Shortcut;
 
+// cursor.c
 typedef struct {
     // 0 until the pointer first needs that shape.
     u32 made[CURSOR_COUNT];
@@ -126,14 +135,12 @@ typedef struct {
     u32 font, argb_format;
 } X11Cursors;
 
+// window.c
 typedef struct {
     u32 id, gc, colormap;
     int depth;
     // The size the server reported last. The app may not have taken it yet.
     int asked_width, asked_height;
-    // x and y say where the window was when it was hidden.
-    bool placed;
-    int x, y;
     // The window manager waits for this counter to reach a value when a new size has been drawn.
     struct {
         u32 counter, low, high;
@@ -141,6 +148,7 @@ typedef struct {
     } sync;
 } X11Window;
 
+// picture.c
 typedef struct {
     // In memory that the server reads directly where it can.
     u32 *pixels;
@@ -164,11 +172,13 @@ typedef struct {
     } extensions;
     u32 atoms[X11_ATOM_COUNT];
     X11Purpose purpose;
+    // The person chose another layout, which isn't loaded yet.
+    bool layout_changed;
     // Never shown; it owns the clipboard.
     u32 helper_window;
     // The server's clock at the last key press or click.
     u32 time;
-    // The window that holds the desktop's settings, or 0.
+    // settings.c: the window that holds the desktop's settings, or 0.
     u32 settings_window;
     X11Keyboard keyboard;
     X11Pointer pointer;
@@ -176,6 +186,8 @@ typedef struct {
     struct {
         X11Shortcut at[64];
         size_t count;
+        // The keycode that went down last, 0 after a key was let go.
+        u8 held;
     } shortcuts;
     X11Cursors cursors;
     X11Window window;
@@ -187,12 +199,15 @@ static inline u32 atom(X11AtomIndex i) {
     return x11.atoms[i];
 }
 
+// ---- x11.c
+
+// A key or a button went down at this time of the server's.
+void x11_person_acted(u32 time);
+
 // ---- window.c and window_hints.c
 
 void x11_window_event(const XEvent *e);
 void x11_window_settings_changed(void);
-// Asks the window manager to do something with our window.
-void x11_ask_manager(X11AtomIndex message, const u32 data[5]);
 // What a new window tells the window manager about itself.
 void x11_set_hints(void);
 void x11_set_size_hints(void);
@@ -202,7 +217,6 @@ void x11_finish_startup(void);
 // ---- picture.c
 
 void x11_picture_resize(int width, int height);
-// A count of 0 means all of it.
 void x11_picture_present(const Rect *changed, size_t count);
 void x11_picture_free(void);
 
@@ -211,8 +225,9 @@ void x11_picture_free(void);
 bool x11_keyboard_start(Err *err);
 void x11_keyboard_load_map(void);
 void x11_key_event(const XInputEvent *e);
-// The keyboard went elsewhere.
-void x11_forget_keys(void);
+// What is typed next has nothing to do with the keys before it.
+void x11_keyboard_forget(void);
+void x11_keyboard_stop(void);
 // Decodes the server's answer to a question for its layout.
 bool x11_keymap_read(Keymap *map, const u8 *reply, size_t len);
 

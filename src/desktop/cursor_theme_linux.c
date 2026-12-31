@@ -20,8 +20,6 @@ static const struct {
     [CURSOR_RESIZE_V] = {{"ns-resize", "sb_v_double_arrow", "size_ver"}},
     [CURSOR_RESIZE_NWSE] = {{"nwse-resize", "size_fdiag", "bottom_right_corner"}},
     [CURSOR_RESIZE_NESW] = {{"nesw-resize", "size_bdiag", "bottom_left_corner"}},
-    [CURSOR_MOVE] = {{"move", "fleur", "size_all"}},
-    [CURSOR_FORBIDDEN] = {{"not-allowed", "crossed_circle", "forbidden"}},
 };
 
 void choose_cursor_theme(DesktopSettings *s) {
@@ -40,7 +38,8 @@ void choose_cursor_theme(DesktopSettings *s) {
 // its own for each size, and for each step where the pointer is animated.
 
 enum {
-    MAGIC = 0x72756358, // "Xcur"
+    // "Xcur".
+    MAGIC = 0x72756358,
     HEADER_SIZE = 16,
     HEADER_TABLE_START = 4,
     HEADER_TABLE_LEN = 12,

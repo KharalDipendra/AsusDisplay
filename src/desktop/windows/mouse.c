@@ -51,11 +51,13 @@ static void button_up(Window *w, POINT at, int button, WPARAM still_down) {
     push_mouse(&w->mouse, EV_MOUSE_UP, button, 0);
 }
 
-enum { SIDE_BUTTON = 0 }; // the message says which of the two
+// The message says which of the two.
+enum { SIDE_BUTTON = 0 };
 static const struct {
     UINT message;
     int button;
-    int clicks; // 0: it goes up
+    // 0: it goes up.
+    int clicks;
 } BUTTON_MESSAGES[] = {
     {WM_LBUTTONDOWN, MOUSE_LEFT, 1},     {WM_LBUTTONDBLCLK, MOUSE_LEFT, 2},
     {WM_LBUTTONUP, MOUSE_LEFT, 0},       {WM_MBUTTONDOWN, MOUSE_MIDDLE, 1},
@@ -110,8 +112,7 @@ static float lines_turned(const MSG *m) {
 static void wheel_turned(const MSG *m) {
     float lines = lines_turned(m);
     if (lines == 0) return;
-    POINT at = in_window(m->hwnd, m->lParam);
-    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.x = at.x, .y = at.y, .mods = mods_now()}};
+    DesktopEvent e = {.kind = EV_WHEEL, .wheel = {.mods = mods_now()}};
     if (m->message == WM_MOUSEWHEEL)
         e.wheel.dy = lines;
     else
@@ -126,8 +127,7 @@ static void show_cursor(Window *w) {
         [CURSOR_ARROW] = IDC_ARROW,          [CURSOR_HAND] = IDC_HAND,
         [CURSOR_TEXT] = IDC_IBEAM,           [CURSOR_RESIZE_H] = IDC_SIZEWE,
         [CURSOR_RESIZE_V] = IDC_SIZENS,      [CURSOR_RESIZE_NWSE] = IDC_SIZENWSE,
-        [CURSOR_RESIZE_NESW] = IDC_SIZENESW, [CURSOR_MOVE] = IDC_SIZEALL,
-        [CURSOR_FORBIDDEN] = IDC_NO,
+        [CURSOR_RESIZE_NESW] = IDC_SIZENESW,
     };
     SetCursor(LoadCursorW(NULL, NAMES[atomic_load(&w->cursor)])); // the system keeps these loaded
 }
@@ -149,18 +149,18 @@ static bool cursor_asked_for(Window *w, const MSG *m, LRESULT *answer) {
     return true;
 }
 
-void window_set_cursor(Window *w, Cursor c) {
-    if (atomic_exchange(&w->cursor, (int)c) != (int)c)
-        PostMessageW(w->hwnd, WM_CHANGE_CURSOR, 0, 0);
+void window_set_cursor(Cursor c) {
+    if (atomic_exchange(&desktop.window.cursor, (int)c) != (int)c)
+        PostMessageW(desktop.window.hwnd, WM_CHANGE_CURSOR, 0, 0);
 }
 
 // ---- drags
 
-void window_start_move(Window *w) {
-    PostMessageW(w->hwnd, WM_BEGIN_DRAG, HTCAPTION, 0);
+void window_start_move(void) {
+    PostMessageW(desktop.window.hwnd, WM_BEGIN_DRAG, HTCAPTION, 0);
 }
 
-void window_start_resize(Window *w, Edge edge) {
+void window_start_resize(Edge edge) {
     static const WPARAM PARTS[] = {
         [EDGE_TOP] = HTTOP,
         [EDGE_BOTTOM] = HTBOTTOM,
@@ -171,7 +171,7 @@ void window_start_resize(Window *w, Edge edge) {
         [EDGE_BOTTOM_LEFT] = HTBOTTOMLEFT,
         [EDGE_BOTTOM_RIGHT] = HTBOTTOMRIGHT,
     };
-    if (edge != EDGE_NONE) PostMessageW(w->hwnd, WM_BEGIN_DRAG, PARTS[edge], 0);
+    if (edge != EDGE_NONE) PostMessageW(desktop.window.hwnd, WM_BEGIN_DRAG, PARTS[edge], 0);
 }
 
 // Makes Windows believe that the press was on this part of its own frame. It doesn't come back

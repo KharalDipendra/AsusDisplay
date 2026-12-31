@@ -60,7 +60,7 @@ bool at_end(const Words *w) {
     return w->token.kind == TOKEN_END;
 }
 
-bool at_word(const Words *w, const char *s) {
+static bool at_word(const Words *w, const char *s) {
     return w->token.kind == TOKEN_WORD && token_is(&w->token, s);
 }
 

@@ -3,6 +3,7 @@
 #include "base/buf.h"
 #include "base/clock.h"
 #include "base/utf16.h"
+#include "desktop/clipboard.h"
 #include <string.h>
 
 // Another program may be using the clipboard right now, mostly for a few milliseconds.

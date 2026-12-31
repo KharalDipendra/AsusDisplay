@@ -4,7 +4,8 @@
 #include "font.h"
 #include "base/types.h"
 
-bool cff_open(Font *f); // finds what is in f->cff.table
+// Finds what is in f->cff.table.
+bool cff_open(Font *f);
 bool cff_outline(const Font *f, u32 glyph, Outline *out);
 
 // An INDEX is a numbered list of byte strings. An `index` of 0 is an empty one, and an item that is

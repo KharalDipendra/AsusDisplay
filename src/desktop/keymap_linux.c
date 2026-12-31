@@ -34,8 +34,6 @@ u8 state_mods(u8 state) {
 
 // The numbers in this file that start with 0xFF are X11's symbols for keys, from keysymdef.h.
 enum {
-    SYMBOL_KEYPAD_FIRST = 0xFF80,
-    SYMBOL_KEYPAD_LAST = 0xFFBD,
     SYMBOL_F1 = 0xFFBE,
     SYMBOL_F12 = 0xFFC9,
 };
@@ -80,10 +78,6 @@ static int symbol_key(u32 symbol) {
     return c >= ' ' && c < 0x7F ? to_upper((int)c) : KEY_NONE;
 }
 
-static bool is_keypad(u32 symbol) {
-    return symbol >= SYMBOL_KEYPAD_FIRST && symbol <= SYMBOL_KEYPAD_LAST;
-}
-
 // What the key says on a US keyboard, for layouts that have no Latin letters.
 static int us_key(u8 keycode) {
     enum { KEYCODE_OF_1 = 10 };
@@ -94,7 +88,7 @@ static int us_key(u8 keycode) {
 
 int keymap_key(const Keymap *map, u8 keycode, u8 state, int group) {
     u32 typed = keymap_symbol(map, keycode, state, group);
-    if (is_keypad(typed)) return symbol_key(typed);
+    if (symbol_is_keypad(typed)) return symbol_key(typed);
 
     int on_us = us_key(keycode);
     // French digits need Shift, but the key still is the digit.
@@ -113,7 +107,8 @@ int keymap_key(const Keymap *map, u8 keycode, u8 state, int group) {
 u8 keymap_find(const Keymap *map, int key) {
     enum { FIRST_KEYCODE = 8 };
     for (int code = FIRST_KEYCODE; code < 256; code++) {
-        if (!map->keys[code].groups || is_keypad(keymap_symbol(map, (u8)code, 0, 0))) continue;
+        if (!map->keys[code].groups || symbol_is_keypad(keymap_symbol(map, (u8)code, 0, 0)))
+            continue;
         if (keymap_key(map, (u8)code, 0, 0) == key) return (u8)code;
     }
     return 0;

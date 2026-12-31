@@ -116,7 +116,6 @@ static bool read_symbols(Keymap *map, Input *in, const GetMapReply *r) {
         used += head.n_syms;
     }
     map->symbols = symbols;
-    map->symbol_count = used;
     return true;
 }
 

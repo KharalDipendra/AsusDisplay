@@ -63,7 +63,7 @@ static void write_without_sigpipe(int fd, const char *text) {
 }
 
 static void drop_source(void) {
-    Clipboard *c = &wayland.clipboard;
+    WaylandClipboard *c = &wayland.clipboard;
     if (c->source) wl_data_source_destroy(c->source);
     c->source = 0;
     free(c->owned);
@@ -71,8 +71,8 @@ static void drop_source(void) {
 }
 
 // Someone pastes our text, or copied something else.
-static void source_event(Event *e) {
-    Clipboard *c = &wayland.clipboard;
+static void source_event(WaylandEvent *e) {
+    WaylandClipboard *c = &wayland.clipboard;
     if (e->opcode == WL_DATA_SOURCE_SEND) {
         int fd = event_take_fd();
         if (fd < 0) return;
@@ -84,7 +84,7 @@ static void source_event(Event *e) {
 }
 
 void wayland_clipboard_set(const char *text) {
-    Clipboard *c = &wayland.clipboard;
+    WaylandClipboard *c = &wayland.clipboard;
     drop_source();
     c->owned = strdup(text);
     // Then it is at least there for ourselves.
@@ -98,13 +98,13 @@ void wayland_clipboard_set(const char *text) {
 
 // ---- receiving
 
-static void drop_offer(ClipboardOffer *offer) {
+static void drop_offer(WaylandOffer *offer) {
     if (offer->id) wl_data_offer_destroy(offer->id);
-    *offer = (ClipboardOffer){.type = NOT_TEXT};
+    *offer = (WaylandOffer){.type = NOT_TEXT};
 }
 
-static void device_event(Event *e) {
-    Clipboard *c = &wayland.clipboard;
+static void device_event(WaylandEvent *e) {
+    WaylandClipboard *c = &wayland.clipboard;
     switch (e->opcode) {
     case WL_DATA_DEVICE_DATA_OFFER:
         drop_offer(&c->announced);
@@ -117,14 +117,14 @@ static void device_event(Event *e) {
         drop_offer(&c->current);
         if (event_uint(e) != c->announced.id) return;
         c->current = c->announced;
-        c->announced = (ClipboardOffer){.type = NOT_TEXT};
+        c->announced = (WaylandOffer){.type = NOT_TEXT};
         break;
     default: break;
     }
 }
 
-static void offer_event(Event *e) {
-    ClipboardOffer *offer = &wayland.clipboard.announced;
+static void offer_event(WaylandEvent *e) {
+    WaylandOffer *offer = &wayland.clipboard.announced;
     if (e->opcode != WL_DATA_OFFER_OFFER || e->object != offer->id) return;
     const char *type = event_string(e);
     for (size_t i = 0; i < offer->type; i++)
@@ -147,7 +147,7 @@ static char *read_all(Arena *a, int fd) {
 }
 
 char *wayland_clipboard_get(Arena *a) {
-    const Clipboard *c = &wayland.clipboard;
+    const WaylandClipboard *c = &wayland.clipboard;
     wayland_handle_events();
     if (c->owned) return str_dup(a, c->owned);
     int ends[2];
@@ -163,21 +163,21 @@ char *wayland_clipboard_get(Arena *a) {
 
 // ---- the rest
 
-void wayland_clipboard_event(Event *e) {
+void wayland_clipboard_event(WaylandEvent *e) {
     if (e->interface == WL_DATA_SOURCE) source_event(e);
     if (e->interface == WL_DATA_DEVICE) device_event(e);
     if (e->interface == WL_DATA_OFFER) offer_event(e);
 }
 
 void wayland_clipboard_start(void) {
-    const Globals *g = &wayland.globals;
-    Clipboard *c = &wayland.clipboard;
-    c->current = c->announced = (ClipboardOffer){.type = NOT_TEXT};
+    const WaylandGlobals *g = &wayland.globals;
+    WaylandClipboard *c = &wayland.clipboard;
+    c->current = c->announced = (WaylandOffer){.type = NOT_TEXT};
     if (g->data_device_manager && g->seat)
         c->device = wl_data_device_manager_get_data_device(g->data_device_manager, g->seat);
 }
 
 void wayland_clipboard_stop(void) {
     free(wayland.clipboard.owned);
-    wayland.clipboard = (Clipboard){0};
+    wayland.clipboard = (WaylandClipboard){0};
 }

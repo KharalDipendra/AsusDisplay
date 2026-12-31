@@ -18,7 +18,7 @@ u32 wl_display_get_registry(void) {
 }
 
 u32 wl_registry_bind(u32 registry, u32 name, const char *interface_name, int version,
-                     Interface interface) {
+                     WaylandInterface interface) {
     enum { WL_REGISTRY_BIND = 0 };
     u32 id = new_object(interface);
     request_begin(registry, WL_REGISTRY_BIND);

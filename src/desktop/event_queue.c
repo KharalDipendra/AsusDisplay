@@ -17,7 +17,6 @@ static bool once_is_enough(DesktopEventKind kind) {
     case EV_DISPLAYS:
     case EV_STATE:
     case EV_THEME:
-    case EV_PAINT:
     case EV_CLOSE:
     case EV_QUIT: return true;
     default: return false;

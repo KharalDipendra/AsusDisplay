@@ -8,7 +8,7 @@
 // Every text colour has at least 4.5:1 contrast on base, surface and overlay, and every control
 // border 3:1 (WCAG 2.1 AA); tests/theme.c checks that, so change a value only together with its
 // neighbours.
-static const Palette palettes[PALETTE_COUNT] = {
+static const Palette PALETTES[PALETTE_COUNT] = {
     [PALETTE_ROSE_PINE] =
         {
             .base = RGB(0x161420),
@@ -117,5 +117,5 @@ static const Palette palettes[PALETTE_COUNT] = {
 };
 
 const Palette *palette_named(PaletteName name) {
-    return &palettes[name];
+    return &PALETTES[name];
 }

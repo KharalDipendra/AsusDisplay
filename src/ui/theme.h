@@ -3,13 +3,19 @@
 #include "draw/pixels.h"
 
 typedef struct {
-    Color base, surface, overlay, hover; // backgrounds: window, card, control, below the mouse
+    // Backgrounds: window, card, control, below the mouse.
+    Color base, surface, overlay, hover;
     Color border_subtle, border_control;
-    Color text, subtle, muted;               // from the most to the least prominent
-    Color accent, accent_soft, accent_hover; // what is chosen, and the main button
-    Color love, love_soft, love_hover;       // errors, and buttons that delete
-    Color foam, gold;                        // good or busy, warning
-    Color backdrop;                          // the veil behind a dialog
+    // From the most to the least prominent.
+    Color text, subtle, muted;
+    // What is chosen, and the main button.
+    Color accent, accent_soft, accent_hover;
+    // Errors, and buttons that delete.
+    Color love, love_soft, love_hover;
+    // Good or busy, warning.
+    Color foam, gold;
+    // The veil behind a dialog.
+    Color backdrop;
 } Palette;
 
 typedef enum {
@@ -34,7 +40,8 @@ const Palette *palette_named(PaletteName name);
 #define RADIUS_MD 8.0f
 #define RADIUS_LG 10.0f
 #define RADIUS_XL 12.0f
-#define RADIUS_PILL 999.0f // as round as the box allows
+// As round as the box allows.
+#define RADIUS_PILL 999.0f
 
 #define TYPE_BADGE 11.0f
 #define TYPE_SECTION 11.5f
@@ -45,6 +52,7 @@ const Palette *palette_named(PaletteName name);
 #define TYPE_DIALOG 16.0f
 #define TYPE_TITLE 20.0f
 
-#define CONTROL_HEIGHT 32.0f // the least a finger or a shaky mouse needs
+// The least a finger or a shaky mouse needs.
+#define CONTROL_HEIGHT 32.0f
 #define ROW_MIN_HEIGHT 44.0f
 #define DROPDOWN_WIDTH 200.0f

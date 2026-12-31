@@ -1,164 +1,80 @@
 // Which fonts there are and which one has a character.
 #include "font_set.h"
+#include "base/clock.h"
 #include "base/file.h"
 #include "base/text.h"
 #include "font/font_files.h"
-#include <stdlib.h>
 #include <string.h>
 
-// File names without their extension, one for each weight. NULL: the regular one stands in, which
-// may be a variable font that has all weights.
-typedef struct {
-    const char *files[WEIGHT_COUNT];
-} Family;
+// ---- the names of the usual fonts
 
-// The main font is the first of these that the system has.
-static const Family families[] = {
+// File names without their extension. They are plain text because pointers to each of them would
+// take more room than the names.
+
+// The main font is the first of these that the system has: a line for each, with its files for the
+// weights. "-" or nothing: the regular one stands in, which may be a variable font that has all
+// weights.
+static const char FAMILIES[] =
 #ifdef _WIN32
-    {{"segoeui", "seguisb", "seguisb"}},
-    {{"segoeui", "segoeuib", "segoeuib"}},
-    {{"tahoma", "tahomabd", "tahomabd"}},
-    {{"arial", "arialbd", "arialbd"}},
+    "segoeui seguisb seguisb\n"
+    "segoeui segoeuib segoeuib\n"
+    "tahoma tahomabd tahomabd\n"
+    "arial arialbd arialbd\n"
 #endif
-    {{"Inter-Regular", "Inter-Medium", "Inter-SemiBold"}},
-    {{"InterVariable"}},
-    {{"Inter[opsz,wght]"}},
-    {{"Inter[slnt,wght]"}},
-    {{"AdwaitaSans-Regular"}},
-    {{"NotoSans-Regular", "NotoSans-Medium", "NotoSans-SemiBold"}},
-    {{"NotoSans[wght]"}},
-    {{"NotoSans[wdth,wght]"}},
-    {{"NotoSans-VF"}},
-    {{"NotoSans-Regular", NULL, "NotoSans-Bold"}},
-    {{"Cantarell-Regular", NULL, "Cantarell-Bold"}},
-    {{"Ubuntu[wdth,wght]"}},
-    {{"Ubuntu-R", "Ubuntu-M", "Ubuntu-B"}},
-    {{"Roboto-Regular", "Roboto-Medium", "Roboto-Bold"}},
-    {{"OpenSans-Regular", NULL, "OpenSans-SemiBold"}},
-    {{"OpenSans[wdth,wght]"}},
-    {{"SourceSans3-Regular", NULL, "SourceSans3-Semibold"}},
-    {{"DejaVuSans", NULL, "DejaVuSans-Bold"}},
-    {{"LiberationSans-Regular", NULL, "LiberationSans-Bold"}},
-    {{"FreeSans", NULL, "FreeSansBold"}},
+    "Inter-Regular Inter-Medium Inter-SemiBold\n"
+    "InterVariable\n"
+    "Inter[opsz,wght]\n"
+    "Inter[slnt,wght]\n"
+    "AdwaitaSans-Regular\n"
+    "NotoSans-Regular NotoSans-Medium NotoSans-SemiBold\n"
+    "NotoSans[wght]\n"
+    "NotoSans[wdth,wght]\n"
+    "NotoSans-VF\n"
+    "NotoSans-Regular - NotoSans-Bold\n"
+    "Cantarell-Regular - Cantarell-Bold\n"
+    "Ubuntu[wdth,wght]\n"
+    "Ubuntu-R Ubuntu-M Ubuntu-B\n"
+    "Roboto-Regular Roboto-Medium Roboto-Bold\n"
+    "OpenSans-Regular - OpenSans-SemiBold\n"
+    "OpenSans[wdth,wght]\n"
+    "SourceSans3-Regular - SourceSans3-Semibold\n"
+    "DejaVuSans - DejaVuSans-Bold\n"
+    "LiberationSans-Regular - LiberationSans-Bold\n"
+    "FreeSans - FreeSansBold\n";
+
+// Fonts for characters that the main one lacks, tried in this order. The number is the font's place
+// within a collection file, if that isn't the first.
+static const char GENERAL_FONTS[] =
+    "segoeui seguisym NotoSans-Regular NotoSans[wght] DejaVuSans LiberationSans-Regular "
+    "NotoSansSymbols2-Regular FreeSans";
+static const char *const HAN_FONTS[HAN_COUNT] = {
+    [HAN_JAPANESE] =
+        "YuGothR:1 YuGothM:1 meiryo:2 NotoSansCJK-Regular NotoSansCJKjp-Regular NotoSansJP-Regular "
+        "SourceHanSans-Regular SourceHanSansJP-Regular ipagp ipag TakaoPGothic VL-Gothic-Regular "
+        "msgothic:1",
+    [HAN_SIMPLIFIED] =
+        "msyh:1 NotoSansCJK-Regular:2 NotoSansCJKsc-Regular NotoSansSC-Regular "
+        "SourceHanSans-Regular:2 SourceHanSansSC-Regular SourceHanSansCN-Regular wqy-microhei "
+        "wqy-zenhei DroidSansFallbackFull DroidSansFallback simsun",
+    [HAN_TRADITIONAL] =
+        "msjh:1 NotoSansCJK-Regular:3 NotoSansCJKtc-Regular NotoSansTC-Regular "
+        "SourceHanSans-Regular:3 SourceHanSansTC-Regular SourceHanSansTW-Regular uming:1 mingliu:1",
+    [HAN_KOREAN] = "malgun NotoSansCJK-Regular:1 NotoSansCJKkr-Regular NotoSansKR-Regular "
+                   "SourceHanSans-Regular:1 SourceHanSansKR-Regular NanumGothic UnDotum gulim:1",
 };
 
-// A font for characters that the main one lacks.
-typedef struct {
-    const char *file;
-    int number; // within a collection file
-} Fallback;
-typedef struct {
-    const Fallback *at;
-    size_t count;
-} FallbackList;
-
-// Tried in this order.
-static const Fallback general_fallbacks[] = {
-    {"segoeui", 0},
-    {"seguisym", 0},
-    {"NotoSans-Regular", 0},
-    {"NotoSans[wght]", 0},
-    {"DejaVuSans", 0},
-    {"LiberationSans-Regular", 0},
-    {"NotoSansSymbols2-Regular", 0},
-    {"FreeSans", 0},
-};
-static const Fallback japanese_fonts[] = {
-    {"YuGothR", 1},
-    {"YuGothM", 1},
-    {"meiryo", 2},
-    {"NotoSansCJK-Regular", 0},
-    {"NotoSansCJKjp-Regular", 0},
-    {"NotoSansJP-Regular", 0},
-    {"SourceHanSans-Regular", 0},
-    {"SourceHanSansJP-Regular", 0},
-    {"ipagp", 0},
-    {"ipag", 0},
-    {"TakaoPGothic", 0},
-    {"VL-Gothic-Regular", 0},
-    {"msgothic", 1},
-};
-static const Fallback simplified_chinese_fonts[] = {
-    {"msyh", 1},
-    {"NotoSansCJK-Regular", 2},
-    {"NotoSansCJKsc-Regular", 0},
-    {"NotoSansSC-Regular", 0},
-    {"SourceHanSans-Regular", 2},
-    {"SourceHanSansSC-Regular", 0},
-    {"SourceHanSansCN-Regular", 0},
-    {"wqy-microhei", 0},
-    {"wqy-zenhei", 0},
-    {"DroidSansFallbackFull", 0},
-    {"DroidSansFallback", 0},
-    {"simsun", 0},
-};
-static const Fallback traditional_chinese_fonts[] = {
-    {"msjh", 1},
-    {"NotoSansCJK-Regular", 3},
-    {"NotoSansCJKtc-Regular", 0},
-    {"NotoSansTC-Regular", 0},
-    {"SourceHanSans-Regular", 3},
-    {"SourceHanSansTC-Regular", 0},
-    {"SourceHanSansTW-Regular", 0},
-    {"uming", 1},
-    {"mingliu", 1},
-};
-static const Fallback korean_fonts[] = {
-    {"malgun", 0},
-    {"NotoSansCJK-Regular", 1},
-    {"NotoSansCJKkr-Regular", 0},
-    {"NotoSansKR-Regular", 0},
-    {"SourceHanSans-Regular", 1},
-    {"SourceHanSansKR-Regular", 0},
-    {"NanumGothic", 0},
-    {"UnDotum", 0},
-    {"gulim", 1},
-};
-static const FallbackList han_fonts[HAN_COUNT] = {
-    [HAN_JAPANESE] = {japanese_fonts, COUNT(japanese_fonts)},
-    [HAN_SIMPLIFIED] = {simplified_chinese_fonts, COUNT(simplified_chinese_fonts)},
-    [HAN_TRADITIONAL] = {traditional_chinese_fonts, COUNT(traditional_chinese_fonts)},
-    [HAN_KOREAN] = {korean_fonts, COUNT(korean_fonts)},
-};
-
-// ---- one face
-
-static bool open_face(Face *face, const char *path, int number) {
-    FontData data;
-    if (!path || !font_file_map(path, &data)) return false;
-    number = MIN(number, font_collection_size(data) - 1);
-    *face = (Face){.path = path, .number = number};
-    if (font_open(&face->font, data, number, NULL)) return true;
-    font_file_unmap(data);
-    return false;
+// Copies the next name of a line. Returns false at the end of the line.
+static bool next_name(const char **p, char name[64]) {
+    *p += strspn(*p, " ");
+    size_t length = strcspn(*p, " \n");
+    memcpy(name, *p, length);
+    name[length] = 0;
+    *p += length;
+    return length > 0;
 }
-
-static void close_face(Face *face) {
-    font_file_unmap(face->font.data);
-    free(face->advances);
-    *face = (Face){0};
-}
-
-static void set_face_weight(Face *face, int weight) {
-    font_set_weight(&face->font, weight);
-    if (face->font.weight_position == 0) return;
-    face->advances = malloc(sizeof(float) * (size_t)face->font.glyph_count);
-    for (int i = 0; face->advances && i < face->font.glyph_count; i++)
-        face->advances[i] = -1;
-}
-
-float face_advance(Face *face, u32 glyph) {
-    if (!face->advances || glyph >= (u32)face->font.glyph_count)
-        return font_advance(&face->font, glyph);
-    float *known = &face->advances[glyph];
-    if (*known < 0) *known = font_advance(&face->font, glyph);
-    return *known;
-}
-
-// ---- the main font
 
 static const char *find_file(const FontSet *set, const char *stem) {
-    size_t length = stem ? strlen(stem) : 0;
+    size_t length = strlen(stem);
     for (size_t i = 0; length && i < set->paths.len; i++) {
         const char *name = path_name(set->paths.at[i]);
         if (str_startsi(name, stem) && name[length] == '.' && !strchr(name + length + 1, '.'))
@@ -167,34 +83,43 @@ static const char *find_file(const FontSet *set, const char *stem) {
     return NULL;
 }
 
+// ---- the main font
+
 // Makes these files the main font, one for each weight. NULL: the regular one stands in.
 static bool open_main_font(FontSet *set, const char *const paths[WEIGHT_COUNT]) {
-    static const int weights[WEIGHT_COUNT] = {400, 500, 600};
+    static const int WEIGHTS[WEIGHT_COUNT] = {400, 500, 600};
     for (int w = 0; w < WEIGHT_COUNT; w++) {
-        if (!open_face(&set->faces[w], paths[w] ? paths[w] : paths[WEIGHT_REGULAR], 0)) {
+        if (!face_open(&set->faces[w], paths[w] ? paths[w] : paths[WEIGHT_REGULAR], 0)) {
             while (w--)
-                close_face(&set->faces[w]);
+                face_close(&set->faces[w]);
             return false;
         }
-        set_face_weight(&set->faces[w], weights[w]);
+        face_set_weight(&set->faces[w], WEIGHTS[w]);
     }
     return true;
 }
 
-static bool open_family(FontSet *set, const Family *family) {
-    const char *paths[WEIGHT_COUNT];
-    for (int w = 0; w < WEIGHT_COUNT; w++)
-        paths[w] = find_file(set, family->files[w]);
+static bool open_family(FontSet *set, const char *line) {
+    char name[64];
+    const char *paths[WEIGHT_COUNT] = {0};
+    for (int w = 0; w < WEIGHT_COUNT && next_name(&line, name); w++)
+        paths[w] = find_file(set, name);
     return open_main_font(set, paths);
+}
+
+static bool open_usual_font(FontSet *set) {
+    for (const char *line = FAMILIES; *line; line = strchr(line, '\n') + 1)
+        if (open_family(set, line)) return true;
+    return false;
 }
 
 static bool can_be_main_font(const char *path, bool allow_monospace) {
     Face face;
-    if (!open_face(&face, path, 0)) return false;
+    if (!face_open(&face, path, 0)) return false;
     const Font *f = &face.font;
     bool has_letters = font_glyph(f, 'A') && font_glyph(f, 'z') && font_glyph(f, '0');
     bool usable = has_letters && !f->italic && (allow_monospace || !f->monospace);
-    close_face(&face);
+    face_close(&face);
     return usable;
 }
 
@@ -208,13 +133,10 @@ static bool open_any_font(FontSet *set, bool allow_monospace) {
 }
 
 bool font_set_open(FontSet *set, Err *err) {
-    *set = (FontSet){.han = HAN_SIMPLIFIED};
+    set->han = HAN_SIMPLIFIED;
     set->paths.arena = &set->arena;
     font_files(&set->arena, &set->paths);
-    bool found = false;
-    for (size_t i = 0; i < COUNT(families) && !found; i++)
-        found = open_family(set, &families[i]);
-    if (!found && !open_any_font(set, false) && !open_any_font(set, true))
+    if (!open_usual_font(set) && !open_any_font(set, false) && !open_any_font(set, true))
         return fail(err, "no font found on this system");
     set->count = WEIGHT_COUNT;
     return true;
@@ -222,45 +144,44 @@ bool font_set_open(FontSet *set, Err *err) {
 
 void font_set_close(FontSet *set) {
     for (int i = 0; i < set->count; i++)
-        close_face(&set->faces[i]);
+        face_close(&set->faces[i]);
     arena_release(&set->arena);
 }
 
-// ---- other fonts
+// ---- fonts for characters that the main one lacks
 
 static int add_face(FontSet *set, const char *path, int number) {
     for (int i = WEIGHT_COUNT; i < set->count; i++)
         if (set->faces[i].path == path && set->faces[i].number == number) return i;
     if (set->count == MAX_FACES) return -1;
-    return open_face(&set->faces[set->count], path, number) ? set->count++ : -1;
+    return face_open(&set->faces[set->count], path, number) ? set->count++ : -1;
 }
 
 // Opens the listed fonts one after the other until one has the character.
-static int search_list(FontSet *set, FallbackList list, u32 codepoint) {
-    for (size_t i = 0; i < list.count; i++) {
-        const char *path = find_file(set, list.at[i].file);
-        int face = path ? add_face(set, path, list.at[i].number) : -1;
+static int search_list(FontSet *set, const char *list, u32 codepoint) {
+    char name[64];
+    while (next_name(&list, name)) {
+        char *number_at = strchr(name, ':');
+        int number = number_at ? number_at[1] - '0' : 0;
+        if (number_at) *number_at = 0;
+        const char *path = find_file(set, name);
+        int face = path ? add_face(set, path, number) : -1;
         if (face >= 0 && font_glyph(&set->faces[face].font, codepoint)) return face;
     }
     return -1;
 }
 
-static int search_everything(FontSet *set, u32 codepoint) {
-    for (size_t i = 0; i < set->paths.len; i++) {
-        Face face;
-        if (!open_face(&face, set->paths.at[i], 0)) continue;
-        bool usable = !face.font.italic && font_glyph(&face.font, codepoint);
-        close_face(&face);
-        if (usable) return add_face(set, set->paths.at[i], 0);
-    }
+static int search_open_faces(const FontSet *set, u32 codepoint) {
+    for (int i = WEIGHT_COUNT; i < set->count; i++)
+        if (font_glyph(&set->faces[i].font, codepoint)) return i;
     return -1;
 }
 
 bool is_east_asian(u32 codepoint) {
-    static const u32 ranges[][2] = {
+    static const u32 RANGES[][2] = {
         {0x1100, 0x11ff}, {0x2e80, 0xd7ff}, {0xf900, 0xfaff}, {0xff00, 0xffef}, {0x20000, 0x3ffff}};
-    for (size_t i = 0; i < COUNT(ranges); i++)
-        if (codepoint >= ranges[i][0] && codepoint <= ranges[i][1]) return true;
+    for (size_t i = 0; i < COUNT(RANGES); i++)
+        if (codepoint >= RANGES[i][0] && codepoint <= RANGES[i][1]) return true;
     return false;
 }
 
@@ -275,22 +196,71 @@ static int search_fallbacks(FontSet *set, u32 codepoint) {
     if (is_east_asian(codepoint)) {
         HanStyle best = best_style(set, codepoint);
         for (int i = 0; i < HAN_COUNT; i++) {
-            int face = search_list(set, han_fonts[(best + i) % HAN_COUNT], codepoint);
+            int face = search_list(set, HAN_FONTS[(best + i) % HAN_COUNT], codepoint);
             if (face >= 0) return face;
         }
     }
-    const FallbackList general = {general_fallbacks, COUNT(general_fallbacks)};
-    int face = search_list(set, general, codepoint);
-    return face >= 0 ? face : search_everything(set, codepoint);
+    int face = search_list(set, GENERAL_FONTS, codepoint);
+    return face >= 0 ? face : search_open_faces(set, codepoint);
 }
 
+// ---- the search through every font there is
+
+// Opening them all takes far longer than a frame may, so this goes on between frames.
+
+static void want_everywhere(WideSearch *search, u32 codepoint) {
+    if (codepoint >= COUNT(search->asked) * 32) return; // no font has anything there
+    u32 *asked = &search->asked[codepoint / 32], bit = 1u << codepoint % 32;
+    if (*asked & bit) return;
+    if (search->next || search->count == COUNT(search->wanted)) {
+        search->again = true;
+        return;
+    }
+    *asked |= bit;
+    search->wanted[search->count++] = codepoint;
+}
+
+// Takes the characters that this font has off the list. Returns whether there were any.
+static bool take_found(WideSearch *search, const Font *font) {
+    size_t left = 0, count = search->count;
+    for (size_t i = 0; i < count; i++)
+        if (!font_glyph(font, search->wanted[i])) search->wanted[left++] = search->wanted[i];
+    search->count = left;
+    return left < count;
+}
+
+static void look_into(FontSet *set, const char *path) {
+    Face face;
+    if (!face_open(&face, path, 0)) return;
+    bool useful = !face.font.italic && take_found(&set->search, &face.font);
+    face_close(&face);
+    if (useful && add_face(set, path, 0) >= 0) set->search.found = true;
+}
+
+bool font_set_search(FontSet *set) {
+    enum { TIME_US = 4000 };
+    WideSearch *search = &set->search;
+    for (u64 start = now_us(); search->count && search->next < set->paths.len;) {
+        look_into(set, set->paths.at[search->next++]);
+        if (now_us() - start >= TIME_US) return true;
+    }
+    bool changed = search->found || search->again;
+    search->found = search->again = false;
+    search->count = search->next = 0;
+    if (!changed) return false;
+    memset(set->fallbacks, 0, sizeof set->fallbacks);
+    set->generation++;
+    return true;
+}
+
+// ---- choosing
+
 int font_set_choose(FontSet *set, u32 codepoint, Weight weight) {
-    if (font_glyph(&set->faces[weight].font, codepoint)) return weight;
-    for (size_t i = 0; i < set->missing_count; i++)
-        if (set->missing[i] == codepoint) return weight;
-    int face = search_fallbacks(set, codepoint);
-    if (face >= 0) return face;
-    if (set->missing_count == COUNT(set->missing)) set->missing_count = 0;
-    set->missing[set->missing_count++] = codepoint;
-    return weight;
+    if (face_glyph(&set->faces[weight], codepoint)) return weight;
+    KnownFallback *known = &set->fallbacks[codepoint % COUNT(set->fallbacks)];
+    if (known->codepoint != codepoint || known->han != set->han) {
+        *known = (KnownFallback){codepoint, set->han, search_fallbacks(set, codepoint)};
+        if (known->face < 0) want_everywhere(&set->search, codepoint);
+    }
+    return known->face >= 0 ? known->face : (int)weight;
 }

@@ -93,7 +93,7 @@ static u32 cursor_from_font(Cursor c) {
     static const u8 CHARACTERS[CURSOR_COUNT] = {
         [CURSOR_ARROW] = 68,       [CURSOR_HAND] = 60,      [CURSOR_TEXT] = 152,
         [CURSOR_RESIZE_H] = 108,   [CURSOR_RESIZE_V] = 116, [CURSOR_RESIZE_NWSE] = 14,
-        [CURSOR_RESIZE_NESW] = 12, [CURSOR_MOVE] = 52,      [CURSOR_FORBIDDEN] = 0,
+        [CURSOR_RESIZE_NESW] = 12,
     };
     if (!x11.cursors.font) x11.cursors.font = x_open_font("cursor");
     return x_create_glyph_cursor(x11.cursors.font, CHARACTERS[c]);

@@ -4,9 +4,13 @@
 #include "run.h"
 
 typedef struct {
-    bool drawn, maximized; // of this frame; drawn: there is a title bar of our own
-    WindowAsk ask;         // what the system should do with the window
+    // Of this frame; drawn: there is a title bar of our own.
+    bool drawn, maximized;
+    // What the system should do with the window.
+    WindowAsk ask;
 } WindowFrame;
 
-void window_edges_paint(Ui *ui); // above everything else
-void window_edges_touch(Ui *ui); // asks for a new size when the button went down on one
+// Above everything else.
+void window_edges_paint(Ui *ui);
+// Asks for a new size when the button went down on one.
+void window_edges_touch(Ui *ui);

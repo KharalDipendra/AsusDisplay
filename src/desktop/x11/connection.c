@@ -1,25 +1,20 @@
 // The socket to the X server: sending requests, and telling replies, errors and events apart.
 // Everything that the server sends is checked for length before it is read.
 #include "x11.h"
-#include "base/environment.h"
-#include "base/file.h"
-#include "base/text.h"
 #include <errno.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
 // There is one display server, and everything that we know about it is in here.
-X11 x11 = {.connection = {.fd = -1, .dead = true}};
+X11 x11;
 
 // ---- sending
 
 static void hang_up(void) {
-    x11.connection.dead = true;
+    x11.connection.state = X_HUNG_UP;
     x11.connection.out_len = 0;
 }
 
@@ -50,7 +45,7 @@ static void send_all(struct iovec *part, size_t parts) {
             .cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
         memcpy(CMSG_DATA(header), &c->fd_to_send, sizeof(int));
     }
-    while (m.msg_iovlen && !c->dead) {
+    while (m.msg_iovlen && c->state == X_OPEN) {
         ssize_t n = sendmsg(c->fd, &m, MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
@@ -66,7 +61,7 @@ static void send_all(struct iovec *part, size_t parts) {
 
 void x_flush(void) {
     XConnection *c = &x11.connection;
-    if (!c->out_len || c->dead) return;
+    if (!c->out_len || c->state != X_OPEN) return;
     struct iovec part = {c->out, c->out_len};
     send_all(&part, 1);
     c->out_len = 0;
@@ -88,7 +83,7 @@ u32 x_send(u8 opcode, u8 detail, const u32 *words, size_t count, const void *dat
     static const u8 ZEROS[4];
     XConnection *c = &x11.connection;
     c->sent++;
-    if (c->dead) return c->sent;
+    if (c->state != X_OPEN) return c->sent;
 
     size_t pad = padded(len) - len;
     u32 head[2];
@@ -126,7 +121,7 @@ u32 x_new_id(void) {
 bool x_receive(size_t wanted, bool wait) {
     enum { USUAL_READ = 16 * 1024 };
     XConnection *c = &x11.connection;
-    if (c->dead) return false;
+    if (c->state != X_OPEN) return false;
     x_flush();
     u8 *room = bytes_room(&c->in, MAX(wanted, (size_t)USUAL_READ));
     for (;;) {
@@ -141,7 +136,13 @@ bool x_receive(size_t wanted, bool wait) {
             return false;
         }
         if (!wait) return false;
-        poll(&(struct pollfd){.fd = c->fd, .events = POLLIN}, 1, -1);
+        // Where only the shortcuts need the server, the window must not freeze with it.
+        enum { FOR_EVER = -1, PATIENCE_MS = 3000 };
+        int limit = x11.purpose == X11_FOR_SHORTCUTS ? PATIENCE_MS : FOR_EVER;
+        if (poll(&(struct pollfd){.fd = c->fd, .events = POLLIN}, 1, limit) == 0) {
+            hang_up();
+            return false;
+        }
     }
 }
 
@@ -200,7 +201,7 @@ static const u8 *read_and_sort(size_t *len, bool wait) {
 
 const void *x_reply(u32 request, size_t size, size_t *len) {
     XConnection *c = &x11.connection;
-    while (!c->dead) {
+    while (c->state == X_OPEN) {
         size_t n;
         const u8 *p = read_and_sort(&n, true);
         if (!p) break;
@@ -223,7 +224,7 @@ void x_wait_done(u32 request) {
 
 bool x_succeeded(u32 first) {
     x_wait_done(x_ping());
-    return !x11.connection.dead && (i32)(x11.connection.failed - first) < 0;
+    return x11.connection.state == X_OPEN && (i32)(x11.connection.failed - first) < 0;
 }
 
 const XEvent *x_next_event(size_t *len) {
@@ -242,11 +243,10 @@ const XEvent *x_next_event(size_t *len) {
 
 void x_close(void) {
     XConnection *c = &x11.connection;
-    if (c->fd < 0) return;
+    if (c->state == X_CLOSED) return;
     x_flush();
     close(c->fd);
-    c->fd = -1;
-    c->dead = true;
+    c->state = X_CLOSED;
     bytes_free(&c->in);
     bytes_free(&c->held_events);
     bytes_free(&c->reply);
