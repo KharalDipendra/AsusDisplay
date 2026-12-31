@@ -4,22 +4,6 @@ set -eu
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 export PATH="$HERE/usr/bin:$PATH"
 
-# Only load bundled fallback libs when the host doesn't provide them, so we never
-# shadow the host's glibc, Vulkan, Wayland, X11, or fontconfig libraries.
-ensure_fallback_libs() {
-    if [ -d "$HERE/usr/lib/fallback" ]; then
-        if command -v ldd >/dev/null 2>&1; then
-            if ldd "$HERE/usr/bin/asusdisplay-gui" 2>/dev/null | grep -q 'not found'; then
-                export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            fi
-        elif command -v ldconfig >/dev/null 2>&1; then
-            if ! ldconfig -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0'; then
-                export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            fi
-        fi
-    fi
-}
-
 case "${1:-}" in
     --setup-udev|--setup-permissions)
         SUDO=""
@@ -38,8 +22,8 @@ case "${1:-}" in
         # user-mounted FUSE paths without allow_other.
         TMP_RULES="$(mktemp -d)"
         trap 'rm -rf "$TMP_RULES"' EXIT
-        cp "$HERE/usr/share/asusdisplay/i2c-dev.conf" "$TMP_RULES/i2c-dev.conf"
-        cp "$HERE/usr/share/asusdisplay/60-asusdisplay-i2c.rules" "$TMP_RULES/60-asusdisplay-i2c.rules"
+        cp "$HERE/etc/modules-load.d/i2c-dev.conf" "$TMP_RULES/i2c-dev.conf"
+        cp "$HERE/usr/lib/udev/rules.d/60-asusdisplay-i2c.rules" "$TMP_RULES/60-asusdisplay-i2c.rules"
         chmod 755 "$TMP_RULES"
         chmod 644 "$TMP_RULES/i2c-dev.conf" "$TMP_RULES/60-asusdisplay-i2c.rules"
 
@@ -69,5 +53,4 @@ case "$(basename -- "${ARGV0:-$0}")" in
         ;;
 esac
 
-ensure_fallback_libs
 exec "$HERE/usr/bin/asusdisplay-gui" "$@"

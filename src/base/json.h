@@ -13,7 +13,7 @@ struct Json {
     Json *next;              // next sibling
 };
 
-// Parses a whole document. NULL on any syntax error or on nesting deeper than 128.
+// Parses a whole document. NULL on any syntax error or on nesting deeper than 127.
 Json *json_parse(Arena *a, const char *text, Err *err);
 
 // Reading. All of them accept NULL, so lookups chain: json_str(json_get(j, "name"), "").

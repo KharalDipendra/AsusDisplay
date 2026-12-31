@@ -24,6 +24,7 @@ typedef struct {
     float scale;
     int cursor_size, double_click_ms;
     char cursor_theme[64];
+    bool subpixel;
     bool dark;                                                        // the toolkit theme's name says so
 } DesktopSettings;
 

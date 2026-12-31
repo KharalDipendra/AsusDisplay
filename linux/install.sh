@@ -2,19 +2,19 @@
 set -eu
 
 # Installs AsusDisplay binaries, desktop entry, icon, and Linux I2C permissions.
-# Works both from a release tarball and from a source checkout after `cargo build --release --workspace`.
+# Works both from a release tarball and from a source checkout after `make`.
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 if [ -x "$SCRIPT_DIR/asusdisplay" ] && [ -x "$SCRIPT_DIR/asusdisplay-gui" ]; then
     ROOT="$SCRIPT_DIR"
     BIN_DIR="$SCRIPT_DIR"
     ICON_PATH="$SCRIPT_DIR/icon.png"
-elif [ -x "$SCRIPT_DIR/../target/release/asusdisplay" ] && [ -x "$SCRIPT_DIR/../target/release/asusdisplay-gui" ]; then
+elif [ -x "$SCRIPT_DIR/../build/linux/asusdisplay" ] && [ -x "$SCRIPT_DIR/../build/linux/asusdisplay-gui" ]; then
     ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
-    BIN_DIR="$ROOT/target/release"
-    ICON_PATH="$ROOT/gui/assets/icon.png"
+    BIN_DIR="$ROOT/build/linux"
+    ICON_PATH="$ROOT/assets/icon.png"
 else
-    echo "error: release binaries not found. Run 'cargo build --release --workspace' first." >&2
+    echo "error: release binaries not found. Run 'make' first." >&2
     exit 1
 fi
 

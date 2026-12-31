@@ -64,6 +64,7 @@ void desktop_stop(void);
 bool desktop_next_event(Event *out, int timeout_ms);         // -1 waits for ever. False when the display server is gone
 void desktop_wake(void);                                     // from any thread: makes desktop_next_event return
 bool desktop_prefers_dark(void);
+bool desktop_prefers_subpixel(void);                         // text with coloured edges, as set in the system
 
 // The program draws its own title bar, so the window has no system frame. Sizes here are in points: pixels = points * scale.
 typedef struct { const char *title; int width, height, min_width, min_height; bool hidden; } WindowOptions;
@@ -107,4 +108,5 @@ bool notify(const char *title, const char *text);            // desktop notifica
 // Blocks until the person is done. NULL when they cancel. `filter` is an extension without the dot, or NULL.
 char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter);
 char *dialog_save_file(Arena *a, Window *w, const char *title, const char *name, const char *filter);
+char *dialog_open_folder(Arena *a, Window *w, const char *title);
 bool open_url(const char *url);

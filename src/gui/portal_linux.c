@@ -62,7 +62,7 @@ static char *path_from_uri(Arena *a, const char *uri) {
     return path ? percent_decode(a, path) : NULL;
 }
 
-typedef struct { bool save; const char *title, *name, *filter; } DialogOptions;
+typedef struct { bool save, folder; const char *title, *name, *filter; } DialogOptions;
 
 static void put_filter(BusWriter *w, Arena *a, const char *extension) {
     put_struct(w);
@@ -93,6 +93,7 @@ static bool ask_portal(Arena *a, const Window *w, DialogOptions o) {
     BusArray options = put_array(&bus->out, 8);
     put_entry_text(&bus->out, "handle_token", token);
     put_entry_u32(&bus->out, "modal", "b", true);
+    if (o.folder) put_entry_u32(&bus->out, "directory", "b", true);
     if (o.name) put_entry_text(&bus->out, "current_name", o.name);
     if (o.filter) put_filter(&bus->out, a, o.filter);
     put_array_end(&bus->out, options);
@@ -132,13 +133,14 @@ static bool choose_program(DialogProgram *p, DialogOptions o) {
     if (kde) {
         p->argv[n++] = "--title";
         p->argv[n++] = o.title;
-        p->argv[n++] = o.save ? "--getsavefilename" : "--getopenfilename";
+        p->argv[n++] = o.save ? "--getsavefilename" : o.folder ? "--getexistingdirectory" : "--getopenfilename";
         p->argv[n++] = o.save && *name ? name : ".";
-        p->argv[n++] = pattern;
+        if (!o.folder) p->argv[n++] = pattern;
     } else {
         p->argv[n++] = "--file-selection";
         p->argv[n++] = str_fmt(a, "--title=%s", o.title);
         p->argv[n++] = str_fmt(a, "--file-filter=%s", pattern);
+        if (o.folder) p->argv[n++] = "--directory";
         if (o.save) p->argv[n++] = "--save";
         if (o.save) p->argv[n++] = "--confirm-overwrite";
         if (o.save) p->argv[n++] = str_fmt(a, "--filename=%s", name);
@@ -178,6 +180,9 @@ static char *run_dialog(Arena *a, const Window *w, DialogOptions o) {
     return path;
 }
 
+char *dialog_open_folder(Arena *a, Window *w, const char *title) {
+    return run_dialog(a, w, (DialogOptions){.folder = true, .title = title});
+}
 char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter) {
     return run_dialog(a, w, (DialogOptions){.title = title, .filter = filter});
 }

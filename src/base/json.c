@@ -5,20 +5,51 @@
 
 // ---------------------------------------------------------------- parsing
 
-typedef struct { Arena *arena; const char *p, *start; const char *problem; } Parser;
+// Problems and the place they are reported at are the same as serde_json's, down to the column.
+typedef struct { Arena *arena; const char *p; const char *problem, *problem_end; } Parser;
 
 static void skip_space(Parser *p) { while (*p->p == ' ' || *p->p == '\t' || *p->p == '\n' || *p->p == '\r') p->p++; }
-static Json *syntax(Parser *p, const char *problem) { if (!p->problem) p->problem = problem; return NULL; }
 static Json *node(Arena *a, JsonKind kind) { Json *j = NEW(a, Json); j->kind = kind; return j; }
 
-static bool hex4(const char *s, u32 *out) {
+// `at` is the character that is wrong, or the end of the text.
+static void *wrong(Parser *p, const char *at, const char *problem) {
+    p->problem = problem;
+    p->problem_end = *at ? at + 1 : at;
+    return NULL;
+}
+static void *wrong_or_eof(Parser *p, const char *at, const char *problem, const char *eof) { return wrong(p, at, *at ? problem : eof); }
+
+static const char IN_VALUE[] = "EOF while parsing a value", IN_STRING[] = "EOF while parsing a string";
+static const char IN_LIST[] = "EOF while parsing a list", IN_OBJECT[] = "EOF while parsing an object";
+
+static bool hex4(Parser *p, const char *s, u32 *out) {
+    if (strnlen(s, 4) < 4) return wrong(p, s + strlen(s), IN_STRING);
     *out = 0;
     for (int i = 0; i < 4; i++) {
         int c = to_lower((u8)s[i]);
-        if (!is_digit(c) && !(c >= 'a' && c <= 'f')) return false;
+        if (!is_digit(c) && !(c >= 'a' && c <= 'f')) return wrong(p, s + 3, "invalid escape");
         *out = *out << 4 | (u32)(is_digit(c) ? c - '0' : c - 'a' + 10);
     }
     return true;
+}
+// `s` is behind the "\u". Returns the last character of the escape, which may be a pair of them, or NULL.
+static const char *unicode_escape(Parser *p, const char *s, Buf *out) {
+    static const char LONE[] = "lone leading surrogate in hex escape", CUT[] = "unexpected end of hex escape";
+    u32 cp, low;
+    if (!hex4(p, s, &cp)) return NULL;
+    s += 3;
+    if (cp >= 0xDC00 && cp < 0xE000) return wrong(p, s, LONE);
+    if (cp >= 0xD800 && cp < 0xDC00) {
+        if (s[1] != '\\') return wrong_or_eof(p, s + 1, CUT, IN_STRING);
+        if (s[2] != 'u') return wrong_or_eof(p, s + 2, CUT, IN_STRING);
+        if (!hex4(p, s + 3, &low)) return NULL;
+        s += 6;
+        if (low < 0xDC00 || low >= 0xE000) return wrong(p, s, LONE);
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+    }
+    char utf8[4];
+    buf_putn(out, utf8, (size_t)utf8_put(utf8, cp ? cp : 0xFFFD));  // C strings cannot hold U+0000
+    return s;
 }
 
 static char *parse_string(Parser *p) {
@@ -29,40 +60,35 @@ static char *parse_string(Parser *p) {
     for (;; s++) {
         u8 c = (u8)*s;
         if (c == '"') { p->p = s + 1; return buf_str(&b); }
-        if (c < 0x20) { p->p = s; syntax(p, c ? "control character in string" : "unterminated string"); return NULL; }
+        if (c < 0x20) return wrong_or_eof(p, s, "control character (\\u0000-\\u001F) found while parsing a string", IN_STRING);
         if (c != '\\') { buf_putc(&b, (char)c); continue; }
         static const char from[] = "\"\\/bfnrt", to[] = "\"\\/\b\f\n\r\t";
         const char *hit = *++s ? strchr(from, *s) : NULL;
         if (hit) { buf_putc(&b, to[hit - from]); continue; }
-        u32 cp, low;
-        if (*s != 'u' || !hex4(s + 1, &cp)) { p->p = s; syntax(p, "invalid escape"); return NULL; }
-        s += 4;
-        if (cp >= 0xD800 && cp < 0xDC00 && s[1] == '\\' && s[2] == 'u' && hex4(s + 3, &low) && low >= 0xDC00 && low < 0xE000) {
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
-            s += 6;
-        } else if (cp >= 0xD800 && cp < 0xE000) { p->p = s; syntax(p, "lone surrogate in string"); return NULL; }
-        char utf8[4];
-        buf_putn(&b, utf8, (size_t)utf8_put(utf8, cp ? cp : 0xFFFD));  // C strings cannot hold U+0000
+        if (*s != 'u') return wrong_or_eof(p, s, "invalid escape", IN_STRING);
+        if (!(s = unicode_escape(p, s + 1, &b))) return NULL;
     }
 }
 
+static const char *skip_digits(const char *s) { while (is_digit((u8)*s)) s++; return s; }
 static Json *parse_num(Parser *p) {
+    static const char BAD[] = "invalid number";
     const char *s = p->p, *c = s;
     if (*c == '-') c++;
-    if (*c == '0') c++;
-    else if (is_digit((u8)*c)) while (is_digit((u8)*c)) c++;
-    else return syntax(p, "invalid number");
+    if (!is_digit((u8)*c)) return wrong_or_eof(p, c, BAD, IN_VALUE);
+    if (*c == '0' && is_digit((u8)c[1])) return wrong(p, c + 1, BAD);
+    c = skip_digits(c);
     bool real = false;
     if (*c == '.') {
-        if (!is_digit((u8)*++c)) return syntax(p, "invalid number");
-        while (is_digit((u8)*c)) c++;
+        if (!is_digit((u8)*++c)) return wrong_or_eof(p, c, BAD, IN_VALUE);
+        c = skip_digits(c);
         real = true;
     }
     if (*c == 'e' || *c == 'E') {
         c++;
         if (*c == '+' || *c == '-') c++;
-        if (!is_digit((u8)*c)) return syntax(p, "invalid number");
-        while (is_digit((u8)*c)) c++;
+        if (!is_digit((u8)*c)) return wrong_or_eof(p, c, BAD, IN_VALUE);
+        c = skip_digits(c);
         real = true;
     }
     p->p = c;
@@ -70,55 +96,91 @@ static Json *parse_num(Parser *p) {
     i64 i;
     if (!real && parse_number(text, &i)) return json_new_int(p->arena, i);
     double d = strtod(text, NULL);
-    return isfinite(d) ? json_new_double(p->arena, d) : syntax(p, "number out of range");
+    return isfinite(d) ? json_new_double(p->arena, d) : wrong(p, c - 1, "number out of range");
+}
+
+static bool parse_word(Parser *p, const char *word) {
+    for (; *word; word++, p->p++) if (*p->p != *word) return wrong_or_eof(p, p->p, "expected ident", IN_VALUE);
+    return true;
+}
+
+static Json *parse_value(Parser *p, int depth);
+static Json *parse_array(Parser *p, int depth) {
+    Json *list = node(p->arena, JSON_ARRAY);
+    p->p++;
+    for (;;) {
+        skip_space(p);
+        if (*p->p == ']') break;
+        if (list->count) {
+            if (*p->p != ',') return wrong_or_eof(p, p->p, "expected `,` or `]`", IN_LIST);
+            p->p++;
+            skip_space(p);
+            if (*p->p == ']') return wrong(p, p->p, "trailing comma");
+        } else if (!*p->p) {
+            return wrong(p, p->p, IN_LIST);
+        }
+        Json *item = parse_value(p, depth);
+        if (!item) return NULL;
+        json_add(list, item);
+    }
+    p->p++;
+    return list;
+}
+static Json *parse_object(Parser *p, int depth) {
+    Json *object = node(p->arena, JSON_OBJECT);
+    p->p++;
+    for (;;) {
+        skip_space(p);
+        if (*p->p == '}') break;
+        const char *eof = IN_OBJECT;
+        if (object->count) {
+            if (*p->p != ',') return wrong_or_eof(p, p->p, "expected `,` or `}`", IN_OBJECT);
+            p->p++;
+            skip_space(p);
+            if (*p->p == '}') return wrong(p, p->p, "trailing comma");
+            eof = IN_VALUE;
+        }
+        if (*p->p != '"') return wrong_or_eof(p, p->p, "key must be a string", eof);
+        char *key = parse_string(p);
+        if (!key) return NULL;
+        skip_space(p);
+        if (*p->p != ':') return wrong_or_eof(p, p->p, "expected `:`", IN_OBJECT);
+        p->p++;
+        Json *value = parse_value(p, depth);
+        if (!value) return NULL;
+        json_set(object, key, value);
+    }
+    p->p++;
+    return object;
 }
 
 static Json *parse_value(Parser *p, int depth) {
-    if (depth > 128) return syntax(p, "recursion limit exceeded");
     skip_space(p);
     char c = *p->p;
-    if (c == '"') { char *s = parse_string(p); return s ? json_new_str(p->arena, s) : NULL; }
-    if (c == '{' || c == '[') {
-        bool object = c == '{';
-        char end = object ? '}' : ']';
-        Json *j = node(p->arena, object ? JSON_OBJECT : JSON_ARRAY);
-        p->p++;
-        skip_space(p);
-        if (*p->p == end) { p->p++; return j; }
-        for (;;) {
-            char *key = NULL;
-            skip_space(p);
-            if (object) {
-                if (*p->p != '"') return syntax(p, "key must be a string");
-                if (!(key = parse_string(p))) return NULL;
-                skip_space(p);
-                if (*p->p != ':') return syntax(p, "expected `:`");
-                p->p++;
-            }
-            Json *item = parse_value(p, depth + 1);
-            if (!item) return NULL;
-            if (object) json_set(j, key, item); else json_add(j, item);
-            skip_space(p);
-            if (*p->p == end) { p->p++; return j; }
-            if (*p->p != ',') return syntax(p, "expected `,` or end of list");
-            p->p++;
-        }
+    if ((c == '{' || c == '[') && depth == 127) return wrong(p, p->p, "recursion limit exceeded");
+    switch (c) {
+    case '{': return parse_object(p, depth + 1);
+    case '[': return parse_array(p, depth + 1);
+    case '"': { char *s = parse_string(p); return s ? json_new_str(p->arena, s) : NULL; }
+    case 't': return parse_word(p, "true") ? json_new_bool(p->arena, true) : NULL;
+    case 'f': return parse_word(p, "false") ? json_new_bool(p->arena, false) : NULL;
+    case 'n': return parse_word(p, "null") ? json_null(p->arena) : NULL;
+    default: return c == '-' || is_digit((u8)c) ? parse_num(p) : wrong_or_eof(p, p->p, "expected value", IN_VALUE);
     }
-    if (str_starts(p->p, "true")) { p->p += 4; return json_new_bool(p->arena, true); }
-    if (str_starts(p->p, "false")) { p->p += 5; return json_new_bool(p->arena, false); }
-    if (str_starts(p->p, "null")) { p->p += 4; return json_null(p->arena); }
-    return c == '-' || is_digit((u8)c) ? parse_num(p) : syntax(p, c ? "expected value" : "EOF while parsing a value");
 }
 
 Json *json_parse(Arena *a, const char *text, Err *err) {
-    Parser p = {.arena = a, .p = text, .start = text};
+    Parser p = {.arena = a, .p = text};
     Json *j = parse_value(&p, 0);
-    if (j) { skip_space(&p); if (*p.p) j = syntax(&p, "trailing characters"); }
-    if (j) return j;
+    if (j) skip_space(&p);
+    if (j && !*p.p) return j;
+    if (j) wrong(&p, p.p, "trailing characters");
     int line = 1, column = 0;
-    for (const char *c = text; c < p.p && *c; c++) { column++; if (*c == '\n') { line++; column = 0; } }
-    if (*p.p) column++;  // the character it stopped at
-    fail(err, "%s at line %d column %d", p.problem ? p.problem : "invalid JSON", line, column);
+    for (const char *c = text; c < p.problem_end; c++) {
+        column++;
+        if (*c == '\n') { line++; column = 0; }
+    }
+    fail(err, "%s at line %d column %d", p.problem, line, column);
     return NULL;
 }
 

@@ -3,12 +3,15 @@
 #   make                 the command-line tool and the app for Linux, in build/linux
 #   make OS=windows      the same for Windows, cross-compiled with mingw-w64, in build/windows
 #   make check           build and run the tests
-#   make install         copy the programs, udev rule and menu entry under $(DESTDIR)$(PREFIX)
+#   make tests           only build the tests, to run them elsewhere
+#   make install         copy the programs, menu entry, icon, udev rule and licence under $(DESTDIR)$(PREFIX)
+#   make version         print the version, which is written in src/version.h
 #   make DEBUG=1         no optimisation, with the address and undefined-behaviour checkers
 
-OS      ?= linux
-PREFIX  ?= /usr
-BUILD   := build/$(OS)$(if $(DEBUG),-debug)
+OS         ?= linux
+PREFIX     ?= /usr
+SYSCONFDIR ?= /etc
+BUILD      := build/$(OS)$(if $(DEBUG),-debug)
 
 WARN     := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wstrict-prototypes -Wmissing-prototypes -Wvla
 CFLAGS   ?= $(if $(DEBUG),-O0 -g -fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer,-O2)
@@ -70,7 +73,7 @@ $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(ALL_CFLAGS) $(PLATFORM) -c $< -o $@
 
-$(BUILD)/packaging/windows/app.res: packaging/windows/app.rc
+$(BUILD)/packaging/windows/app.res: packaging/windows/app.rc packaging/windows/app.manifest assets/icon.ico src/version.h
 	@mkdir -p $(@D)
 	$(WINDRES) -O coff $< $@
 
@@ -85,16 +88,27 @@ TEST_BIN := $(patsubst tests/%.c,$(BUILD)/tests/%$(EXE),$(call only,$(TESTS)))
 $(BUILD)/tests/%$(EXE): $(BUILD)/tests/%.o $(GUI_LIBRARY) $(LIBRARY)
 	$(CC) $(LDFLAGS) $^ $(LIBS) $(GUI_LIBS) -o $@
 
-check: $(TEST_BIN) $(PROGRAMS)
+tests: $(TEST_BIN)
+
+check: tests $(PROGRAMS)
+	python3 tests/repo_hygiene.py $(RUN) $(BUILD)/asusdisplay$(EXE)
 	@set -e; for t in $(TEST_BIN); do echo "== $$t"; $(RUN) $$t; done
 
 install: all
 	install -Dm755 $(BUILD)/asusdisplay $(DESTDIR)$(PREFIX)/bin/asusdisplay
 	install -Dm755 $(BUILD)/asusdisplay-gui $(DESTDIR)$(PREFIX)/bin/asusdisplay-gui
+	install -Dm644 linux/asusdisplay.desktop $(DESTDIR)$(PREFIX)/share/applications/asusdisplay.desktop
+	install -Dm644 assets/icon.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/512x512/apps/asusdisplay.png
+	install -Dm644 linux/60-asusdisplay-i2c.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/60-asusdisplay-i2c.rules
+	install -Dm644 linux/i2c-dev.conf $(DESTDIR)$(SYSCONFDIR)/modules-load.d/i2c-dev.conf
+	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/asusdisplay/LICENSE
+
+version:
+	@sed -n 's/^#define ASUSDISPLAY_VERSION "\(.*\)"$$/\1/p' src/version.h
 
 clean:
 	rm -rf build
 
 -include $(LIB_OBJ:.o=.d) $(CLI_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(BUILD)/src/gui/main.d $(patsubst tests/%.c,$(BUILD)/tests/%.d,$(TESTS))
-.PHONY: all check install clean
+.PHONY: all tests check install version clean
 .SECONDARY:

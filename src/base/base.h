@@ -126,6 +126,7 @@ char *path_join(Arena *a, const char *dir, const char *name);
 const char *path_name(const char *path);                    // text after the last separator
 StrList list_dir(Arena *a, const char *path);               // names only, sorted, without . and ..
 const char *env_get(Arena *a, const char *name);            // NULL when unset or empty
+const char *const *program_arguments(Arena *a, int *count, char **argv);  // what main() got, in UTF-8 on Windows too
 char *exe_path(Arena *a);                                   // full path of the running program
 char *temp_dir(Arena *a);
 bool random_bytes(void *out, size_t n);                     // from the operating system's generator

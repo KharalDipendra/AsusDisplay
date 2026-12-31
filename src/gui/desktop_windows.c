@@ -72,6 +72,13 @@ static bool reads_dark(void) {
 }
 static volatile LONG dark;
 bool desktop_prefers_dark(void) { return dark; }
+bool desktop_prefers_subpixel(void) {
+    BOOL smooth = FALSE;
+    UINT how = 0;
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smooth, 0);
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &how, 0);
+    return smooth && how == FE_FONTSMOOTHINGCLEARTYPE;
+}
 
 static void theme_changed(void) {
     bool now = reads_dark();

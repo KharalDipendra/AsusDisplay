@@ -257,7 +257,11 @@ static const Choice OLD_GAMMA[] = {
 // ---------------------------------------------------------------- the table
 
 // Which monitors a row applies to. A dock counts as a gaming monitor for its choices but has settings of its own.
-enum { GAMING = 1, DOCK = 2, MAINSTREAM = 4, PORTABLE = 8, PROART = 16, OTHER = 32, ALL = 63, NOT_PROART = ALL & ~PROART, NOT_DOCK = ALL & ~DOCK };
+// SHORT_DOCK is a dock whose name (R1_D) is too short to tell its product line: a dock's own settings, but the choices of an unknown monitor.
+enum {
+    GAMING = 1, DOCK = 2, MAINSTREAM = 4, PORTABLE = 8, PROART = 16, OTHER = 32, SHORT_DOCK = 64, ALL = 127,
+    ANY_DOCK = DOCK | SHORT_DOCK, NOT_PROART = ALL & ~PROART, NOT_DOCK = ALL & ~ANY_DOCK,
+};
 // Choices that depend on the model.
 enum { AS_LISTED, PICK_COLOR_TEMPS, PICK_MODES_LO, PICK_MODES_HI, PICK_SHORTCUTS_LO, PICK_SHORTCUTS_HI };
 
@@ -318,7 +322,7 @@ static const Row ROWS[] = {
     CHOOSE(PROART, PROART_PRESETS, "mode", "Preset", VCP_PROART_PRESET, "Picture")
     CHOOSE(GAMING, GAMING_MODES_LO, "mode", "GameVisual", VCP_MODE, "Picture", PACKED(0x00FF), NEW_ONLY)
     CHOOSE(DOCK, GAMING_MODES_LO, "mode", "GameVisual", VCP_MODE, "Picture", MASK(0x00FF))
-    PICK(MAINSTREAM | PORTABLE | OTHER, PICK_MODES_LO, "mode", "Splendid", VCP_MODE, "Picture", MASK(0x00FF))
+    PICK(MAINSTREAM | PORTABLE | OTHER | SHORT_DOCK, PICK_MODES_LO, "mode", "Splendid", VCP_MODE, "Picture", MASK(0x00FF))
 
     SLIDER(ALL, "od", "Variable OD", 0xE0, "Gaming", NOT_ON_OLED)
     CHOOSE(GAMING | DOCK, POWER_SAVING_GAMING, "power-saving", "Power Saving", 0xE1, "System", NEW_ONLY)
@@ -392,22 +396,22 @@ static const Row ROWS[] = {
     SLIDER(PROART, "offset-green", "Green Offset", 0x6E, "Color")
     SLIDER(PROART, "offset-blue", "Blue Offset", 0x70, "Color")
 
-    SLIDER(DOCK, "electrochromic", "Electrochromic Dimming", 0x83, "Spatial")
-    SLIDER(DOCK, "screen-size", "Virtual Screen Size", 0x7C, "Spatial")
-    SLIDER(DOCK, "screen-distance", "Screen Distance", 0x7D, "Spatial")
-    SLIDER(DOCK, "level-roll", "Screen Leveling Roll", 0x67, "Spatial")
-    SLIDER(DOCK, "level-yaw", "Screen Leveling Yaw", 0x68, "Spatial")
-    SLIDER(DOCK, "level-pitch", "Screen Leveling Pitch", 0x69, "Spatial")
-    SLIDER(DOCK, "text-opt", "Text Optimization", 0x81, "Spatial")
-    CHOOSE(DOCK, AIRVISION_SIDE_VIEW, "side-view", "Side View", VCP_MCU_FIRMWARE, "Spatial")
-    CHOOSE(DOCK, AIRVISION_3D_MODE, "3d-mode", "3D Mode", 0x7A, "Spatial")
-    CHOOSE(DOCK, AIRVISION_3D_EFFECT, "3d-effect", "3D Effect", 0x85, "Spatial")
-    CHOOSE(DOCK, AIRVISION_ASPECT, "aspect-ratio", "Aspect Ratio", 0xD3, "Spatial")
-    TOGGLE(DOCK, "spatial-auto-transparency", "Auto Transparency", 0x0020, "Spatial")
-    TOGGLE(DOCK, "spatial-overclocking", "Overclocking", 0x0040, "Spatial")
-    TOGGLE(DOCK, "spatial-stabilizer", "Spatial Stabilizer", 0x0080, "Spatial")
-    TOGGLE(DOCK, "spatial-lock", "Spatial Lock", 0x0400, "Spatial")
-    TOGGLE(DOCK, "spatial-frame-boost", "Frame-rate Boost", 0x0800, "Spatial")
+    SLIDER(ANY_DOCK, "electrochromic", "Electrochromic Dimming", 0x83, "Spatial")
+    SLIDER(ANY_DOCK, "screen-size", "Virtual Screen Size", 0x7C, "Spatial")
+    SLIDER(ANY_DOCK, "screen-distance", "Screen Distance", 0x7D, "Spatial")
+    SLIDER(ANY_DOCK, "level-roll", "Screen Leveling Roll", 0x67, "Spatial")
+    SLIDER(ANY_DOCK, "level-yaw", "Screen Leveling Yaw", 0x68, "Spatial")
+    SLIDER(ANY_DOCK, "level-pitch", "Screen Leveling Pitch", 0x69, "Spatial")
+    SLIDER(ANY_DOCK, "text-opt", "Text Optimization", 0x81, "Spatial")
+    CHOOSE(ANY_DOCK, AIRVISION_SIDE_VIEW, "side-view", "Side View", VCP_MCU_FIRMWARE, "Spatial")
+    CHOOSE(ANY_DOCK, AIRVISION_3D_MODE, "3d-mode", "3D Mode", 0x7A, "Spatial")
+    CHOOSE(ANY_DOCK, AIRVISION_3D_EFFECT, "3d-effect", "3D Effect", 0x85, "Spatial")
+    CHOOSE(ANY_DOCK, AIRVISION_ASPECT, "aspect-ratio", "Aspect Ratio", 0xD3, "Spatial")
+    TOGGLE(ANY_DOCK, "spatial-auto-transparency", "Auto Transparency", 0x0020, "Spatial")
+    TOGGLE(ANY_DOCK, "spatial-overclocking", "Overclocking", 0x0040, "Spatial")
+    TOGGLE(ANY_DOCK, "spatial-stabilizer", "Spatial Stabilizer", 0x0080, "Spatial")
+    TOGGLE(ANY_DOCK, "spatial-lock", "Spatial Lock", 0x0400, "Spatial")
+    TOGGLE(ANY_DOCK, "spatial-frame-boost", "Frame-rate Boost", 0x0800, "Spatial")
 };
 
 // These replace every private code of the table above on old-layout monitors: there 0xEF is Shadow Boost, not the vendor byte, and
@@ -462,7 +466,7 @@ static void pick_choices(Feature *f, int pick, const char *model, ProductLine li
 static size_t add_rows(const Row *rows, size_t count, const char *model, Table table, Feature *out) {
     static const u8 by_line[] = {[LINE_GAMING] = GAMING, [LINE_MAINSTREAM] = MAINSTREAM, [LINE_PORTABLE] = PORTABLE, [LINE_PROART] = PROART, [LINE_UNKNOWN] = OTHER};
     ProductLine line = product_line(model);
-    u8 here = is_dock(model) && line == LINE_GAMING ? DOCK : by_line[line];
+    u8 here = !is_dock(model) ? by_line[line] : line == LINE_GAMING ? DOCK : SHORT_DOCK;
     Feature *f = out;
     for (const Row *r = rows; r < rows + count; r++) {
         if (!(r->on & here) || (table != TABLE_ANY && r->f.table != TABLE_ANY && r->f.table != table)) continue;

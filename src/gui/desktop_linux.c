@@ -145,3 +145,4 @@ void desktop_stop(void) {
 }
 
 bool desktop_prefers_dark(void) { return portal_prefers_dark(desktop.settings.dark); }
+bool desktop_prefers_subpixel(void) { return desktop.settings.subpixel; }

@@ -1,6 +1,6 @@
 # Unmapped ASUS DisplayWidget Center Hardware Reference
 
-Implemented VCP codes, bitmasks, and product-line tables live in `src/protocol/catalog.rs` and `src/protocol/caps.rs`.
+Implemented VCP codes, bitmasks, and product-line tables live in `src/protocol/catalog.c` and `src/protocol/caps.c`.
 This file records only reverse-engineered DWC protocol details **not yet mapped in code**.
 
 ## Unmapped `ToggleSettings2` (VCP `0xFD`) bits
@@ -22,13 +22,13 @@ This file records only reverse-engineered DWC protocol details **not yet mapped 
 ## Unmapped VCP codes & caps tokens (do not write blindly on live hardware)
 
 - `0x5F` (`HDRAdjustment`), `0x61` (`DisplayPortStream`), `0xFA` (`CustomizedSetting`), `0xF7`, `0xDD`.
-- `0xFC` (`ToggleSettings1`, ROG new-table): bits `0x01`/`0x02`/`0x04`/`0x10` are mapped in `src/protocol/catalog.rs`; unmapped low-byte bit `0x08` = Audio Mute (use standard MCCS `0x8D` instead) and higher bits vary by model.
+- `0xFC` (`ToggleSettings1`, ROG new-table): bits `0x01`/`0x02`/`0x04`/`0x10` are mapped in `src/protocol/catalog.c`; unmapped low-byte bit `0x08` = Audio Mute (use standard MCCS `0x8D` instead) and higher bits vary by model.
 - Safe probing on hardware: `asusdisplay raw 0xNN`, change setting in OSD, read `0xNN` again.
 
 ## Old DisplayWidget layout (ROG XG27UQ)
 
 ROG monitors made for the older "ASUS DisplayWidget" app reuse the private codes with different meanings, and `0xEF` isn't an ASUS vendor ID there.
-The mapped codes are in `old_layout_features` in `src/protocol/catalog.rs`. These are known from DisplayWidget 4.0.0.461 but left unmapped:
+The mapped codes are in `OLD_ROWS` in `src/protocol/catalog.c`. These are known from DisplayWidget 4.0.0.461 but left unmapped:
 
 | Code | Old layout | Current layout |
 |---|---|---|

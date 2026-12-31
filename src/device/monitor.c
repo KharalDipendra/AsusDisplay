@@ -162,14 +162,18 @@ bool monitor_set_mode(Monitor *m, u8 code, u16 value, Err *err) {
     return monitor_set(m, code, value, err);
 }
 
+// The vendor byte and table version never change, so they are asked for once. On the old layout 0xEF is Shadow Boost, which does.
+static bool get_unless_fixed(Monitor *m, u8 code, Vcp *out, Err *err) {
+    if (code != VCP_VERSION || m->version_state != YES || monitor_old_layout(m)) return monitor_get(m, code, out, err);
+    *out = m->version;
+    return true;
+}
 bool monitor_get_cached(Monitor *m, u8 code, ReadCache *cache, Vcp *out, Err *err) {
-    if (!cache) return monitor_get(m, code, out, err);
+    if (!cache) return get_unless_fixed(m, code, out, err);
     if (cache->state[code] == CACHE_EMPTY) {
         Err reason;
         cache->state[code] = CACHE_VALUE;
-        if (code == VCP_VERSION && m->version_state == YES && !monitor_old_layout(m)) {
-            cache->vcp[code] = m->version;
-        } else if (!monitor_get(m, code, &cache->vcp[code], &reason)) {
+        if (!get_unless_fixed(m, code, &cache->vcp[code], &reason)) {
             cache->state[code] = CACHE_ERROR;
             cache->error[code] = cache->arena ? str_dup(cache->arena, reason.msg) : "no answer";
         }

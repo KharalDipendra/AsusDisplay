@@ -1,8 +1,8 @@
 // Two kinds of click-through windows that need no attention: a number on every screen, and a veil that darkens everything
-// behind the active window. They belong to the main thread; its message loop runs them.
+// behind the active window. They live on the window thread, whose message loop runs them.
+#include "desktop_windows.h"
 #include "theme.h"
 #include "worker.h"
-#include <windows.h>
 
 enum { OVERLAY_STYLE = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE };
 enum { TIMER_ID = 1 };
@@ -61,15 +61,19 @@ static LRESULT CALLBACK badge_proc(HWND window, UINT message, WPARAM wp, LPARAM 
     return DefWindowProcW(window, message, wp, lp);
 }
 
-void overlay_identify(const OsDisplay *displays, size_t count) {
+typedef struct { const OsDisplay *displays; size_t count; } Screens;
+
+static void show_badges(void *arg) {
     enum { SHOWN_MS = 2000, WIDTH = 180, HEIGHT = 110, MARGIN = 28, OPACITY = 224 };
-    for (size_t i = 0; i < count; i++) {
-        ScreenRect screen = displays[i].work_area;
+    const Screens *s = arg;
+    for (size_t i = 0; i < s->count; i++) {
+        ScreenRect screen = s->displays[i].work_area;
         ScreenRect at = {screen.x + MARGIN, screen.y + screen.h - MARGIN - HEIGHT, WIDTH, HEIGHT};
         HWND badge = open_overlay(L"AsusDisplayBadge", badge_proc, WS_EX_TOPMOST, at, OPACITY, (void *)(i + 1));
         if (badge) SetTimer(badge, TIMER_ID, SHOWN_MS, NULL);
     }
 }
+void overlay_identify(const OsDisplay *displays, size_t count) { run_on_window_thread(show_badges, &(Screens){displays, count}); }
 
 // ---------------------------------------------------------------- the veil
 
@@ -110,8 +114,9 @@ static bool same_area(const ScreenRect *a, const ScreenRect *b) {
     return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
 }
 
-void overlay_target_mode(const ScreenRect *area) {
+static void show_veil(void *arg) {
     enum { OPACITY = 112 };
+    const ScreenRect *area = arg;
     if (area && veil.window && same_area(area, &veil.area)) return;
     close_veil();
     if (!area) return;
@@ -121,3 +126,5 @@ void overlay_target_mode(const ScreenRect *area) {
     veil.hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, on_foreground, 0, 0, WINEVENT_OUTOFCONTEXT);
     place_veil();
 }
+// The window thread only reads it.
+void overlay_target_mode(const ScreenRect *area) { run_on_window_thread(show_veil, (void *)area); }

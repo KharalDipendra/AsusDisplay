@@ -1,7 +1,8 @@
-target/
-dist/
+/build/
+/dist/
+# Left over from the Rust version when switching branches.
+/target/
 
 # Local only: agent notes and decompiled ASUS app (ASUS copyright, monitor serials).
 CLAUDE.md
 re/
-/build/

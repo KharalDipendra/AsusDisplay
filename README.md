@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="gui/assets/icon.png?v=2" width="128" alt="AsusDisplay app icon">
+  <img src="assets/icon.png?v=2" width="128" alt="AsusDisplay app icon">
 </p>
 
 <h1 align="center">AsusDisplay</h1>
@@ -45,7 +45,7 @@ It's free and open source, lightweight, with no account and no telemetry.
 | | AsusDisplay | ASUS DisplayWidget Center | Twinkle Tray / ddcutil |
 |---|---|---|---|
 | **OS** | Linux & Windows | Windows only | Windows or Linux |
-| **Footprint** | ~9–15 MB download (~22 MB GUI, ~2 MB CLI, Rust / GPUI) | ~600 MB (.NET + PyTorch) | Electron / CLI |
+| **Footprint** | Two small native programs in C (CLI ~0.3 MB), no toolkit or runtime | ~600 MB (.NET + PyTorch) | Electron / CLI |
 | **GameVisual, GamePlus, OLED Care, ProArt** | Yes | Yes | No (standard MCCS only) |
 | **HotKeys, Dial, Light Bar, ZenScreen** | Yes | Yes | No |
 | **AppSync, Schedules, OLED Idle Dim & Target Mode** | Yes | No idle dim / schedule | Schedules / brightness only |
@@ -126,14 +126,14 @@ Once installed, AsusDisplay checks GitHub Releases for updates automatically (ca
 ### Windows
 
 1. Download the Windows installer or portable zip above.
-2. Or build from source with [Rust](https://rustup.rs) (1.88+) and Visual Studio Build Tools (**Desktop
-   development with C++**):
-   ```powershell
+2. Or build from source on Linux or in WSL, with the mingw-w64 compiler (package names of Debian and Ubuntu):
+   ```sh
+   sudo apt install git make gcc-mingw-w64-x86-64
    git clone https://github.com/KharalDipendra/AsusDisplay
    cd AsusDisplay
-   cargo build --release --workspace
-   .\target\release\asusdisplay-gui.exe
+   make OS=windows
    ```
+   This puts `asusdisplay-gui.exe` and `asusdisplay.exe` in `build/windows`.
 
 You can keep DisplayWidget Center installed, just don't run both at the same time.
 
@@ -161,25 +161,27 @@ You can also run the bundled CLI with `./AsusDisplay-1.2.2-x86_64.AppImage --cli
 **Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 
 **NixOS:** run directly with `nix run github:KharalDipendra/AsusDisplay` (enable
-`hardware.i2c.enable = true;` for DDC/CI permissions).
+`hardware.i2c.enable = true;` for DDC/CI permissions, and `fonts.fontDir.enable = true;` so that the
+app finds your fonts).
 
-**Build from source (Arch):**
+**Build from source:** you need git, make and a C compiler, and no other libraries. That is
+`sudo apt install git build-essential` on Debian and Ubuntu, `sudo pacman -S --needed git base-devel` on Arch.
 
 ```sh
-sudo pacman -S --needed rust base-devel vulkan-icd-loader libxkbcommon libxkbcommon-x11 libxcb wayland fontconfig dbus
-
 git clone https://github.com/KharalDipendra/AsusDisplay
 cd AsusDisplay
-cargo build --release --workspace
+make
 ./linux/install.sh
 ```
 
-On other distros, install Rust (1.88+) plus your distro's Vulkan, xkbcommon, xcb, Wayland,
-fontconfig and D-Bus development packages, then run the same steps. `./linux/install.sh` installs
-the binaries, desktop entry, icon, `i2c-dev` config and udev rule (which grants the logged-in user
-access to GPU I2C buses and ASUS USB HID accessories).
+`./linux/install.sh` installs the binaries, desktop entry, icon, `i2c-dev` config and udev rule (which
+grants the logged-in user access to GPU I2C buses and ASUS USB HID accessories). For a package, use
+`make install DESTDIR=...` instead.
 
 AsusDisplay is now in your app menu.
+
+It needs glibc and an installed font, and uses `curl` for updates, firmware checks and factory colour
+reports.
 
 ## FAQ
 
@@ -206,6 +208,11 @@ Click **Rescan** in the title bar. On Windows the app usually finds it again by 
 ### Can I control my monitor from the command line or a keyboard shortcut?
 
 Yes, there's a command-line tool too. See [docs/ADVANCED.md](docs/ADVANCED.md).
+
+### How does it work inside?
+
+It's plain C with no libraries and no UI toolkit. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows you around the
+source.
 
 ## About this project
 

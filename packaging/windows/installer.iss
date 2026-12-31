@@ -1,5 +1,7 @@
+; Build the programs first (make OS=windows). The version is written in src\version.h only, so it has to be passed in:
+;   ISCC /DAppVersion=X.Y.Z packaging\windows\installer.iss
 #ifndef AppVersion
-  #define AppVersion "1.2.2"
+  #error Pass the version with /DAppVersion=
 #endif
 
 [Setup]
@@ -14,7 +16,7 @@ DefaultGroupName=AsusDisplay
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=..\..\LICENSE
-SetupIconFile=..\..\gui\assets\icon.ico
+SetupIconFile=..\..\assets\icon.ico
 UninstallDisplayIcon={app}\asusdisplay-gui.exe
 Compression=lzma2
 SolidCompression=yes
@@ -34,8 +36,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "autostart"; Description: "Start AsusDisplay in the system tray when Windows starts"; GroupDescription: "Additional options:"; Flags: unchecked
 
 [Files]
-Source: "..\..\target\release\asusdisplay-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\target\release\asusdisplay.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\build\windows\asusdisplay-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\build\windows\asusdisplay.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

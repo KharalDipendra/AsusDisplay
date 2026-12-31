@@ -2,7 +2,7 @@
 Type=Application
 Name=AsusDisplay
 GenericName=ASUS Monitor Control
-Comment=Native GPUI desktop & status-bar utility for ASUS monitors
+Comment=Brightness, picture modes, OLED care and profiles for ASUS monitors
 Exec=asusdisplay-gui
 Icon=asusdisplay
 Terminal=false

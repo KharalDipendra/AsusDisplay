@@ -2,11 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rewrite]
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
+permissions:
+  contents: read
 
 jobs:
   hygiene:
@@ -17,76 +17,115 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Enforce version sync, repo hygiene, LF endings, image refs, and commit trailers
+      - name: Check versions, links, images, line endings and the udev rule
+        run: python3 tests/repo_hygiene.py
+
+      - name: Reject AI co-author trailers on pull requests
+        if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          ver=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
-          echo "Workspace version: $ver"
-          grep -q "^version = \"$ver\"" gui/Cargo.toml
-          grep -q "version = \"$ver\"" flake.nix
-          grep -q "^pkgver=$ver" packaging/aur/PKGBUILD
-          grep -q "#define AppVersion \"$ver\"" packaging/windows/installer.iss
-          grep -q "v$ver" README.md
-
-          # Never track local-only CLAUDE.md or decompiled re/
-          test -z "$(git ls-files CLAUDE.md re/)"
-
-          # Verify all tracked docs/images/*.png are referenced
-          for img in docs/images/*.png; do
-            base=$(basename "$img")
-            grep -rq "$base" README.md docs/ || { echo "Orphaned image: $img"; exit 1; }
-          done
-
-          # Verify LF line endings on tracked text source/doc files
-          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' | xargs -r grep -l $'\r'; then
-            echo "CRLF line endings found (violates .gitattributes eol=lf)"; exit 1
+          if git log "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" --format='%B' | grep -iE 'Co-Authored-By:.*(Claude|Anthropic|Copilot|AI)'; then
+            echo "AI co-author trailer rejected"; exit 1
           fi
 
-          # Verify udev rule covers PCI display classes + ASUS USB HID accessories
-          grep -q 'ATTRS{class}=="0x03\*"' linux/60-asusdisplay-i2c.rules
-          grep -q '1ac8' linux/60-asusdisplay-i2c.rules
-          grep -q '1ce0' linux/60-asusdisplay-i2c.rules
-
-          # Reject AI co-author trailers on pull requests
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            if git log "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" --format='%B' | grep -iE 'Co-Authored-By:.*(Claude|Anthropic|Copilot|AI)'; then
-              echo "AI co-author trailer rejected"; exit 1
-            fi
-          fi
-
-  check:
-    name: Test & Clippy (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Linux (${{ matrix.name }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-
+        include:
+          - name: optimised
+            flags: CFLAGS="-O2 -Werror"
+          - name: address and undefined-behaviour checkers
+            flags: DEBUG=1
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
+      - name: Install a font for the drawing tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libvulkan-dev \
-            libxcb1-dev \
-            libfontconfig1-dev \
-            libdbus-1-dev
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: make -j"$(nproc)" all tests ${{ matrix.flags }}
+
+      - name: Test
+        run: make check ${{ matrix.flags }}
+
+  # The oldest system we support, and the one the releases are built on.
+  linux-oldest:
+    name: Linux packages (Ubuntu 22.04)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the compiler, and a font for the drawing tests
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential dpkg-dev fonts-dejavu-core python3
+
+      - name: Build and test
+        run: |
+          make -j"$(nproc)" all tests
+          make check
+
+      - name: Verify glibc compatibility (<= 2.35)
+        run: packaging/linux/check_programs.sh 2.35 build/linux/asusdisplay build/linux/asusdisplay-gui
+
+      - name: Make the tarball and the .deb
+        run: packaging/linux/package.sh "v$(make -s version)" tarball deb
+
+  windows:
+    name: Windows (cross build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mingw-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Build
+        run: make -j"$(nproc)" OS=windows all tests CFLAGS="-O2 -Werror"
+
+      # Only handed to the next job, and gone after a day.
+      - uses: actions/upload-artifact@v4
         with:
-          components: clippy
+          name: windows-tests
+          retention-days: 1
+          path: |
+            build/windows/*.exe
+            build/windows/tests/*.exe
 
-      - uses: Swatinem/rust-cache@v2
+  windows-test:
+    name: Windows (tests)
+    needs: windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Run tests
-        run: cargo test --workspace
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+          path: build/windows
 
-      - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check the command-line tool
+        run: python tests/repo_hygiene.py build/windows/asusdisplay.exe
+
+      - name: Run the tests
+        run: |
+          for test in build/windows/tests/*.exe; do
+            echo "== $test"
+            "$test"
+          done

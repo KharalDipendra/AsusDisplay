@@ -2,41 +2,36 @@
 pkgname=asusdisplay
 pkgver=1.2.2
 pkgrel=1
-pkgdesc="Free ASUS DisplayWidget Center alternative for Linux (CLI and native GPUI app)"
+pkgdesc="Free ASUS DisplayWidget Center alternative for Linux (command-line tool and app)"
 arch=('x86_64')
 url="https://github.com/KharalDipendra/AsusDisplay"
 license=('MIT')
-depends=('vulkan-icd-loader' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'fontconfig')
-makedepends=('cargo')
+depends=('glibc' 'ttf-font')
+optdepends=(
+    'curl: updates, firmware checks and factory colour reports'
+    'colord: tell the desktop about an installed colour profile'
+    'glib2: switch between light and dark on GNOME'
+    'xorg-xrandr: rotate the picture on X11'
+    'xdotool: switch settings per program on X11'
+    'xprintidle: notice on X11 that nobody is there'
+    'xdg-utils: open links'
+    'zenity: file dialogs without a desktop portal'
+)
+checkdepends=('python')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-prepare() {
-    cd "AsusDisplay-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
-    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-}
-
 build() {
     cd "AsusDisplay-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
-    export CARGO_TARGET_DIR=target
-    cargo build --frozen --release --workspace
+    make
 }
 
 check() {
     cd "AsusDisplay-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
-    cargo test --frozen --workspace
+    make check
 }
 
 package() {
     cd "AsusDisplay-$pkgver"
-    install -Dm755 target/release/asusdisplay "$pkgdir/usr/bin/asusdisplay"
-    install -Dm755 target/release/asusdisplay-gui "$pkgdir/usr/bin/asusdisplay-gui"
-    install -Dm644 linux/asusdisplay.desktop "$pkgdir/usr/share/applications/asusdisplay.desktop"
-    install -Dm644 gui/assets/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
-    install -Dm644 linux/i2c-dev.conf "$pkgdir/etc/modules-load.d/i2c-dev.conf"
-    install -Dm644 linux/60-asusdisplay-i2c.rules "$pkgdir/usr/lib/udev/rules.d/60-asusdisplay-i2c.rules"
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    make install DESTDIR="$pkgdir" PREFIX=/usr
 }

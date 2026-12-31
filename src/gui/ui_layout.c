@@ -102,7 +102,8 @@ static void give_widths(Node *n) {
     } else {
         for EACH_CHILD(child, n) {
             bool fills = n->box.axis == DOWN && (stretches(n, child) || child->box.grow) && child->box.width <= 0;
-            int width = fills || child->box.max_width > 0 ? limit(inner, child->box.min_width, child->box.max_width) : child->want;
+            bool column = n->box.axis == DOWN && child->box.center && child->box.max_width > 0;
+            int width = fills || column ? limit(inner, child->box.min_width, child->box.max_width) : child->want;
             child->at.w = child->box.rigid ? width : MIN(width, MAX(inner, 0));
         }
     }

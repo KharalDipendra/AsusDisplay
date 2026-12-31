@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 
 // ---------------------------------------------------------------- UTF-16
 
@@ -159,6 +160,16 @@ const char *env_get(Arena *a, const char *name) {
     n = GetEnvironmentVariableW(w, v, n);
     return n ? utf8_from16(a, v) : NULL;
 }
+// The arguments C hands to main() have lost every character outside the system's code page, so the original line is read again.
+const char *const *program_arguments(Arena *a, int *count, char **unused UNUSED) {
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), count);
+    if (!wide) *count = 0;
+    const char **words = NEW_ARRAY(a, const char *, *count + 1);
+    for (int i = 0; i < *count; i++) words[i] = utf8_from16(a, wide[i]);
+    LocalFree(wide);
+    return words;
+}
+
 char *exe_path(Arena *a) {
     wchar_t p[4096];
     DWORD n = GetModuleFileNameW(NULL, p, COUNT(p));

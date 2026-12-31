@@ -16,7 +16,7 @@ void dialog_stop(void) {
 
 // ---------------------------------------------------------------- file dialogs
 
-typedef struct { Arena *arena; HWND owner; bool save; const char *title, *name, *filter; char *path; } DialogJob;
+typedef struct { Arena *arena; HWND owner; bool save, folder; const char *title, *name, *filter; char *path; } DialogJob;
 
 // "JSON (*.json)" and "*.*".
 static void offer_types(IFileDialog *d, Arena *a, const char *filter) {
@@ -46,12 +46,18 @@ static void dialog_job(void *arg) {
     if (FAILED(CoCreateInstance(j->save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&d))) return;
     DWORD options = 0;
     IFileDialog_GetOptions(d, &options);
-    IFileDialog_SetOptions(d, options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    IFileDialog_SetOptions(d, options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (j->folder ? FOS_PICKFOLDERS : 0));
     if (j->title) IFileDialog_SetTitle(d, utf16(j->arena, j->title));
     if (j->name) IFileDialog_SetFileName(d, utf16(j->arena, j->name));
     if (j->filter) offer_types(d, j->arena, j->filter);
     if (SUCCEEDED(IFileDialog_Show(d, j->owner))) j->path = chosen_path(d, j->arena);  // fails when it was cancelled
     IFileDialog_Release(d);
+}
+
+char *dialog_open_folder(Arena *a, Window *w, const char *title) {
+    DialogJob j = {.arena = a, .owner = w ? w->hwnd : NULL, .folder = true, .title = title};
+    run_on_window_thread(dialog_job, &j);
+    return j.path;
 }
 
 char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter) {

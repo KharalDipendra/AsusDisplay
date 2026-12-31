@@ -61,7 +61,7 @@ static void settings_page(void) {
                      rendering, 3, "grayscale", false);
     ui_dropdown_row("language", "Language", hint("UI display language across navigation and settings."), languages,
                     LANGUAGE_COUNT, "en", false, NULL);
-    ui_switch_row("sync-osd", "Sync Monitor OSD Language", 
+    ui_switch_row("sync-osd", "Sync Monitor OSD Language",
                   hint("Updates the monitor's own OSD menu language when changing app language."), false, false);
     ui_end();
     ui_card("Behavior & Power");
@@ -69,7 +69,7 @@ static void settings_page(void) {
     ui_switch_row("sync", "Sync brightness across monitors",
                   hint("Adjusts all monitors together while keeping each monitor's brightness offset."), false, false);
     static const Option minutes[] = {{"0", "Off"}, {"5", "5m"}, {"10", "10m"}, {"15", "15m"}, {"30", "30m"}};
-    ui_segmented_row("idle", "Idle dimming (OLED)", 
+    ui_segmented_row("idle", "Idle dimming (OLED)",
                      hint("Dims screens when away without triggering display sleep, then restores on input."), minutes, COUNT(minutes), "0", false);
     ui_slider_row("idle-level", "Idle dim target brightness", hint("Enable idle dimming above to adjust target brightness."),
                   10, 50, NULL, true);

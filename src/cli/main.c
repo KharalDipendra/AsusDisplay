@@ -2,23 +2,6 @@
 #include "commands.h"
 #include <math.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-
-// The arguments C hands to main() have lost every character outside the system's code page, so the original line is read again.
-static const char *const *utf8_arguments(Arena *a, int *count, char **unused UNUSED) {
-    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), count);
-    if (!wide) *count = 0;
-    const char **words = NEW_ARRAY(a, const char *, *count + 1);
-    for (int i = 0; i < *count; i++) words[i] = utf8_from16(a, wide[i]);
-    LocalFree(wide);
-    return words;
-}
-#else
-static const char *const *utf8_arguments(Arena *a UNUSED, int *count UNUSED, char **argv) { return (const char *const *)argv; }
-#endif
-
 static bool no_monitors(Arena *a, Err *err) {
 #ifdef _WIN32
     const char *usual = "check the monitor supports DDC/CI and it's enabled in the OSD";
@@ -88,7 +71,7 @@ int main(int argc, char **argv) {
     Args args;
     Err err;
     int exit_code = 0;
-    const char *const *words = utf8_arguments(&arena, &argc, argv);
+    const char *const *words = program_arguments(&arena, &argc, argv);
     if (args_parse(&arena, words, (size_t)argc, &args, &exit_code) && !run(&arena, &args, &err)) {
         err_fmt("error: %s\n", err.msg);
         exit_code = 1;

@@ -1,6 +1,6 @@
 # Advanced
 
-Run `asusdisplay --help`, `asusdisplay <subcommand> --help`, or `asusdisplay features` for the live CLI reference. Unmapped reverse-engineered VCP codes are in [PROTOCOL.md](PROTOCOL.md).
+Run `asusdisplay --help`, `asusdisplay <subcommand> --help`, or `asusdisplay features` for the live CLI reference. Unmapped reverse-engineered VCP codes are in [PROTOCOL.md](PROTOCOL.md), and a tour of the source in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Desktop integration snippets
 
@@ -30,7 +30,8 @@ Waybar custom module:
 - **Linux + NVIDIA proprietary driver:** add `options nvidia NVreg_RegistryDwords=RMUseSwI2c=0x01;RMI2cSpeed=100` to `/etc/modprobe.d/nvidia-i2c.conf` and reboot.
 - **Linux permission denied:** install `linux/60-asusdisplay-i2c.rules` (automatic in `.deb` and `./linux/install.sh`; AppImage: `./AsusDisplay-*.AppImage --setup-udev`).
 - **Linux `EBUSY`:** close other DDC tools or unload `ddcci` (`sudo modprobe -r ddcci`).
-- **Linux window / GPU errors:** install Vulkan drivers (`mesa-vulkan-drivers` or NVIDIA). Fallbacks: `WAYLAND_DISPLAY= asusdisplay-gui` (X11), `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json` (hybrid GPU), `ZED_ALLOW_EMULATED_GPU=1` (VM).
+- **Linux window doesn't open:** the app needs no graphics driver, but it does need a font: install one such as DejaVu Sans if it says "no font found on this system". It uses Wayland where it can; `WAYLAND_DISPLAY= asusdisplay-gui` makes it use X11.
+- **Linux updates, firmware checks or factory reports fail:** install `curl`.
 - **Intermittent read failures:** try `--sleep-mult 2`.
 
 ## Reporting a new monitor

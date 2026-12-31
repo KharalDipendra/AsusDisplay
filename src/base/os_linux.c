@@ -126,6 +126,7 @@ StrList list_dir(Arena *a, const char *path) {
     return l;
 }
 const char *env_get(Arena *a, const char *name) { const char *v = getenv(name); return str_empty(v) ? NULL : str_dup(a, v); }
+const char *const *program_arguments(Arena *a UNUSED, int *count UNUSED, char **argv) { return (const char *const *)argv; }
 char *exe_path(Arena *a) {
     char p[4096];
     ssize_t n = readlink("/proc/self/exe", p, sizeof p);

@@ -16,6 +16,8 @@ static int whole_number(const char *text) {
 }
 static float scale_of_dpi(double dpi) { return dpi >= 48 && dpi <= 960 ? (float)(dpi / 96) : 1; }
 
+static bool has_stripes(const char *order) { return *order && !str_eq(order, "none") && !str_eq(order, "unknown"); }  // "rgb", "vbgr"
+
 // Lines of "Name:	value" in a property of the root window.
 static void read_resources(DesktopSettings *s) {
     Arena a = {0};
@@ -27,6 +29,7 @@ static void read_resources(DesktopSettings *s) {
         const char *name = str_dupn(&a, lines.at[i], (size_t)(colon - lines.at[i])), *value = str_trim(&a, colon + 1);
         double dpi;
         if (str_eq(name, "Xft.dpi") && parse_double(value, &dpi)) s->scale = scale_of_dpi(dpi);
+        if (str_eq(name, "Xft.rgba")) s->subpixel = has_stripes(value);
         if (str_eq(name, "Xcursor.size")) s->cursor_size = whole_number(value);
         if (str_eq(name, "Xcursor.theme")) copy_text(s->cursor_theme, sizeof s->cursor_theme, value);
     }
@@ -40,6 +43,7 @@ static void use_number(DesktopSettings *s, const char *name, i32 value) {
 }
 static void use_text(DesktopSettings *s, const char *name, const char *value) {
     if (str_eq(name, "Gtk/CursorThemeName") && *value) copy_text(s->cursor_theme, sizeof s->cursor_theme, value);
+    if (str_eq(name, "Xft/RGBA")) s->subpixel = has_stripes(value);
     if (str_eq(name, "Net/ThemeName")) s->dark = str_endsi(value, "dark");
 }
 
