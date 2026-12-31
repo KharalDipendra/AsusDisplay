@@ -513,14 +513,15 @@ static void test_firmware_download(Arena *a) {
 static bool is_about(double a, double b) { return fabs(a - b) < 1e-9; }
 
 static void test_gamut(void) {
-    CHECK(is_about(gamut_coverage(SRGB_PRIMARIES, 3, SRGB_PRIMARIES, 3), 1.0));
-    Point reversed[] = {SRGB_PRIMARIES[2], SRGB_PRIMARIES[1], SRGB_PRIMARIES[0]};
-    CHECK(is_about(gamut_coverage(SRGB_PRIMARIES, 3, reversed, 3), 1.0));
-    const Point square[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}}, moved[] = {{0.5, 0.5}, {1.5, 0.5}, {1.5, 1.5}, {0.5, 1.5}};
+    CHECK(is_about(gamut_coverage(SRGB_PRIMARIES, SRGB_PRIMARIES), 1.0));
+    const Point reversed[] = {SRGB_PRIMARIES[2], SRGB_PRIMARIES[1], SRGB_PRIMARIES[0]};
+    CHECK(is_about(gamut_coverage(SRGB_PRIMARIES, reversed), 1.0));
+    const Point corner[] = {{0, 0}, {1, 0}, {0, 1}}, moved[] = {{0.5, 0}, {1.5, 0}, {0.5, 1}}, star[] = {{0.6, 0.6}, {-0.1, 0.3}, {0.3, -0.1}};
     const Point far_away[] = {{5, 5}, {6, 5}, {6, 6}}, line[] = {{0, 0}, {1, 1}, {2, 2}}, broken[] = {{NAN, 0.3}, {0.3, INFINITY}, {0.1, 0.1}};
-    CHECK(is_about(gamut_coverage(square, 4, moved, 4), 0.25) && is_about(polygon_area(square, 4), 1.0));
-    CHECK(gamut_coverage(square, 4, far_away, 3) == 0 && gamut_coverage(line, 3, square, 4) == 0 && gamut_coverage(square, 4, broken, 3) == 0);
-    CHECK(polygon_area(broken, 3) == 0 && polygon_area(square, 2) == 0);
+    CHECK(is_about(gamut_coverage(corner, moved), 0.25) && is_about(polygon_area(corner, 3), 0.5));
+    CHECK(is_about(gamut_coverage(corner, star), 0.4 * (1 - 1 / 25.0 - 2 / 28.0)));  // each corner is cut off by another side
+    CHECK(gamut_coverage(corner, far_away) == 0 && gamut_coverage(line, corner) == 0 && gamut_coverage(corner, broken) == 0);
+    CHECK(polygon_area(broken, 3) == 0 && polygon_area(corner, 2) == 0);
     Point none = xyz_to_xy(0, 0, 0);
     CHECK(none.x == 0 && none.y == 0);
 }

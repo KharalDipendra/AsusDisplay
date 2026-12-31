@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -85,13 +86,32 @@ static bool write_file(const char *path, const void *data, size_t len, int flags
 }
 bool write_bytes(const char *path, const void *data, size_t len, Err *err) { return write_file(path, data, len, O_TRUNC, 0644, err); }
 bool write_text(const char *path, const char *text, Err *err) { return write_bytes(path, text, strlen(text), err); }
-bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err) {
+static bool replace_file(const char *path, const void *data, size_t len, mode_t mode, Err *err) {
     char temp[4096];
     if (snprintf(temp, sizeof temp, "%s.%d.tmp", path, (int)getpid()) >= (int)sizeof temp) return fail(err, "path too long");
     unlink(temp);
-    if (!write_file(temp, data, len, O_EXCL, private_file ? 0600 : 0644, err)) { unlink(temp); return false; }
+    if (!write_file(temp, data, len, O_EXCL, mode, err)) { unlink(temp); return false; }
     if (rename(temp, path)) { errno_fail(err); unlink(temp); return false; }
     return true;
+}
+bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err) {
+    return replace_file(path, data, len, private_file ? 0600 : 0644, err);
+}
+static bool folder_is_writable(char *path) {
+    char *name = strrchr(path, '/') + 1, first = *name;
+    *name = 0;
+    bool ok = access(path, W_OK) == 0;
+    *name = first;
+    return ok;
+}
+bool save_text(const char *path, const char *text, Err *err) {
+    char real[PATH_MAX];  // a link stays a link, and the file behind it is replaced
+    struct stat st;
+    // A new file has nothing to lose. These are written in place: a device, somebody else's file, one with several names, and
+    // one whose name leaves no room for that of the temporary file.
+    if (!realpath(path, real) || stat(real, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink > 1
+        || access(real, W_OK) || !folder_is_writable(real) || strlen(path_name(real)) > NAME_MAX - 16) return write_text(path, text, err);
+    return replace_file(real, text, strlen(text), st.st_mode & 0777, err);
 }
 bool path_exists(const char *path) { return access(path, F_OK) == 0; }
 bool path_is_dir(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
@@ -269,11 +289,11 @@ void cond_signal(Cond *c) { pthread_cond_signal(c); }
 void cond_wait(Cond *c, Mutex *m, u32 timeout_ms) {
     if (!timeout_ms) { pthread_cond_wait(c, m); return; }
     struct timespec t;
-    clock_gettime(CLOCK_REALTIME, &t);
+    clock_gettime(CLOCK_MONOTONIC, &t);  // setting the computer's clock must not change how long this waits
     u64 ns = (u64)t.tv_nsec + (u64)(timeout_ms % 1000) * 1000000;
     t.tv_sec += timeout_ms / 1000 + (time_t)(ns / 1000000000);
     t.tv_nsec = (long)(ns % 1000000000);
-    pthread_cond_timedwait(c, m, &t);
+    pthread_cond_clockwait(c, m, CLOCK_MONOTONIC, &t);
 }
 
 typedef struct { void (*fn)(void *); void *arg; } ThreadStart;

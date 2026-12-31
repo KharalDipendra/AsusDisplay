@@ -333,10 +333,13 @@ void x_window_settings_changed(void) {
     x_window_set_cursor(w, w->cursor);
     float before = w->scale, now = desktop.settings.scale;
     if (before == now) return;
-    int width = (int)((float)w->width / before * now + 0.5f), height = (int)((float)w->height / before * now + 0.5f);
+    // From the size asked for last, since the app may not have taken it yet.
+    int width = (int)((float)w->asked_width / before * now + 0.5f), height = (int)((float)w->asked_height / before * now + 0.5f);
     w->scale = now;
     set_size_hints();
-    if (w->maximized) width = w->width, height = w->height;
+    if (w->maximized) width = w->asked_width, height = w->asked_height;
     else x11_call(x, X_CONFIGURE_WINDOW, 0, w->id, WIDTH_AND_HEIGHT, (u32)width, (u32)height);
+    w->asked_width = width;                                           // a window manager that refuses tells us the old size again
+    w->asked_height = height;
     push_event((Event){.kind = EV_RESIZE, .w = width, .h = height, .scale = now});
 }

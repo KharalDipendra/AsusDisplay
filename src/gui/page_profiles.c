@@ -96,12 +96,13 @@ static void profiles_card(App *a) {
 
 typedef enum { LINE_LEFT_ALONE, LINE_SWITCHED, LINE_REMOVED } LineAction;
 
-static LineAction line(const char *label, const char *about, bool on, bool disabled) {
+// Both lists are on one page, so `list` keeps the buttons of their first lines apart, and so on.
+static LineAction line(const char *list, const char *label, const char *about, bool on, bool disabled) {
     LineAction action = LINE_LEFT_ALONE;
     ui_row(label, hint(about));
     ui_hbox(10);
-    if (ui_switch("on", on, disabled)) action = LINE_SWITCHED;
-    if (ui_button("remove", "Remove", BUTTON_DANGER, disabled)) action = LINE_REMOVED;
+    if (ui_switch(ui_fmt("%s-line-on", list), on, disabled)) action = LINE_SWITCHED;
+    if (ui_button(ui_fmt("%s-line-remove", list), "Remove", BUTTON_DANGER, disabled)) action = LINE_REMOVED;
     ui_end();
     ui_end();
     return action;
@@ -166,7 +167,7 @@ static void schedule_card(App *a) {
     for (size_t i = 0; i < s->count; i++) {
         const ScheduleEntry *e = &s->entries[i];
         ui_push_index((int)i);
-        LineAction here = line(ui_fmt("%02u:%02u", e->hour, e->minute), schedule_entry_text(e), e->enabled, off);
+        LineAction here = line("schedule", ui_fmt("%02u:%02u", e->hour, e->minute), schedule_entry_text(e), e->enabled, off);
         ui_pop_index();
         if (here) action = here, which = i;
     }
@@ -225,7 +226,7 @@ static void rule_lines(App *a, const FeatureState *mode, bool off) {
         const char *target = r->profile ? ui_fmt("Profile %s", r->profile) : mode_text(mode, r->mode);
         const char *monitor = r->monitor ? ui_fmt(" [%s]", r->monitor) : "";
         ui_push_index((int)i);
-        LineAction here = line(r->name, ui_fmt("%s%s → %s", r->process, monitor, target), r->enabled, off);
+        LineAction here = line("appsync", r->name, ui_fmt("%s%s → %s", r->process, monitor, target), r->enabled, off);
         ui_pop_index();
         if (here) action = here, which = i;
     }

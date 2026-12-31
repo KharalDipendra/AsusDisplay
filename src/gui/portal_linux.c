@@ -17,6 +17,7 @@ void portal_start(void) {
     DBus *bus = session_bus();
     scheme = SCHEME_ANY;
     dbus_watch(bus, "type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'");
+    dbus_watch(bus, "type='signal',interface='org.freedesktop.portal.Request',member='Response'");
     dbus_watch_owner(bus, PORTAL);
     // Not waited for: the first question may have to start the portal, which can take a second.
     dbus_begin_call(bus, PORTAL, PORTAL_PATH, SETTINGS_INTERFACE, "Read", "ss");
@@ -86,7 +87,6 @@ static bool ask_portal(Arena *a, const Window *w, DialogOptions o) {
     if (!bus) return false;
     const char *token = str_fmt(a, "asusdisplay%u", ++number), *sender = str_replace(a, bus->name + 1, ".", "_");
     snprintf(dialog.request, sizeof dialog.request, "%s/request/%s/%s", PORTAL_PATH, sender, token);
-    dbus_watch(bus, str_fmt(a, "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='%s'", dialog.request));
     dbus_begin_call(bus, PORTAL, PORTAL_PATH, "org.freedesktop.portal.FileChooser", o.save ? "SaveFile" : "OpenFile", "ssa{sv}");
     put_text(&bus->out, w && w->id ? str_fmt(a, "x11:%x", w->id) : "");
     put_text(&bus->out, o.title);
@@ -104,10 +104,7 @@ static bool ask_portal(Arena *a, const Window *w, DialogOptions o) {
     if (dbus_call(bus, PORTAL_START_MS, &answer, NULL)) {
         BusReader r = dbus_body(&answer);
         const char *handle = read_text_value(&r);                     // older portals choose the path themselves
-        if (r.ok && !str_eq(handle, dialog.request)) {
-            copy_text(dialog.request, sizeof dialog.request, handle);
-            dbus_watch(bus, str_fmt(a, "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='%s'", handle));
-        }
+        if (r.ok) copy_text(dialog.request, sizeof dialog.request, handle);
         return true;
     }
     return dialog.open = false;

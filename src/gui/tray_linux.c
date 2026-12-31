@@ -14,8 +14,7 @@ static struct {
     Arena arena;                                                      // owns everything below
     bool shown;
     Icon icons[2];
-    const char *title, *text;                                         // the tooltip's first line and the rest
-    const char *tooltip;
+    TrayText text;
     TrayItem *items;
     size_t count;
     u32 revision;
@@ -72,11 +71,12 @@ static void menu_event(BusReader *r) {
 }
 
 static void get_group_properties(DBus *bus, const DBusMessage *m, BusReader *r) {
+    enum { MOST = 4096 };                                             // of any use; a wrong question must not make a huge answer
     BusReader numbers = read_array(r);
     dbus_begin_reply(bus, m, "a(ia{sv})");
     BusArray list = put_array(&bus->out, 8);
     bool any = false;
-    while (read_item(&numbers)) {
+    for (int left = MOST; left && read_item(&numbers); left--) {
         u32 number = read_u32(&numbers);
         any = true;
         if (number > tray.count) continue;
@@ -151,7 +151,7 @@ static const char *const MENU_PROPERTIES[] = {"Version", "TextDirection", "Statu
 
 // Writes the value as a variant. False for a name we do not know.
 static bool put_item_property(BusWriter *w, const char *name) {
-    const char *text = str_eq(name, "Category") ? "ApplicationStatus" : str_eq(name, "Id") ? desktop.app_id : str_eq(name, "Title") ? tray.title
+    const char *text = str_eq(name, "Category") ? "ApplicationStatus" : str_eq(name, "Id") ? desktop.app_id : str_eq(name, "Title") ? tray.text.title
                      : str_eq(name, "Status") ? "Active" : str_ends(name, "Name") || str_eq(name, "IconThemePath") ? "" : NULL;
     if (text) {
         put_variant_text(w, "s", text);
@@ -170,8 +170,8 @@ static bool put_item_property(BusWriter *w, const char *name) {
         put_struct(w);
         put_text(w, "video-display");
         put_no_icons(w);
-        put_text(w, tray.title);
-        put_text(w, tray.text);
+        put_text(w, tray.text.heading);
+        put_text(w, tray.text.text);
     } else {
         return false;
     }
@@ -329,16 +329,17 @@ static bool same_items(const TrayItem *a, const TrayItem *b, size_t count) {
     return true;
 }
 
-static void remember(const u32 *argb, int size, const char *tooltip, const TrayItem *items, size_t count) {
+static bool same_text(TrayText a, TrayText b) {
+    return str_eq(a.title, b.title) && str_eq(a.heading, b.heading) && str_eq(a.text, b.text);
+}
+
+static void remember(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count) {
     Arena a = {0};
     size_t pixels = (size_t)size * (size_t)size;
     tray.icons[0] = (Icon){NEW_ARRAY(&a, u32, pixels), size};
     memcpy(tray.icons[0].pixels, argb, pixels * 4);
     tray.icons[1] = size >= 32 ? (Icon){halve(&a, argb, size), size / 2} : (Icon){0};
-    size_t title = strcspn(tooltip, "\n");
-    tray.tooltip = str_dup(&a, tooltip);
-    tray.title = str_dupn(&a, tooltip, title);
-    tray.text = tray.tooltip + title + (tooltip[title] == '\n');
+    tray.text = (TrayText){str_dup(&a, text.title), str_dup(&a, text.heading), str_dup(&a, text.text)};
     tray.items = NEW_ARRAY(&a, TrayItem, count);
     tray.count = count;
     for (size_t i = 0; i < count; i++) {
@@ -349,15 +350,15 @@ static void remember(const u32 *argb, int size, const char *tooltip, const TrayI
     tray.arena = a;
 }
 
-bool tray_show(const u32 *argb, int size, const char *tooltip, const TrayItem *items, size_t count) {
+bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count) {
     DBus *bus = session_bus();
     if (!bus) return false;
     bool first = !tray.shown;
     bool new_icon = first || size != tray.icons[0].size || memcmp(argb, tray.icons[0].pixels, (size_t)size * (size_t)size * 4);
-    bool new_text = first || !str_eq(tooltip, tray.tooltip);
+    bool new_text = first || !same_text(text, tray.text);
     bool new_menu = first || count != tray.count || !same_items(items, tray.items, count);
     if (!new_icon && !new_text && !new_menu) return true;
-    remember(argb, size, tooltip, items, count);
+    remember(argb, size, text, items, count);
     tray.shown = true;
     if (new_menu) tray.revision++;
     if (first) {

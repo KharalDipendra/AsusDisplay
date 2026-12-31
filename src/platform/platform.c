@@ -57,7 +57,7 @@ bool write_json(const char *path, const Json *value, Err *err) {
     size_t len = strlen(parent);
     if (len > 1) parent[len - 1] = 0;
     bool ok = (!*parent || make_dirs(parent, err))
-        && (write_text(path, json_text(&t, value, true), err) || fail_context(err, "%s", path));
+        && (save_text(path, json_text(&t, value, true), err) || fail_context(err, "%s", path));
     arena_release(&t);
     return ok;
 }

@@ -69,6 +69,6 @@ void clipboard_set(const char *text) { desktop.wayland ? wl_clipboard_set(text) 
 // let it see the keyboard while an X11 program is in front.
 bool hotkey_register(int id, u8 mods, int key, Err *err) {
     if (desktop.wayland && desktop.x.dead && !x_start(err)) return false;
-    return x_shortcut_register(id, mods, key, err);
+    return x_shortcut_register(id, mods & ~SHORTCUT_REPEATS, key, err);
 }
 void hotkey_unregister(int id) { x_shortcut_unregister(id); }

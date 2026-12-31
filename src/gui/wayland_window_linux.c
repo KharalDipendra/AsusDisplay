@@ -13,7 +13,7 @@ static struct {
     int next_width, next_height;                                      // of the configuration that is being announced
     bool next_maximized, next_suspended;
     int drawn_width, drawn_height;                                    // what the picture is for
-    u32 configured, to_confirm;                                       // numbers of the last configuration, and of the one the picture is for
+    u32 configured, to_confirm, confirmed;                            // numbers of the last configuration, of the picture's, and of the last we answered
     int fraction, whole;                                              // the scale: in 120ths, or as a whole number; 0 when not said
     float scale;
     u32 *pixels;                                                      // the app draws here
@@ -62,10 +62,11 @@ static void copy_picture(Buffer *b, Rect r) {
 
 static void confirm_size(void) {
     if (!win.to_confirm) return;
-    wl_call(win.xdg_surface, XDG_SURFACE_ACK_CONFIGURE, win.to_confirm);
+    if (win.to_confirm != win.confirmed) wl_call(win.xdg_surface, XDG_SURFACE_ACK_CONFIGURE, win.to_confirm);
+    win.confirmed = win.to_confirm;                                   // a new scale alone brings no new number, and twice is an error
     wl_call(win.xdg_surface, XDG_SURFACE_SET_GEOMETRY, 0, 0, (u32)win.drawn_width, (u32)win.drawn_height);
     if (win.viewport) wl_call(win.viewport, VIEWPORT_SET_DESTINATION, (u32)win.drawn_width, (u32)win.drawn_height);
-    else wl_call(win.surface, SURFACE_SET_BUFFER_SCALE, (u32)win.scale);
+    else wl_call(win.surface, SURFACE_SET_BUFFER_SCALE, (u32)the_window.scale);  // the picture's, which may lag behind win.scale
     win.to_confirm = 0;
 }
 
@@ -127,6 +128,7 @@ static void announce_size(void) {
 }
 
 static void find_scale(void) {
+    if (the_window.open && !win.surface) return;                      // hidden: the picture stays as it is, showing brings the real scale
     int whole = win.whole;
     for (size_t i = 0; i < wl.output_count && !win.whole; i++) if (wl.outputs[i].shows_window) whole = MAX(whole, wl.outputs[i].scale);
     for (size_t i = 0; i < wl.output_count && !whole; i++) whole = wl.outputs[i].scale;  // not on any yet: a guess
@@ -194,7 +196,8 @@ static void destroy_surface(void) {
         win.buffers[i] = (Buffer){0};
     }
     for (size_t i = 0; i < wl.output_count; i++) wl.outputs[i].shows_window = false;
-    win.configured = win.to_confirm = win.frame = 0;
+    wl_input_left_window();
+    win.configured = win.to_confirm = win.confirmed = win.frame = 0;
     win.fraction = win.whole = 0;
 }
 
@@ -210,7 +213,10 @@ bool wl_window_open(Window *w, bool shown, Err *err) {
     win.height = win.normal_height = w->want_height;
     if (shown) {
         create_surface(w);
-        if (!wait_for_configuration()) return fail(err, "The Wayland compositor does not show the window");
+        if (!wait_for_configuration()) {
+            wl_window_close();
+            return fail(err, "The Wayland compositor does not show the window");
+        }
         w->visible = true;
         push_event((Event){.kind = EV_STATE});
     }

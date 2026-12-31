@@ -129,11 +129,11 @@ static bool open_family(const Family *family) {
 }
 
 // Last resort on an unusual system: any upright font with the letters of the alphabet.
-static bool open_any_family(void) {
+static bool open_any_family(bool monospace) {
     for (size_t i = 0; i < paths.len; i++) {
         Face face;
         if (!open_face(&face, paths.at[i], 0)) continue;
-        bool usable = !face.font.italic && !face.font.monospace && font_glyph(&face.font, 'A') && font_glyph(&face.font, 'z') &&
+        bool usable = !face.font.italic && (monospace || !face.font.monospace) && font_glyph(&face.font, 'A') && font_glyph(&face.font, 'z') &&
                       font_glyph(&face.font, '0');
         close_face(&face);
         if (usable && open_face(&faces[0], paths.at[i], 0) && open_face(&faces[1], paths.at[i], 0) &&
@@ -148,7 +148,7 @@ bool text_start(Err *err) {
     font_files(&paths_arena, &paths);
     bool found = false;
     for (size_t i = 0; i < COUNT(FAMILIES) && !found; i++) found = open_family(&FAMILIES[i]);
-    if (!found && !open_any_family()) return fail(err, "no font found on this system");
+    if (!found && !open_any_family(false) && !open_any_family(true)) return fail(err, "no font found on this system");
     face_count = WEIGHT_COUNT;
     return true;
 }
@@ -299,7 +299,7 @@ const TextLine *text_shape(const char *s, Weight weight, float pixel_size) {
     TextLine **slot = find_slot(now, key);
     if (*slot) return *slot;
     const TextLine *before = *find_slot(&tables[!current], key);
-    size_t room = before ? (size_t)before->count : utf8_len(s);
+    size_t room = before ? (size_t)before->count : bytes;  // bad UTF-8 makes a character of each byte
     TextLine *t = NEW(&now->arena, TextLine);
     Glyph *glyphs = NEW_ARRAY(&now->arena, Glyph, room);
     if (before) {

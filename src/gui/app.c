@@ -68,6 +68,7 @@ static void on_monitors(App *a, WorkerEvent *e) {
     const MonitorInfo *infos = e->data;
     AppMonitor *list = NEW_ARRAY(&e->arena, AppMonitor, e->count);
     size_t active = a->active;
+    bool still_there = false;
     for (size_t i = 0; i < e->count; i++) {
         const MonitorInfo *info = &infos[i];
         list[i] = (AppMonitor){
@@ -77,12 +78,15 @@ static void on_monitors(App *a, WorkerEvent *e) {
         size_t before = find_monitor(a->monitors, a->monitor_count, info->id);
         if (before == a->monitor_count) continue;
         move_report(&list[i], &a->monitors[before]);
-        if (before == a->active) active = i;
+        if (before != a->active) continue;
+        active = i;
+        still_there = true;
     }
     for (size_t i = 0; i < a->monitor_count; i++) release_monitor(&a->monitors[i]);
     a->monitors = list;
     a->monitor_count = e->count;
     a->active = active < e->count ? active : 0;
+    if (!still_there) a->confirm.visible = false;  // the question was about a monitor that is gone
     a->scanning = false;
     a->idle_dimmed = false;
     copy_text(a->discovery_hint, sizeof a->discovery_hint, e->text ? e->text : "");
@@ -428,6 +432,10 @@ void app_window_shown(App *a, bool visible) {
     a->window_visible = visible;
     a->show_window = false;
     a->dirty |= visible;
+    if (!visible) {                                         // it opens again on the first page, without an old question
+        a->confirm.visible = false;
+        a->page = PAGE_PICTURE;
+    }
     if (visible && !a->installed_app_count) app_send(a, CMD_INSTALLED_APPS);  // takes a while, and only the window needs it
 }
 

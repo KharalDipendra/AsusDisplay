@@ -61,14 +61,15 @@ HICON icon_from_picture(const u32 *argb, int width, int height, int size) {
 
 static NOTIFYICONDATAW icon_data(UINT flags) {
     return (NOTIFYICONDATAW){.cbSize = sizeof(NOTIFYICONDATAW), .hWnd = desktop.helper, .uID = ICON_ID, .uFlags = flags, .uCallbackMessage = WM_TRAY,
-                             .hIcon = tray.icon ? tray.icon : LoadIconW(NULL, IDI_APPLICATION), .uVersion = NOTIFYICON_VERSION_4};
+                             .hIcon = tray.icon ? tray.icon : LoadIconW(desktop.program, MAKEINTRESOURCEW(1)), .uVersion = NOTIFYICON_VERSION_4};
 }
 
 static bool put_icon(void) {
     NOTIFYICONDATAW data = icon_data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
     wcscpy(data.szTip, tray.tooltip);
     if (tray.added && Shell_NotifyIconW(NIM_MODIFY, &data)) return true;
-    tray.added = Shell_NotifyIconW(NIM_ADD, &data);
+    // A busy taskbar can add the icon and still answer too late, which counts as a failure. Then it has one to change.
+    tray.added = Shell_NotifyIconW(NIM_ADD, &data) || Shell_NotifyIconW(NIM_MODIFY, &data);
     if (tray.added) Shell_NotifyIconW(NIM_SETVERSION, &data);
     return tray.added;
 }
@@ -78,7 +79,7 @@ static void remove_icon(void) {
     tray.added = false;
 }
 
-typedef struct { const u32 *argb; int size; const char *tooltip; const TrayItem *items; size_t count; bool shown; } ShowJob;
+typedef struct { const u32 *argb; int size; const char *text; const TrayItem *items; size_t count; bool shown; } ShowJob;
 
 static wchar_t *menu_label(const char *text) {                        // "&" would underline the next letter, "&&" shows one
     Buf b = {.arena = &tray.arena};
@@ -100,13 +101,13 @@ static void show_job(void *arg) {
     }
     HICON old = tray.icon;
     tray.icon = icon_from_picture(j->argb, j->size, j->size, GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()));
-    lstrcpynW(tray.tooltip, utf16(&tray.arena, j->tooltip ? j->tooltip : ""), COUNT(tray.tooltip));
+    lstrcpynW(tray.tooltip, utf16(&tray.arena, j->text), COUNT(tray.tooltip));
     tray.wanted = true;
     j->shown = put_icon();
     if (old) DestroyIcon(old);
 }
-bool tray_show(const u32 *argb, int size, const char *tooltip, const TrayItem *items, size_t count) {
-    ShowJob j = {argb, size, tooltip, items, count, false};
+bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count) {
+    ShowJob j = {argb, size, text.text, items, count, false};
     run_on_window_thread(show_job, &j);
     return j.shown;
 }

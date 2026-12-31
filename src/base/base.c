@@ -295,11 +295,27 @@ bool parse_bool(const char *s, bool *out) {
     return false;
 }
 
+double read_double(const char *s, char **end) {
+    static const double TENS[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+    const char *c = s + (*s == '-');
+    u64 digits = 0;
+    size_t count = 0, decimals = 0;
+    for (; is_digit((u8)*c) && count < COUNT(TENS); c++, count++) digits = digits * 10 + (u64)(*c - '0');
+    if (count && c[0] == '.' && is_digit((u8)c[1])) {
+        for (c++; is_digit((u8)*c) && count < COUNT(TENS); c++, count++, decimals++) digits = digits * 10 + (u64)(*c - '0');
+    }
+    bool goes_on = is_digit((u8)*c) || *c == '.' || (to_lower(*c) >= 'a' && to_lower(*c) <= 'z');  // an exponent, "0x10", ...
+    if (!count || count == COUNT(TENS) || goes_on) return strtod(s, end);
+    // A double holds 15 digits and these powers of ten exactly, so the division is the only step that rounds.
+    double value = (double)digits / TENS[decimals];
+    *end = (char *)c;
+    return *s == '-' ? -value : value;
+}
 bool parse_double(const char *s, double *out) {
     // The program never calls setlocale, so strtod always uses a decimal point.
     if (!*s || is_space((u8)*s)) return false;
     char *end;
-    double v = strtod(s, &end);
+    double v = read_double(s, &end);
     if (*end) return false;
     *out = v;
     return true;

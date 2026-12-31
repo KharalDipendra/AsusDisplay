@@ -122,6 +122,15 @@ static bool device_known(u16 device) {
     return false;
 }
 
+static struct { bool known; int x, y; } pointer;                      // where the app was told that it is
+
+// Each turn of a wheel comes as a movement too, mostly by nothing.
+static void pointer_at(Event e) {
+    if (pointer.known && pointer.x == e.x && pointer.y == e.y) return;
+    pointer = (typeof(pointer)){true, e.x, e.y};
+    push_event(e);
+}
+
 static void smooth_event(const u8 *p, size_t len) {
     enum { FIXED = 80, EMULATED = 1 << 16, REASON_DEVICE_CHANGED = 2 };
     int type = get16(p + 8);
@@ -139,7 +148,7 @@ static void smooth_event(const u8 *p, size_t len) {
         if (!counted) button(type == XI_BUTTON_PRESS, (int)get32(p + 16), e, (i32)get32(p + 32) >> 16, (i32)get32(p + 36) >> 16, get32(p + 12));
         return;
     }
-    push_event(e);
+    pointer_at(e);
     e.kind = EV_WHEEL;
     const u8 *bits = p + FIXED + buttons, *value = bits + mask, *end = p + len;
     for (int i = 0; i < (int)mask * 8; i++) {
@@ -155,6 +164,7 @@ void x_input_start(u32 window) {
     enum { ALL_MASTER_DEVICES = 1, EVENTS = 1 << XI_DEVICE_CHANGED | 1 << XI_BUTTON_PRESS | 1 << XI_BUTTON_RELEASE | 1 << XI_MOTION };
     X11 *x = &desktop.x;
     x_input_forget_keys();
+    pointer.known = false;
     u8 major = desktop.xinput.major;
     const u8 *r = major ? x11_reply(x, x11_call(x, major, XI_QUERY_VERSION, x11_pair(2, 1)), NULL) : NULL;
     if (!r || get16(r + 8) != 2) return;                              // the plain events are selected anyway
@@ -170,6 +180,7 @@ bool x_input_event(const u8 *p, size_t len) {
     case X_BUTTON_PRESS: case X_BUTTON_RELEASE: case X_MOTION: mouse_event(p); return true;
     case X_ENTER:                                                     // it may have scrolled elsewhere in the meantime
         for (size_t i = 0; i < axis_count; i++) axes[i].known = false;
+        pointer.known = false;
         return true;
     case X_LEAVE:
         if (p[1] != 2 && p[30] == 0) push_event((Event){.kind = EV_MOUSE_LEAVE});  // not into a child, nor because of a grab

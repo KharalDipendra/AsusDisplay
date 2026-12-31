@@ -181,7 +181,10 @@ bool wl_next(WlEvent *e) {
         u32 head[2] = {0};
         if (have >= sizeof head) memcpy(head, c.in + c.in_start, sizeof head);
         size_t size = head[1] >> 16;
-        if (have >= sizeof head && (size < sizeof head || size % 4)) hang_up();
+        if (have >= sizeof head && (size < sizeof head || size % 4)) {
+            hang_up();
+            return false;
+        }
         if (have < sizeof head || have < size) {
             if (!receive()) return false;
             continue;

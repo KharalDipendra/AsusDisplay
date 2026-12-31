@@ -1,4 +1,5 @@
 #include "json.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +55,8 @@ static const char *unicode_escape(Parser *p, const char *s, Buf *out) {
 
 static char *parse_string(Parser *p) {
     const char *s = ++p->p;
-    size_t plain = strcspn(s, "\"\\\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f");
+    size_t plain = 0;
+    while ((u8)s[plain] >= 0x20 && s[plain] != '"' && s[plain] != '\\') plain++;
     if (s[plain] == '"') { p->p = s + plain + 1; return str_dupn(p->arena, s, plain); }  // the usual case: no escapes
     Buf b = {.arena = p->arena};
     for (;; s++) {
@@ -68,6 +70,14 @@ static char *parse_string(Parser *p) {
         if (*s != 'u') return wrong_or_eof(p, s, "invalid escape", IN_STRING);
         if (!(s = unicode_escape(p, s + 1, &b))) return NULL;
     }
+}
+
+static Json *parse_text(Parser *p) {
+    char *s = parse_string(p);
+    if (!s) return NULL;
+    Json *j = node(p->arena, JSON_STRING);
+    j->s = s;
+    return j;
 }
 
 static const char *skip_digits(const char *s) { while (is_digit((u8)*s)) s++; return s; }
@@ -92,10 +102,11 @@ static Json *parse_num(Parser *p) {
         real = true;
     }
     p->p = c;
-    char *text = str_dupn(p->arena, s, (size_t)(c - s));
-    i64 i;
-    if (!real && parse_number(text, &i)) return json_new_int(p->arena, i);
-    double d = strtod(text, NULL);
+    errno = 0;
+    i64 i = real ? 0 : strtoll(s, NULL, 10);
+    if (!real && !errno) return json_new_int(p->arena, i);
+    char *end;
+    double d = read_double(s, &end);
     return isfinite(d) ? json_new_double(p->arena, d) : wrong(p, c - 1, "number out of range");
 }
 
@@ -161,7 +172,7 @@ static Json *parse_value(Parser *p, int depth) {
     switch (c) {
     case '{': return parse_object(p, depth + 1);
     case '[': return parse_array(p, depth + 1);
-    case '"': { char *s = parse_string(p); return s ? json_new_str(p->arena, s) : NULL; }
+    case '"': return parse_text(p);
     case 't': return parse_word(p, "true") ? json_new_bool(p->arena, true) : NULL;
     case 'f': return parse_word(p, "false") ? json_new_bool(p->arena, false) : NULL;
     case 'n': return parse_word(p, "null") ? json_null(p->arena) : NULL;

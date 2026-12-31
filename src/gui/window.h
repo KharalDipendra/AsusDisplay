@@ -24,7 +24,7 @@ typedef enum {
     EV_FOCUS, EV_BLUR,
     EV_STATE,           // maximized, minimized or shown changed: see window_state()
     EV_THEME,           // the system switched between light and dark
-    EV_HOTKEY,          // id from hotkey_register(); repeat while the key is held down (Linux only)
+    EV_HOTKEY,          // id from hotkey_register(); comes again while held down: always on Linux, on Windows with SHORTCUT_REPEATS
     EV_TRAY_CLICK,      // left click on the tray icon
     EV_TRAY_MENU,       // id: item chosen in the tray menu
     EV_TRAY_SCROLL,     // the wheel over the tray icon: dy is 1 or -1 (Linux only)
@@ -41,6 +41,7 @@ typedef enum {
     KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12,
 } KeyCode;
 enum { MOD_CTRL = 1, MOD_ALT = 2, MOD_SHIFT = 4, MOD_SUPER = 8 };
+enum { SHORTCUT_REPEATS = 16 };                                // with the MOD_ values: the shortcut comes again while it is held down
 enum { MOUSE_LEFT = 1, MOUSE_MIDDLE, MOUSE_RIGHT, MOUSE_BACK, MOUSE_FORWARD };
 
 typedef struct {
@@ -94,14 +95,15 @@ void window_present(Window *w, const Rect *changed, size_t count);  // count 0 m
 char *clipboard_get(Arena *a);                               // NULL when it holds no text
 void clipboard_set(const char *text);
 
-bool hotkey_register(int id, u8 mods, int key, Err *err);    // system-wide
+bool hotkey_register(int id, u8 mods, int key, Err *err);    // system-wide; mods may have SHORTCUT_REPEATS
 void hotkey_unregister(int id);
 
 // A menu is a flat list: an item followed by deeper ones is a submenu. `mark` says how an item that can be checked looks.
 typedef enum { MARK_NONE, MARK_CHECK, MARK_RADIO } TrayMark;
 typedef struct { int id; const char *label; bool checked, separator, disabled; u8 depth, mark; } TrayItem;
 // The first line of the tooltip is its title, which screen readers also read out.
-bool tray_show(const u32 *argb, int size, const char *tooltip, const TrayItem *items, size_t count);  // call again to change it
+typedef struct { const char *title, *heading, *text; } TrayText;  // the icon's name; the tooltip's first line and the rest (Windows: only the rest)
+bool tray_show(const u32 *argb, int size, TrayText text, const TrayItem *items, size_t count);  // call again to change it
 void tray_hide(void);
 bool notify(const char *title, const char *text);            // desktop notification
 

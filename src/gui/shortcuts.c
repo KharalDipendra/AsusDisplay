@@ -40,7 +40,7 @@ static void take_menu_keys(bool on) {
     menu_keys_on = on;
     for (size_t i = 0; i < COUNT(MENU_KEYS); i++) {
         int id = FIRST_MENU_ID + (int)i;
-        if (on) hotkey_register(id, MOD_CTRL, MENU_KEYS[i].key, NULL);
+        if (on) hotkey_register(id, MOD_CTRL | SHORTCUT_REPEATS, MENU_KEYS[i].key, NULL);
         else hotkey_unregister(id);
     }
 }

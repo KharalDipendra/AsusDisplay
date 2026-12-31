@@ -187,7 +187,18 @@ static void dialog_page(void) {
     ui_end();
 }
 
-static void menu_page(void) { settings_page(); }
+// The dropdown is the first thing on the page: there a press at one place finds it with the fonts of every system.
+static void menu_page(void) {
+    window_begin("settings", false);
+    ui_page("menu", "Menu");
+    ui_card("Language");
+    Option languages[LANGUAGE_COUNT];
+    for (int i = 0; i < LANGUAGE_COUNT; i++) languages[i] = (Option){language_id((Language)i), language_label((Language)i)};
+    ui_dropdown_row("language", "Language", NO_HINT, languages, LANGUAGE_COUNT, "en", false, NULL);
+    ui_end();
+    ui_end();
+    window_end();
+}
 
 static const struct { const char *name; void (*draw)(void); bool menu; } pages[] = {
     {"settings", settings_page, false}, {"rows", rows_page, false}, {"fields", fields_page, false}, {"dialog", dialog_page, false},
@@ -247,7 +258,7 @@ int main(int argc, char **argv) {
             ui_repaint();
             size_t painted = draw_until_idle(pages[i].draw);
             if (pages[i].menu) {
-                press(900, 358);
+                press(900, 178);
                 painted = draw_until_idle(pages[i].draw);
             }
             failures += !painted;

@@ -1,7 +1,8 @@
 # Simulated monitors
 
 Run the real programs without hardware. On Linux `i2c.c` is a library for `LD_PRELOAD` that answers for `/dev/i2c-N`, `/dev/hidrawN` and the
-parts of `/sys/class` the programs look at. It speaks real DDC/CI packets, so everything above the kernel is tested as shipped.
+parts of `/sys/class` the programs look at. It speaks real DDC/CI packets, so everything above the kernel is tested as shipped. On Windows
+`dxva2.c` takes the place of the system's `dxva2.dll`; its first lines say how to build and use it.
 
 ```sh
 cc -std=gnu11 -O2 -Wall -Wextra -shared -fPIC tests/fake/i2c.c -o /tmp/fake.so

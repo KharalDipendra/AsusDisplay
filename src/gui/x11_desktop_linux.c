@@ -72,7 +72,7 @@ static void settings_changed(void) {
     DesktopSettings before = desktop.settings;
     bool was_dark = desktop_prefers_dark();
     desktop.settings = x_settings_read();
-    if (desktop_prefers_dark() != was_dark) push_event((Event){.kind = EV_THEME});
+    if (desktop_prefers_dark() != was_dark || desktop.settings.subpixel != before.subpixel) push_event((Event){.kind = EV_THEME});
     bool same = before.scale == desktop.settings.scale && before.cursor_size == desktop.settings.cursor_size &&
                 str_eq(before.cursor_theme, desktop.settings.cursor_theme);
     if (!same) x_window_settings_changed();
@@ -169,6 +169,7 @@ static bool connect_to_server(Err *err) {
 }
 
 bool x_start(Err *err) {
+    x_stop();                                                         // under Wayland the X server may have ended and come back
     if (connect_to_server(err)) return true;
     x_stop();
     return false;

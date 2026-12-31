@@ -40,11 +40,9 @@ static void navigation(App *a) {
     const AppMonitor *m = app_monitor(a);
     Page chosen = a->page;
     ui_sidebar();
-    if (m) {
-        ui_sidebar_heading("Active Monitor", m->model);
-        navigation_items(a, true, &chosen);
-        ui_sidebar_line();
-    }
+    ui_sidebar_heading("Active Monitor", m ? m->model : NULL);
+    navigation_items(a, true, &chosen);
+    ui_sidebar_line();
     ui_sidebar_heading("App", NULL);
     navigation_items(a, false, &chosen);
     ui_end();

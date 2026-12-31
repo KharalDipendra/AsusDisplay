@@ -95,6 +95,10 @@ static StrList common_args(Arena *a, const HttpRequest *r) {
     StrList args = {.arena = a};
     const char *const fixed[] = {"curl", "-sS", "-L", "-A", HTTP_USER_AGENT, "--max-time", str_fmt(a, "%u", r->timeout_s)};
     for (size_t i = 0; i < COUNT(fixed); i++) list_push(&args, fixed[i]);
+    if (str_starts(r->text, "https://")) {  // a server must not send us on to an address anybody on the way can change
+        list_push(&args, "--proto-redir");
+        list_push(&args, "=https");
+    }
     return args;
 }
 static void push_address(StrList *args, const HttpRequest *r) {

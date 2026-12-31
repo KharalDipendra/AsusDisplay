@@ -30,9 +30,9 @@ static double signed_area(const Point *p, size_t n) {  // positive when the corn
 }
 double polygon_area(const Point *p, size_t n) { return n >= 3 && all_finite(p, n) ? finite_or_zero(fabs(signed_area(p, n))) : 0.0; }
 
-static void copy_counter_clockwise(Point *out, const Point *p, size_t n) {
-    bool reverse = signed_area(p, n) < 0;
-    for (size_t i = 0; i < n; i++) out[i] = p[reverse ? n - 1 - i : i];
+static void copy_counter_clockwise(Point out[3], const Point p[3]) {
+    bool reverse = signed_area(p, 3) < 0;
+    for (size_t i = 0; i < 3; i++) out[i] = p[reverse ? 2 - i : i];
 }
 
 // Where the line from `s` to `e` crosses the line through `a` and `b`; `e` when they are parallel.
@@ -63,26 +63,20 @@ static size_t clip_edge(Point a, Point b, const Point *in, size_t n, Point *out)
 }
 
 // How much of the standard gamut the sample covers: area of the overlap divided by the area of the standard.
-double gamut_coverage(const Point *standard, size_t standard_count, const Point *sample, size_t sample_count) {
-    if (standard_count < 3 || !all_finite(standard, standard_count) || sample_count < 3 || !all_finite(sample, sample_count)) {
-        return 0.0;
-    }
-    double standard_area = fabs(signed_area(standard, standard_count));
+double gamut_coverage(const Point standard[3], const Point sample[3]) {
+    if (!all_finite(standard, 3) || !all_finite(sample, 3)) return 0.0;
+    double standard_area = fabs(signed_area(standard, 3));
     if (!isfinite(standard_area) || standard_area <= DBL_EPSILON) return 0.0;
 
-    Arena t = {0};
-    Point *clip = NEW_ARRAY(&t, Point, standard_count), *shape = NEW_ARRAY(&t, Point, sample_count);
-    copy_counter_clockwise(clip, standard, standard_count);
-    copy_counter_clockwise(shape, sample, sample_count);
-    size_t n = sample_count;
-    for (size_t i = 0; i < standard_count && n; i++) {
-        Point *clipped = NEW_ARRAY(&t, Point, n * 2);
-        n = clip_edge(clip[i], clip[i + 1 == standard_count ? 0 : i + 1], shape, n, clipped);
-        shape = clipped;
+    Point clip[3], room[4][3 << 3], *shape = room[3];  // each of the three steps can at most double the number of corners
+    copy_counter_clockwise(clip, standard);
+    copy_counter_clockwise(shape, sample);
+    size_t n = 3;
+    for (size_t i = 0; i < 3 && n; i++) {
+        n = clip_edge(clip[i], clip[(i + 1) % 3], shape, n, room[i]);
+        shape = room[i];
     }
-    double ratio = n >= 3 ? finite_or_zero(fabs(signed_area(shape, n)) / standard_area) : 0.0;
-    arena_release(&t);
-    return ratio;
+    return n >= 3 ? finite_or_zero(fabs(signed_area(shape, n)) / standard_area) : 0.0;
 }
 
 // ---------------------------------------------------------------- reading the server's answer
@@ -99,10 +93,16 @@ static const char *const NUMBER_KEYS[NUMBER_COUNT] = {
 };
 typedef struct { const char *text[TEXT_COUNT]; double number[NUMBER_COUNT]; } ServerRecord;
 
-// A decimal number with white space around it. False for "nan", "inf", hexadecimal and anything too large.
-static bool parse_decimal(Arena *a, const char *s, double *out) {
-    s = str_trim(a, s);
-    return s[strspn(s, "0123456789+-.eE")] == 0 && parse_double(s, out) && isfinite(*out);
+// A decimal number with white space around it, up to `end` or the end of the text. False for "nan", "inf", hexadecimal and
+// anything too large.
+static bool parse_decimal(const char *s, char end, double *out) {
+    while (is_space((u8)*s)) s++;
+    char *rest;
+    *out = read_double(s, &rest);
+    for (const char *c = s; c < rest; c++) if (*c > '9' && *c != 'e' && *c != 'E') return false;
+    if (rest == s || !isfinite(*out)) return false;
+    while (is_space((u8)*rest)) rest++;
+    return !*rest || *rest == end;
 }
 
 static char *number_text(Arena *a, double d) {  // the fewest decimals that still mean the same number
@@ -120,16 +120,16 @@ static bool read_text_value(Arena *a, const Json *j, const char **out) {
     *out = j->kind == JSON_STRING ? j->s : j->kind == JSON_DOUBLE ? number_text(a, j->d) : json_text(a, j, false);
     return true;
 }
-static bool read_number_value(Arena *a, const Json *j, double *out) {
+static bool read_number_value(const Json *j, double *out) {
     *out = json_double(j, 0.0);
-    if (json_is(j, JSON_STRING) && !parse_decimal(a, j->s, out)) *out = 0.0;
+    if (json_is(j, JSON_STRING) && !parse_decimal(j->s, 0, out)) *out = 0.0;
     return !j || j->kind == JSON_NULL || j->kind == JSON_INT || j->kind == JSON_DOUBLE || j->kind == JSON_STRING;
 }
 
 static bool read_record(Arena *a, const Json *j, ServerRecord *out) {
     bool ok = json_is(j, JSON_OBJECT);
     for (size_t i = 0; i < TEXT_COUNT; i++) ok &= read_text_value(a, json_get(j, TEXT_KEYS[i]), &out->text[i]);
-    for (size_t i = 0; i < NUMBER_COUNT; i++) ok &= read_number_value(a, json_get(j, NUMBER_KEYS[i]), &out->number[i]);
+    for (size_t i = 0; i < NUMBER_COUNT; i++) ok &= read_number_value(json_get(j, NUMBER_KEYS[i]), &out->number[i]);
     return ok;
 }
 
@@ -152,12 +152,11 @@ static bool read_answer(Arena *a, const char *json, ServerRecord *out, Err *err)
 
 // "0.4,0.8,x,1.2": the values that are numbers and not negative.
 static double *read_list(Arena *a, const char *text, size_t *count) {
-    StrList parts = str_split(a, text, ',');
-    double *values = NEW_ARRAY(a, double, parts.len);
+    double *values = NEW_ARRAY(a, double, strlen(text) / 2 + 1), v;  // each needs a digit and a comma at least
     *count = 0;
-    for (size_t i = 0; i < parts.len; i++) {
-        double v;
-        if (parse_decimal(a, parts.at[i], &v) && v >= 0) values[(*count)++] = v;
+    for (const char *part = text; part; part = strchr(part, ',')) {
+        if (*part == ',') part++;
+        if (parse_decimal(part, ',', &v) && v >= 0) values[(*count)++] = v;
     }
     return values;
 }
@@ -174,7 +173,7 @@ bool color_report_parse(Arena *a, const char *json, ColorReport *out, Err *err) 
         .primaries = {xyz_to_xy(n[RED_X], n[RED_Y], n[RED_Z]), xyz_to_xy(n[GREEN_X], n[GREEN_Y], n[GREEN_Z]),
                       xyz_to_xy(n[BLUE_X], n[BLUE_Y], n[BLUE_Z])},
     };
-    double coverage = gamut_coverage(SRGB_PRIMARIES, 3, r.primaries, 3);
+    double coverage = gamut_coverage(SRGB_PRIMARIES, r.primaries);
     r.srgb_coverage = CLAMP(coverage * 100.0, 0.0, 100.0);
     r.gamut_pass = coverage > 0.99;
 

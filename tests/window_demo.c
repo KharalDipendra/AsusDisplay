@@ -74,7 +74,7 @@ static void show_tray(int chosen) {
         {.id = 2, .label = "Light & sound", .checked = true, .mark = MARK_CHECK},
         {.id = 3, .label = "Quit"},
     };
-    printf("tray: %s\n", tray_show(make_icon(), ICON, "Window demo\nSecond line", items, COUNT(items)) ? "shown" : "not available");
+    printf("tray: %s\n", tray_show(make_icon(), ICON, (TrayText){"Window demo", "Window demo", "Second line"}, items, COUNT(items)) ? "shown" : "not available");
 }
 
 static void print_event(const Event *e) {

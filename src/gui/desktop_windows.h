@@ -20,6 +20,8 @@ extern Desktop desktop;
 // desktop_windows.c
 void push_event(Event e);                                             // from the window thread
 void run_on_window_thread(void (*run)(void *), void *arg);            // returns when it has run
+void run_with_com(void (*run)(void *), void *arg);                    // the same, for the shell's dialogs and links: COM refuses to
+                                                                      // call other programs while a thread answers a sent message
 bool main_thread_waits(void);                                         // whether that is what the window thread is doing now
 void wait_for_main_thread(HANDLE done, DWORD timeout_ms);             // still answers run_on_window_thread() meanwhile
 

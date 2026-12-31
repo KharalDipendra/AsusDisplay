@@ -168,9 +168,11 @@ static void limit_size(MINMAXINFO *limits) {
 }
 
 void window_follow_theme(void) {                                      // the thin line around the window
-    enum { USE_IMMERSIVE_DARK_MODE = 20 };
+    enum { USE_IMMERSIVE_DARK_MODE = 20, SAME_BEFORE_WINDOWS_10_2004 = 19 };
     BOOL dark = desktop_prefers_dark();
-    if (the_window.hwnd) DwmSetWindowAttribute(the_window.hwnd, USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
+    HWND hwnd = the_window.hwnd;
+    if (hwnd && FAILED(DwmSetWindowAttribute(hwnd, USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark)))
+        DwmSetWindowAttribute(hwnd, SAME_BEFORE_WINDOWS_10_2004, &dark, sizeof dark);
 }
 
 // ---------------------------------------------------------------- size and state

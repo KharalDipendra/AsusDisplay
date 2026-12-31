@@ -56,6 +56,15 @@ static int print(const char *text) {
     return out_flush() ? 0 : 1;
 }
 
+static void show_failure(const char *text) {
+    err_fmt("asusdisplay-gui: %s\n", text);
+#ifdef _WIN32
+    Arena t = {0};
+    MessageBoxW(NULL, utf16(&t, text), L"AsusDisplay", MB_ICONERROR);  // nobody sees what a program with windows prints
+    arena_release(&t);
+#endif
+}
+
 // ---------------------------------------------------------------- the window
 
 static bool show_window(void) {
@@ -68,7 +77,8 @@ static bool show_window(void) {
     }
     window = window_open(&options, &err);
     if (!window) {
-        err_fmt("asusdisplay-gui: failed to open window: %s\n", err.msg);
+        fail_context(&err, "failed to open window");
+        show_failure(err.msg);
         return false;
     }
     Arena t = {0};
@@ -131,7 +141,7 @@ static void handle(const Event *e) {
         if (window) close_window(); else show_window();
         break;
     case EV_QUIT: app.quit = true; break;                   // the session ends: no time for questions
-    case EV_THEME: ui_refresh(); break;
+    case EV_THEME: app.dirty = true; break;                 // the smoothing of text may have changed too
     default: if (window) ui_event(e);
     }
 }
@@ -183,10 +193,13 @@ int main(int argc, char **argv) {
     if (has_option(arguments, "-h") || has_option(arguments, "--help")) return print(HELP);
     if (has_option(arguments, "-V") || has_option(arguments, "--version")) return print("asusdisplay-gui " ASUSDISPLAY_VERSION "\n");
     AppOptions options = read_options(arguments);
+#ifdef _WIN32
+    AllowSetForegroundWindow(ASFW_ANY);                     // a new program may come to the front, and here lets the first one do so
+#endif
     if (daemon_activate_existing(options.monitor, options.page, !options.hidden)) return 0;
 
     if (!desktop_start("asusdisplay", &err) || !ui_start(&err)) {
-        err_fmt("asusdisplay-gui: %s\n", err.msg);
+        show_failure(err.msg);
         return 1;
     }
     app_start(&app, &options);

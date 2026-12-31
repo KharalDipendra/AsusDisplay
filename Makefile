@@ -16,7 +16,8 @@ BUILD      := build/$(OS)$(if $(DEBUG),-debug)
 WARN     := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wstrict-prototypes -Wmissing-prototypes -Wvla
 CFLAGS   ?= $(if $(DEBUG),-O0 -g -fsanitize=address$(COMMA)undefined -fno-omit-frame-pointer,-O2)
 COMMA    := ,
-ALL_CFLAGS = -std=gnu11 $(CFLAGS) $(WARN) -Isrc -ffunction-sections -fdata-sections -MMD -MP
+# Without -ffp-contract=off the last digits of a result would depend on the processor it was built for.
+ALL_CFLAGS = -std=gnu11 -ffp-contract=off $(CFLAGS) $(WARN) -Isrc -ffunction-sections -fdata-sections -MMD -MP
 
 # main.c is kept out of the archive below so that tests can link everything else.
 MODULES := base protocol transport device automation platform update

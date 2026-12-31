@@ -1088,6 +1088,18 @@ static void test_confirmation(App *a) {
     CHECK(!a->confirm.visible);
     WAIT(a, writes_to(d, 0xD6, NULL) == 1);
     app_stop(a);
+
+    struct Ddc *second = plug(1, "b", "XG27ACDMS", "(vcp(10 D6(01 04 05) EF))", VALUES, COUNT(VALUES));
+    start_app(a, 2);
+    app_set(a, "power", "off");
+    app_select_monitor(a, 0);
+    CHECK(a->confirm.visible);
+    app_select_monitor(a, 1);                         // a second start or a shortcut may do this while the question is open
+    CHECK(!a->confirm.visible);
+    app_confirm(a);
+    WAIT(a, nothing_pending(a));
+    app_stop(a);
+    CHECK(writes_to(d, 0xD6, NULL) == 1 && writes_to(second, 0xD6, NULL) == 0);
 }
 
 static const Profile *profile_named(const App *a, const char *name) { return find_profile(a, name); }
@@ -1268,14 +1280,14 @@ static void test_shortcuts(App *a) {
     WAIT(a, value_of(d, 0x10) > 50);
     WAIT(a, shown(a, 0, "brightness")->current == value_of(d, 0x10) && app_changed_count(a, 0) == 0);
 
-    CHECK(id_of_key(MOD_CTRL, KEY_DOWN) < 0);         // these are taken only while the monitor's menu is open
+    CHECK(id_of_key(MOD_CTRL | SHORTCUT_REPEATS, KEY_DOWN) < 0);  // these are taken only while the monitor's menu is open
     app_hotkey(a, id_of_key(MOD_CTRL | MOD_ALT, 'O'));
-    CHECK(id_of_key(MOD_CTRL, KEY_DOWN) >= 0);
+    CHECK(id_of_key(MOD_CTRL | SHORTCUT_REPEATS, KEY_DOWN) >= 0);
     WAIT(a, value_of(d, 0xEB) == 1);
-    app_hotkey(a, id_of_key(MOD_CTRL, KEY_DOWN));
+    app_hotkey(a, id_of_key(MOD_CTRL | SHORTCUT_REPEATS, KEY_DOWN));
     WAIT(a, value_of(d, 0xEB) == 3);
     app_hotkey(a, id_of_key(MOD_CTRL | MOD_ALT, 'O'));
-    CHECK(id_of_key(MOD_CTRL, KEY_DOWN) < 0);
+    CHECK(id_of_key(MOD_CTRL | SHORTCUT_REPEATS, KEY_DOWN) < 0);
     app_hotkey(a, 12345);
 
     app_hotkeys_reset(a);

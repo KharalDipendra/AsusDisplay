@@ -48,9 +48,12 @@ int count_clicks(int button, int x, int y, u32 time) {
 static void take_wake_up(void) {
     u64 count;
     if (read(wake_fd, &count, sizeof count) != sizeof count) return;
-    if (!asked_to_quit) woken = true;
-    else push_event((Event){.kind = EV_QUIT});
+    if (!asked_to_quit) {
+        woken = true;
+        return;                                                       // a signal from here on wakes us once more
+    }
     asked_to_quit = 0;
+    push_event((Event){.kind = EV_QUIT});
 }
 
 static bool handle_displays(void) {

@@ -59,7 +59,9 @@ static void add_marked(TrayMark mark, bool checked, const char *label, MenuComma
 static void add_choices(const App *a, const char *label, const char *key) {
     const Choice *choices[128];
     const FeatureState *f = app_feature(a, key);
-    size_t count = f && !feature_locked(f) ? feature_choices(f, choices) : 0, now = 0;
+    size_t offered = f ? feature_choices(f, choices) : 0, count = 0, now = 0;
+    bool is_hdr = str_eq(key, "hdr");                       // monitors refuse to switch HDR off
+    for (size_t i = 0; i < offered; i++) if (!is_hdr || choices[i]->raw) choices[count++] = choices[i];
     if (!count) return;
     for (size_t i = 0; i < count; i++) if (str_eq(choices[i]->name, f->selected)) now = i;
     add_submenu(label);
@@ -73,10 +75,13 @@ static const char *monitor_title(const AppMonitor *m, const char *oled) {
     return *m->connector ? str_fmt(&menu.arena, "%s (%s)", name, m->connector) : name;
 }
 
+// A locked setting reports a value that says nothing.
+static bool is_known(const FeatureState *f) { return f && !feature_locked(f); }
+
 static const char *header(const App *a, const FeatureState *brightness) {
     const AppMonitor *m = monitor_of(a);
     if (!m) return "AsusDisplay — No monitor detected";
-    const char *percent = brightness ? str_fmt(&menu.arena, "%d%%", to_percent(brightness->current, brightness->max)) : "--";
+    const char *percent = is_known(brightness) ? str_fmt(&menu.arena, "%d%%", to_percent(brightness->current, brightness->max)) : "--";
     return str_fmt(&menu.arena, "%s — Brightness: %s", monitor_title(m, " OLED"), percent);
 }
 
@@ -91,7 +96,7 @@ static void add_monitors(const App *a) {
 }
 
 static void add_brightness(const FeatureState *f) {
-    int now = f ? to_percent(f->current, f->max) : -1;
+    int now = is_known(f) ? to_percent(f->current, f->max) : -1;
     u16 max = f ? f->max : 100;
     add_submenu("Brightness");
     for (int percent = 100; percent >= 0; percent -= 20) {
@@ -144,17 +149,21 @@ static void build_menu(const App *a) {
     add(0, "Quit AsusDisplay", (MenuCommand){DO_QUIT, 0, NULL, NULL});
 }
 
-// "ASUS PG32UCDM", then a line with the rest.
-static const char *tooltip(const App *a) {
+static TrayText tray_text(const App *a) {
     Arena *t = &menu.arena;
     const AppMonitor *m = monitor_of(a);
-    if (!m) return a->window_visible ? "AsusDisplay\nWindow open" : "AsusDisplay\nRunning in the background";
+    if (!m) return (TrayText){"AsusDisplay", "AsusDisplay", a->window_visible ? "AsusDisplay (Window Open)" : "AsusDisplay (Background)"};
     const FeatureState *brightness = app_feature(a, "brightness"), *contrast = app_feature(a, "contrast"), *mode = app_feature(a, "mode");
     const Choice *chosen = mode && mode->selected ? feature_choice_named(mode, mode->selected) : NULL;
-    const char *text = str_fmt(t, "ASUS %s\n%s", m->model, monitor_title(m, " [OLED]"));
-    if (brightness) text = str_fmt(t, "%s | Brightness: %d%%", text, to_percent(brightness->current, brightness->max));
-    if (contrast) text = str_fmt(t, "%s | Contrast: %u%%", text, contrast->current);
-    return chosen ? str_fmt(t, "%s | Mode: %s", text, chosen->label) : text;
+    const char *heading = str_fmt(t, "ASUS %s", m->model), *title = heading, *text = monitor_title(m, " [OLED]");
+    if (is_known(brightness)) {
+        int percent = to_percent(brightness->current, brightness->max);
+        title = str_fmt(t, "%s — %d%%", heading, percent);
+        text = str_fmt(t, "%s | Brightness: %d%%", text, percent);
+    }
+    if (is_known(contrast)) text = str_fmt(t, "%s | Contrast: %u%%", text, contrast->current);
+    if (chosen) text = str_fmt(t, "%s | Mode: %s", text, chosen->label);
+    return (TrayText){title, heading, text};
 }
 
 // ---------------------------------------------------------------- showing it
@@ -164,13 +173,13 @@ static u64 hash_text(u64 h, const char *text) {
     return (h ^ 0xFF) * 0x100000001B3;                      // so that "ab" "c" is not "a" "bc"
 }
 
-static u64 hash_menu(const char *tip) {
-    u64 h = hash_text(0xCBF29CE484222325, tip);
+static u64 hash_menu(TrayText text) {
+    u64 h = hash_text(hash_text(0xCBF29CE484222325, text.title), text.text);
     for (size_t i = 0; i < menu.count; i++) {
         const TrayItem *item = &menu.items[i];
         const MenuCommand *c = &menu.commands[i];
         h = hash_text(h, item->label);
-        h = (h ^ (u64)(item->checked | item->depth << 1 | c->number << 8)) * 0x100000001B3;
+        h = (h ^ ((u64)c->number << 8 | (u64)item->depth << 1 | item->checked)) * 0x100000001B3;
         if (c->text) h = hash_text(h, c->text);
     }
     return h;
@@ -178,11 +187,11 @@ static u64 hash_menu(const char *tip) {
 
 void tray_update(const App *a) {
     build_menu(a);
-    const char *tip = tooltip(a);
-    u64 h = hash_menu(tip);
+    TrayText text = tray_text(a);
+    u64 h = hash_menu(text);
     if (h == menu.shown) return;
     if (!menu.icon) menu.icon = app_icon(&menu.icon_arena, ICON_SIZE);
-    if (tray_show(menu.icon, ICON_SIZE, tip, menu.items, menu.count)) menu.shown = h;
+    if (tray_show(menu.icon, ICON_SIZE, text, menu.items, menu.count)) menu.shown = h;
 }
 
 void tray_release(void) {

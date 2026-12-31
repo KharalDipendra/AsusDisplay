@@ -230,6 +230,7 @@ void raster_svg_path(Raster *r, const char *data, float scale, float dx, float d
         if (to_upper(*s.p) >= 'A' && to_upper(*s.p) <= 'Z') command = *s.p++;
         else if (command == 'M') command = 'L';             // more points after a move are lines
         else if (command == 'm') command = 'l';
+        else if (to_upper(command) == 'Z') return;          // takes no numbers
         if (!svg_command(&pen, &s, command)) return;
     }
 }

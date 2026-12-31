@@ -226,10 +226,10 @@ void events_push(WorkerEvent e) {
     if (open) {
         GROW(&events.arena, events.at, events.count, events.cap, WorkerEvent);
         events.at[events.count++] = e;
+        desktop_wake();  // before unlocking: once events_close() is through, the desktop may be gone
     }
     mutex_unlock(&events.lock);
-    if (open) desktop_wake();
-    else arena_release(&e.arena);
+    if (!open) arena_release(&e.arena);
 }
 
 bool events_pop(WorkerEvent *out) {

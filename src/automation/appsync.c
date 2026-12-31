@@ -69,33 +69,41 @@ bool appsync_save(const AppSync *c, Err *err) {
 
 // ---------------------------------------------------------------- matching
 
-// A program name without white space around it. `stem` is the length without ".exe", so "cs2" matches "cs2.exe".
-// `letters` has one bit for every character in use. A name can only contain another one whose bits it has, and that test
-// settles nearly every pair without comparing any text.
-typedef struct { const char *text; size_t len, stem; u64 letters; } ProgramName;
+// Every name gets a number with one bit for each letter or sign in it. A name can only contain another one whose bits it
+// has, and that test settles nearly every pair without comparing any text. Both cases of a letter have the same bit.
+#define BIT(c) (1ull << (((c) & 31) | (~(c) >> 1 & 32)))
+#define BITS_4(c) BIT(c), BIT((c) + 1), BIT((c) + 2), BIT((c) + 3)
+#define BITS_16(c) BITS_4(c), BITS_4((c) + 4), BITS_4((c) + 8), BITS_4((c) + 12)
+#define BITS_64(c) BITS_16(c), BITS_16((c) + 16), BITS_16((c) + 32), BITS_16((c) + 48)
+static const u64 LETTER_BITS[256] = {BITS_64(0), BITS_64(64), BITS_64(128), BITS_64(192)};
 
-static inline u64 letter_bit(u8 c) { return 1ull << ((c & 31) | (~c >> 1 & 32)); }  // the same for both cases of a letter
+static u64 letters_in(const char *s) {
+    u64 letters = 0;
+#pragma GCC unroll 4
+    for (; *s; s++) letters |= LETTER_BITS[(u8)*s];
+    return letters;
+}
 
 static bool equal_letters(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++) if (to_lower((u8)a[i]) != to_lower((u8)b[i])) return false;
     return true;
 }
 
+// A program name without white space around it. `stem` is the length without ".exe", so "cs2" matches "cs2.exe".
+typedef struct { const char *text; size_t len, stem; } ProgramName;
+
 static ProgramName program_name(const char *s) {
     while (is_space((u8)*s)) s++;
-    u64 letters = 0;
     size_t len = strlen(s);
-    for (size_t i = 0; i < len; i++) letters |= letter_bit((u8)s[i]);
     while (len && is_space((u8)s[len - 1])) len--;
     bool has_ending = len >= 4 && equal_letters(s + len - 4, ".exe", 4);
-    return (ProgramName){s, len, has_ending ? len - 4 : len, letters};
+    return (ProgramName){s, len, has_ending ? len - 4 : len};
 }
 
-static ProgramName rule_name(const AppRule *r) {
-    ProgramName p = program_name(r->process);
-    p.letters = 0;
-    for (size_t i = 0; i < p.stem; i++) p.letters |= letter_bit((u8)p.text[i]);
-    return p;
+static u64 letters_in_stem(const ProgramName *p) {
+    u64 letters = 0;
+    for (size_t i = 0; i < p->stem; i++) letters |= LETTER_BITS[(u8)p->text[i]];
+    return letters;
 }
 
 static bool contains(const ProgramName *program, const ProgramName *part) {
@@ -105,40 +113,41 @@ static bool contains(const ProgramName *program, const ProgramName *part) {
     return false;
 }
 
-static inline bool matches(const ProgramName *rule, const ProgramName *program) {
-    if (rule->letters & ~program->letters) return false;
-    if (!rule->stem || !program->stem) return false;  // a bare ".exe" would match everything
-    return (rule->stem == program->stem && equal_letters(rule->text, program->text, rule->stem)) || contains(program, rule);
+static bool matches(const ProgramName *rule, const char *program) {
+    ProgramName p = program_name(program);
+    return p.stem && ((rule->stem == p.stem && equal_letters(rule->text, p.text, p.stem)) || contains(&p, rule));
 }
 
-static const AppRule *match_one(const AppSync *c, const ProgramName *program) {
-    for (size_t i = 0; i < c->rule_count; i++) {
-        if (!c->rules[i].enabled) continue;
-        ProgramName rule = rule_name(&c->rules[i]);
-        if (matches(&rule, program)) return &c->rules[i];
-    }
-    return NULL;
+// The next rule whose letters the program has all. A 0 ends the list, because nothing can be missing from that.
+static const u64 *next_possible(const u64 *letters, u64 missing) {
+#pragma GCC unroll 4
+    while (*letters & missing) letters++;
+    return letters;
 }
 
-// The first rule in the list that any running program satisfies, whatever the order of the programs.
-static const AppRule *match_any(const AppSync *c, const StrList *processes) {
+// The first rule in the list that any of the programs satisfies, whatever the order of the programs.
+static const AppRule *match_any(const AppSync *c, const char *const *programs, size_t program_count) {
     enum { BATCH = 64 };  // rules prepared at a time
     for (size_t next = 0; next < c->rule_count;) {
         const AppRule *rules[BATCH];
         ProgramName names[BATCH];
-        u64 letters[BATCH];  // on their own, because this is all that most comparisons look at
+        u64 letters[BATCH + 1];  // apart from the names, because most comparisons look at nothing else
         size_t count = 0;
         for (; next < c->rule_count && count < BATCH; next++) {
             if (!c->rules[next].enabled) continue;
+            names[count] = program_name(c->rules[next].process);
+            if (!names[count].stem) continue;  // a bare ".exe" would match everything
             rules[count] = &c->rules[next];
-            names[count] = rule_name(&c->rules[next]);
-            letters[count] = names[count].letters;
+            letters[count] = letters_in_stem(&names[count]);
             count++;
         }
         size_t best = count;
-        for (size_t p = 0; p < processes->len && best; p++) {
-            ProgramName program = program_name(processes->at[p]);
-            for (size_t i = 0; i < best; i++) if (!(letters[i] & ~program.letters) && matches(&names[i], &program)) best = i;
+        letters[count] = 0;
+        for (size_t p = 0; p < program_count && best; p++) {
+            u64 missing = ~letters_in(programs[p]);
+            for (const u64 *l = next_possible(letters, missing); l < letters + best; l = next_possible(l + 1, missing)) {
+                if (matches(&names[l - letters], programs[p])) best = (size_t)(l - letters);
+            }
         }
         if (best < count) return rules[best];
     }
@@ -146,12 +155,8 @@ static const AppRule *match_any(const AppSync *c, const StrList *processes) {
 }
 
 const AppRule *appsync_match(const AppSync *c, const char *foreground, const StrList *processes) {
-    if (foreground) {
-        ProgramName program = program_name(foreground);
-        const AppRule *rule = match_one(c, &program);
-        if (rule) return rule;
-    }
-    return match_any(c, processes);
+    const AppRule *rule = foreground ? match_any(c, &foreground, 1) : NULL;
+    return rule ? rule : match_any(c, processes->at, processes->len);
 }
 
 // ---------------------------------------------------------------- program names

@@ -297,7 +297,7 @@ static void test_coverage(void) {
 static void test_damaged_paths(void) {
     static const char *const paths[] = {"", "M", "M1", "Z", "L1 1", "M1 1L", "M1 1a", "M1 1a0 0 0 0 0 0 0",
                                         "M1 1a1 1 0 2 1 5 5", "M1e30 1L-1e30 5z",
-                                        "M1 1C1 1 1", "M..5.5L3-4e", "M1 1a5 5 0 01 3 3z", "x", "M1 1 2 2 3 3h4v5H1V1z"};
+                                        "M1 1C1 1 1", "M..5.5L3-4e", "M1 1a5 5 0 01 3 3z", "x", "M1 1 2 2 3 3h4v5H1V1z", "M1 1h4v4z6"};
     Arena a = {0};
     Raster r;
     u8 mask[256];
@@ -436,6 +436,9 @@ static void test_text(void) {
     check(accents->bytes == 8 && text_byte_at(accents, text_caret_x(accents, 2)) == 2, "characters of several bytes");
     check(text_shape("", WEIGHT_REGULAR, 16)->count == 0, "an empty line");
     text_shape("\xff\xc3(\xe6", WEIGHT_REGULAR, 16);        // broken UTF-8 must do no harm
+    static char broken[100000];
+    memset(broken, 0x80, sizeof broken - 1);
+    check(text_shape(broken, WEIGHT_REGULAR, 16)->count == sizeof broken - 1, "every broken byte is a character");
     text_end_frame();
 }
 

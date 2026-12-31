@@ -217,6 +217,12 @@ static void focus(bool in) {
     push_event((Event){.kind = in ? EV_FOCUS : EV_BLUR});
 }
 
+// The compositor cannot say that the pointer and the keyboard left a surface that is gone: a held key would repeat for ever.
+void wl_input_left_window(void) {
+    focus(false);
+    cursor.inside = false;
+}
+
 static void keyboard_event(WlEvent *e) {
     enum { KEYMAP, ENTER, LEAVE, KEY, MODIFIERS, REPEAT };
     switch (e->code) {

@@ -5,17 +5,37 @@
 
 static Event *event_at(EventQueue *q, size_t i) { return &q->at[(q->head + i) % COUNT(q->at)]; }
 
+// Events that say all there is to know however often they come.
+static bool once_is_enough(EventKind kind) {
+    switch (kind) {
+    case EV_RESIZE: case EV_DISPLAYS: case EV_STATE: case EV_THEME: case EV_PAINT: case EV_CLOSE: case EV_QUIT: return true;
+    default: return false;
+    }
+}
+
 // Only the latest size and mouse position matter, so an old one makes way. A click must keep the position before it.
 static Event *replaceable(EventQueue *q, EventKind kind) {
     if (kind == EV_MOUSE_MOVE && q->count && event_at(q, q->count - 1)->kind == kind) return event_at(q, q->count - 1);
-    if (kind != EV_RESIZE && kind != EV_DISPLAYS) return NULL;
+    if (!once_is_enough(kind)) return NULL;
     for (size_t i = 0; i < q->count; i++) if (event_at(q, i)->kind == kind) return event_at(q, i);
     return NULL;
+}
+
+// A program that is busy for a while gets hundreds of small turns of a touchpad. They must not fill the queue, or the end of a click
+// or a key press would be lost.
+static bool joins_last_turn(EventQueue *q, const Event *e) {
+    if (e->kind != EV_WHEEL || q->count < COUNT(q->at) / 2) return false;
+    Event *last = event_at(q, q->count - 1);
+    if (last->kind != EV_WHEEL || last->mods != e->mods) return false;
+    last->dx += e->dx;
+    last->dy += e->dy;
+    return true;
 }
 
 void queue_push(EventQueue *q, Event e) {
     Event *old = replaceable(q, e.kind);
     if (old) *old = e;
+    else if (joins_last_turn(q, &e)) return;
     else if (q->count < COUNT(q->at)) *event_at(q, q->count++) = e;
 }
 

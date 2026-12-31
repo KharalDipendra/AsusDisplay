@@ -5,9 +5,9 @@
 static char *owned;                                                   // our text while we own the clipboard
 
 // Reading someone else's.
-static struct { bool waiting, in_parts, failed; Buf text; } incoming;
+static struct { bool waiting, in_parts, failed; u32 target; Buf text; } incoming;
 
-enum { WAIT_MS = 1000 };
+enum { WAIT_MS = 1000, LARGEST = 64 << 20 };
 
 // ---------------------------------------------------------------- giving
 
@@ -68,7 +68,7 @@ static void take_part(void) {
         return;
     }
     if (p.len) buf_putn(&incoming.text, p.data, p.len);
-    if (!incoming.in_parts || !p.len) incoming.waiting = false;
+    if (!incoming.in_parts || !p.len || incoming.text.len > LARGEST) incoming.waiting = false;
 }
 
 void x_clipboard_event(const u8 *p) {
@@ -77,7 +77,8 @@ void x_clipboard_event(const u8 *p) {
     case X_SELECTION_CLEAR: return x_clipboard_stop();
     case X_SELECTION_REQUEST: return answer_request(p);
     case X_SELECTION_NOTIFY:
-        if (!incoming.waiting || get32(p + 12) != desktop.atom[A_CLIPBOARD]) return;
+        // Not the late answer to an earlier question that we no longer waited for.
+        if (!incoming.waiting || get32(p + 12) != desktop.atom[A_CLIPBOARD] || get32(p + 16) != incoming.target) return;
         if (get32(p + 20)) return take_part();
         incoming.failed = true;
         incoming.waiting = false;
@@ -90,7 +91,7 @@ void x_clipboard_event(const u8 *p) {
 }
 
 static bool ask_for(u32 target, Arena *a) {
-    incoming = (typeof(incoming)){.waiting = true, .text = {.arena = a}};
+    incoming = (typeof(incoming)){.waiting = true, .target = target, .text = {.arena = a}};
     X11 *x = &desktop.x;
     x11_call(x, X_CONVERT_SELECTION, 0, desktop.helper, desktop.atom[A_CLIPBOARD], target, desktop.atom[A_CLIP_DATA], desktop.time);
     size_t had = 0;
@@ -109,7 +110,7 @@ static bool ask_for(u32 target, Arena *a) {
 char *x_clipboard_get(Arena *a) {
     if (owned) return str_dup(a, owned);
     if (ask_for(desktop.atom[A_UTF8_STRING], a)) return utf8_clean(a, (const u8 *)buf_str(&incoming.text), incoming.text.len);
-    if (!ask_for(ATOM_STRING, a)) return NULL;
+    if (!incoming.failed || !ask_for(ATOM_STRING, a)) return NULL;    // only a refusal means that it knows no UTF-8
     Buf text = {.arena = a};                                          // Latin-1
     for (size_t i = 0; i < incoming.text.len && incoming.text.ptr[i]; i++) {
         char c[4];

@@ -98,6 +98,7 @@ StrList str_split(Arena *a, const char *s, char sep);       // always at least o
 bool parse_number(const char *s, i64 *out);
 bool parse_bool(const char *s, bool *out);                  // on/1/true/yes and off/0/false/no
 bool parse_double(const char *s, double *out);              // full-string decimal, locale-independent
+double read_double(const char *s, char **end);              // strtod, but faster for numbers like "0.4124"
 
 // ---------------------------------------------------------------- time
 
@@ -116,6 +117,7 @@ bool read_bytes(Arena *a, const char *path, Bytes *out, Err *err);
 bool write_bytes(const char *path, const void *data, size_t len, Err *err);
 bool write_text(const char *path, const char *text, Err *err);
 bool write_atomic(const char *path, const void *data, size_t len, bool private_file, Err *err);  // temp file + rename, 0600 if private
+bool save_text(const char *path, const char *text, Err *err);  // keeps the old file whole until the new one is complete
 bool path_exists(const char *path);
 bool path_is_dir(const char *path);
 bool path_is_file(const char *path);

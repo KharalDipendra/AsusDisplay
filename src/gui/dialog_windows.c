@@ -56,18 +56,18 @@ static void dialog_job(void *arg) {
 
 char *dialog_open_folder(Arena *a, Window *w, const char *title) {
     DialogJob j = {.arena = a, .owner = w ? w->hwnd : NULL, .folder = true, .title = title};
-    run_on_window_thread(dialog_job, &j);
+    run_with_com(dialog_job, &j);
     return j.path;
 }
 
 char *dialog_open_file(Arena *a, Window *w, const char *title, const char *filter) {
     DialogJob j = {.arena = a, .owner = w ? w->hwnd : NULL, .title = title, .filter = filter};
-    run_on_window_thread(dialog_job, &j);
+    run_with_com(dialog_job, &j);
     return j.path;
 }
 char *dialog_save_file(Arena *a, Window *w, const char *title, const char *name, const char *filter) {
     DialogJob j = {.arena = a, .owner = w ? w->hwnd : NULL, .save = true, .title = title, .name = name, .filter = filter};
-    run_on_window_thread(dialog_job, &j);
+    run_with_com(dialog_job, &j);
     return j.path;
 }
 
@@ -86,7 +86,7 @@ bool open_url(const char *url) {
     if (!str_starts(url, "https://") && !str_starts(url, "http://")) return false;  // ShellExecute also starts programs
     Arena a = {0};
     LinkJob j = {.url = utf16(&a, url)};
-    run_on_window_thread(link_job, &j);
+    run_with_com(link_job, &j);
     arena_release(&a);
     return j.opened;
 }

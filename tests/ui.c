@@ -1,4 +1,5 @@
 // What the widgets do when they are clicked, dragged and typed into. Events are made here and the picture goes to plain memory.
+#include "../src/gui/desktop.h"
 #include "../src/gui/ui_core.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -517,7 +518,24 @@ static void test_random_events(void) {
     run();
 }
 
+// A program that is busy for a while: a touchpad's many small turns may not push out what comes after them.
+static void test_event_queue(void) {
+    static EventQueue q;
+    Event e;
+    for (int i = 0; i < 1000; i++) {
+        queue_push(&q, (Event){.kind = EV_WHEEL, .dy = 0.25f});
+        queue_push(&q, (Event){.kind = EV_STATE});
+    }
+    queue_push(&q, (Event){.kind = EV_MOUSE_UP});
+    queue_push(&q, (Event){.kind = EV_QUIT});
+    CHECK(queue_have(&q, EV_MOUSE_UP) && queue_have(&q, EV_QUIT));
+    float turned = 0;
+    while (queue_pop(&q, &e)) if (e.kind == EV_WHEEL) turned += e.dy;
+    CHECK(turned == 250);
+}
+
 int main(void) {
+    test_event_queue();
     theme_apply(THEME_ROSE_PINE, LINE_UNKNOWN);
     Err err;
     if (!ui_start(&err)) {

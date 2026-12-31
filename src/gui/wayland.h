@@ -80,6 +80,7 @@ float wl_scale(void);
 
 void wl_input_event(WlEvent *e);                                      // pointer and keyboard
 void wl_input_start(u32 capabilities);
+void wl_input_left_window(void);                                       // our window is gone, so nobody else will say so
 void wl_input_stop(void);
 // The compositor's numbers for the last events of these kinds, and which button went down where.
 typedef struct { u32 key_or_button, button; int button_pressed, x, y; } WlSerials;

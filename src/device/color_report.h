@@ -17,7 +17,7 @@ typedef struct {
 extern const Point SRGB_PRIMARIES[3];
 Point xyz_to_xy(double x, double y, double z);
 double polygon_area(const Point *p, size_t n);
-double gamut_coverage(const Point *standard, size_t standard_count, const Point *sample, size_t sample_count);
+double gamut_coverage(const Point standard[3], const Point sample[3]);
 bool color_report_parse(Arena *a, const char *json, ColorReport *out, Err *err);
 bool color_report_fetch(Arena *a, const char *serial, ColorReport *out, Err *err);
 Json *color_report_json(Arena *a, const ColorReport *r);

@@ -127,6 +127,8 @@ static void test_profile_folder(Arena *a) {
     CHECK(write_text(plain, "{\"10\":\"44\"}", NULL) && profile_import(a, plain, &found, &err) && str_eq(found.name, "My profile"));
     CHECK(path_exists(path_join(a, dir, "My profile.json")));
     CHECK(!profile_import(a, path_join(a, dir, "missing.json"), &found, &err));
+    CHECK(write_text(plain, str_fmt(a, "{\"10\":\"44\"%300000s}", ""), NULL) && !profile_import(a, plain, &found, &err));
+    CHECK(str_ends(err.msg, "too large for a profile"));
 }
 
 // A profile must bring a monitor back to how it looked, but never lock its buttons, start a cleaning cycle or reset it.

@@ -37,9 +37,22 @@ static bool win_fail(Err *err, DWORD code) {
 
 // Win32 calls take a path converted on the stack-like scratch arena of the calling thread.
 static _Thread_local Arena t_scratch;
+// From about 260 characters on Windows wants a path to be complete and to begin with \\?\ or, on a server, \\?\UNC\.
+static const wchar_t *long_path(const char *path) {
+    enum { SHORT_ENOUGH = 248 };
+    wchar_t *given = utf16(&t_scratch, path);
+    if (wcslen(given) < SHORT_ENOUGH || !wcsncmp(given, L"\\\\?\\", 4)) return given;
+    static const wchar_t SERVER[] = L"\\\\?\\UNC\\", DISK[] = L"\\\\?\\";
+    DWORD room = GetFullPathNameW(given, 0, NULL, NULL);
+    wchar_t *full = NEW_ARRAY(&t_scratch, wchar_t, room + 1), *all = NEW_ARRAY(&t_scratch, wchar_t, room + COUNT(SERVER));
+    if (!room || !GetFullPathNameW(given, room, full, NULL)) return given;
+    bool on_server = full[0] == '\\' && full[1] == '\\';
+    wcscpy(all, on_server ? SERVER : DISK);
+    return wcscat(all, on_server ? full + 2 : full);
+}
 static const wchar_t *wide_path(const char *path) {
     arena_reset(&t_scratch);
-    return utf16(&t_scratch, path);
+    return long_path(path);
 }
 
 // ---------------------------------------------------------------- time
@@ -108,6 +121,14 @@ bool write_atomic(const char *path, const void *data, size_t len, bool private_f
     arena_release(&t);
     return ok;
 }
+bool save_text(const char *path, const char *text, Err *err) {
+    DWORD at = GetFileAttributesW(wide_path(path));
+    // A new file has nothing to lose. A link, a device and a file that must not change are written in place, or refuse it.
+    DWORD in_place = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY;
+    if (at == INVALID_FILE_ATTRIBUTES || at & in_place) return write_text(path, text, err);
+    // Another program may hold the file open, or no new file may be made in the folder.
+    return write_atomic(path, text, strlen(text), false, NULL) || write_text(path, text, err);
+}
 bool path_exists(const char *path) { return GetFileAttributesW(wide_path(path)) != INVALID_FILE_ATTRIBUTES; }
 bool path_is_dir(const char *path) {
     DWORD at = GetFileAttributesW(wide_path(path));
@@ -133,7 +154,7 @@ bool make_dirs(const char *path, Err *err) {
 bool remove_file(const char *path) { return DeleteFileW(wide_path(path)); }
 bool rename_file(const char *from, const char *to) {
     arena_reset(&t_scratch);
-    return MoveFileExW(utf16(&t_scratch, from), utf16(&t_scratch, to), MOVEFILE_REPLACE_EXISTING);
+    return MoveFileExW(long_path(from), long_path(to), MOVEFILE_REPLACE_EXISTING);
 }
 char *path_join(Arena *a, const char *dir, const char *name) { return str_fmt(a, "%s%s%s", dir, str_ends(dir, "\\") || str_ends(dir, "/") ? "" : "\\", name); }
 const char *path_name(const char *path) {

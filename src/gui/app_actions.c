@@ -13,6 +13,7 @@ void app_rescan(App *a) {
 
 void app_select_monitor(App *a, size_t monitor) {
     if (monitor >= a->monitor_count) return;
+    if (monitor != a->active) a->confirm.visible = false;  // the question was about the other monitor
     a->active = monitor;
     a->monitors[monitor].footer_linger = false;
     a->tray_changed = a->dirty = true;

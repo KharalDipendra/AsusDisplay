@@ -231,8 +231,10 @@ bool profile_export_dwc(const Profile *p, ProductLine line, const char *path, Er
 }
 
 bool profile_import(Arena *a, const char *path, Profile *out, Err *err) {
+    enum { TOO_LARGE = 256 * 1024 };  // a real one has a few kilobytes, and a huge one would keep the app busy for minutes
     Bytes file;
     if (!read_bytes(a, path, &file, err)) return fail_context(err, "%s", path);
+    if (file.len > TOO_LARGE) return fail(err, "%s: too large for a profile", path);
     const char *text = (const char *)file.ptr;
     if (strlen(text) != file.len || !str_eq(utf8_clean(a, file.ptr, file.len), text)) {
         return fail(err, "%s: stream did not contain valid UTF-8", path);

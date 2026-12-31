@@ -48,10 +48,23 @@ bool desktop_next_event(Event *out, int timeout_ms) {
 
 // ---------------------------------------------------------------- the window thread
 
-typedef struct { void (*run)(void *); void *arg; } Job;
+typedef struct { void (*run)(void *); void *arg; HANDLE done; } Job;  // `done` is only for a posted one
 
 void run_on_window_thread(void (*run)(void *), void *arg) {
-    if (desktop.helper) SendMessageW(desktop.helper, WM_RUN, 0, (LPARAM)&(Job){run, arg});
+    if (desktop.helper) SendMessageW(desktop.helper, WM_RUN, 0, (LPARAM)&(Job){.run = run, .arg = arg});
+}
+void run_with_com(void (*run)(void *), void *arg) {
+    Job job = {run, arg, CreateEventW(NULL, FALSE, FALSE, NULL)};
+    if (!job.done) return;
+    if (desktop.helper && PostMessageW(desktop.helper, WM_RUN, 0, (LPARAM)&job)) WaitForSingleObject(job.done, INFINITE);
+    CloseHandle(job.done);
+}
+static void run_job(const Job *j) {
+    HANDLE done = j->done;                                            // the job is gone as soon as the other thread goes on
+    running++;
+    j->run(j->arg);
+    running--;
+    if (done) SetEvent(done);
 }
 bool main_thread_waits(void) { return running > 0; }
 
@@ -105,11 +118,7 @@ static void session_ends(void) {
 static LRESULT CALLBACK helper_procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
     if (tray_message(message, w, l)) return 0;
     switch (message) {
-    case WM_RUN:
-        running++;
-        ((Job *)l)->run(((Job *)l)->arg);
-        running--;
-        return 0;
+    case WM_RUN: run_job((const Job *)l); return 0;
     case WM_LEAVE:
         DestroyWindow(hwnd);
         PostQuitMessage(0);
@@ -189,8 +198,8 @@ static void register_job(void *arg) {
 bool hotkey_register(int id, u8 mods, int key, Err *err) {
     enum { HOTKEY_ALT = 1, HOTKEY_SHIFT = 4 };                        // MOD_ALT and MOD_SHIFT of the Windows headers
     HotkeyJob j = {.id = id, .virtual_key = (UINT)key_to_virtual(key)};
-    j.mods = MOD_NOREPEAT | (mods & MOD_CTRL ? MOD_CONTROL : 0) | (mods & MOD_ALT ? HOTKEY_ALT : 0) | (mods & MOD_SHIFT ? HOTKEY_SHIFT : 0) |
-             (mods & MOD_SUPER ? MOD_WIN : 0);
+    j.mods = (mods & SHORTCUT_REPEATS ? 0 : MOD_NOREPEAT) | (mods & MOD_CTRL ? MOD_CONTROL : 0) | (mods & MOD_ALT ? HOTKEY_ALT : 0) |
+             (mods & MOD_SHIFT ? HOTKEY_SHIFT : 0) | (mods & MOD_SUPER ? MOD_WIN : 0);
     if (!j.virtual_key) return fail_shortcut(err, mods, key, "is not on this keyboard");
     run_on_window_thread(register_job, &j);
     if (j.error == ERROR_HOTKEY_ALREADY_REGISTERED) return fail_shortcut(err, mods, key, "is already used by another program");

@@ -8,6 +8,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 static int g_failed;
@@ -86,6 +87,86 @@ static void test_json_files(void) {
     check(write_json(in_box("new/folder/file.json"), j, &err), "write into a new folder", err.msg);
     check(!write_json(path_join(&g_arena, config_path(&g_arena, "saved.json"), "x.json"), j, &err), "write", "a file was used as a folder");
     check(str_starts(err.msg, config_path(&g_arena, "saved.json")), "reason names the folder", err.msg);
+}
+
+// The settings people have must survive whatever happens while they are written: the old file stays until the new one is complete.
+static void test_replacing_files(void) {
+    const char *path = in_box("replaced.json");
+    Json *before = json_parse(&g_arena, "{\"a\":1}", NULL), *after = json_parse(&g_arena, "{\"a\":2}", NULL);
+    Err err = {0};
+    check(write_json(path, before, &err) && write_json(path, after, &err), "write twice", err.msg);
+    check_text(read_text(&g_arena, path), "{\n  \"a\": 2\n}", "written twice");
+#ifndef _WIN32
+    const char *link_path = in_box("link.json");
+    struct stat old_file, new_file;
+    chmod(path, 0600);
+    check(stat(path, &old_file) == 0 && symlink(path, link_path) == 0, "link", "not made");
+    check(write_json(link_path, before, &err), "write through a link", err.msg);
+    check(lstat(link_path, &new_file) == 0 && S_ISLNK(new_file.st_mode), "write through a link", "the link is gone");
+    check_text(read_text(&g_arena, path), "{\n  \"a\": 1\n}", "written through a link");
+    check(stat(path, &new_file) == 0 && new_file.st_ino != old_file.st_ino, "replace", "the old file was written over");
+    check((new_file.st_mode & 0777) == 0600, "replace", "others may read the file now");
+    char longest[251] = {0};
+    memset(longest, 'x', sizeof longest - 1);
+    for (int i = 0; i < 2; i++) check(write_json(in_box(longest), after, &err), "write to a long name", err.msg);
+    check(write_json("/dev/null", after, &err) && !path_is_file("/dev/null"), "write to a device", err.msg);
+#endif
+    StrList names = list_dir(&g_arena, g_box);
+    for (size_t i = 0; i < names.len; i++) check(!str_ends(names.at[i], ".tmp"), "left behind", names.at[i]);
+}
+
+// What is wrong and where, in the words of serde_json, which 1.2.x used: people may have looked them up.
+static void test_json_errors(void) {
+    static const struct { const char *text, *problem; } bad[] = {
+        {"", "EOF while parsing a value at line 1 column 0"}, {"\n\n", "EOF while parsing a value at line 3 column 0"},
+        {"tru", "EOF while parsing a value at line 1 column 3"}, {"-", "EOF while parsing a value at line 1 column 1"},
+        {"1.", "EOF while parsing a value at line 1 column 2"}, {"{\"a\":1,", "EOF while parsing a value at line 1 column 7"},
+        {"[1", "EOF while parsing a list at line 1 column 2"}, {"{\"a\"", "EOF while parsing an object at line 1 column 4"},
+        {"\"abc", "EOF while parsing a string at line 1 column 4"}, {"\"a\\u12\"", "EOF while parsing a string at line 1 column 7"},
+        {"[1,]", "trailing comma at line 1 column 4"}, {"{\"a\":1,}", "trailing comma at line 1 column 8"},
+        {"[1 2]", "expected `,` or `]` at line 1 column 4"}, {"[\n1,\n2\n3]", "expected `,` or `]` at line 4 column 1"},
+        {"{\"a\":1]", "expected `,` or `}` at line 1 column 7"}, {"{a:1}", "key must be a string at line 1 column 2"},
+        {"+1", "expected value at line 1 column 1"}, {"{\"a\"::1}", "expected value at line 1 column 6"},
+        {"[é]", "expected value at line 1 column 2"}, {"01", "invalid number at line 1 column 2"},
+        {"1e999", "number out of range at line 1 column 5"}, {"truex", "trailing characters at line 1 column 5"},
+        {"[1]\nx", "trailing characters at line 2 column 1"}, {"\"é\\q\"", "invalid escape at line 1 column 5"},
+        {"\"\\u12g4\"", "invalid escape at line 1 column 7"}, {"\"\\ud800\"", "unexpected end of hex escape at line 1 column 8"},
+        {"\"\\udc00\"", "lone leading surrogate in hex escape at line 1 column 7"},
+        {"\"a\nb\"", "control character (\\u0000-\\u001F) found while parsing a string at line 2 column 0"},
+    };
+    Err err;
+    for (size_t i = 0; i < COUNT(bad); i++) {
+        check(!json_parse(&g_arena, bad[i].text, &err), "json", bad[i].text);
+        check_text(err.msg, bad[i].problem, bad[i].text);
+    }
+    char deep[129] = {0};
+    memset(deep, '[', 128);
+    check(!json_parse(&g_arena, deep, &err), "json", "accepted 128 levels");
+    check_text(err.msg, "recursion limit exceeded at line 1 column 128", "128 levels");
+}
+
+static void test_numbers(void) {  // the quick way must give the very same number as strtod
+    static const char *const numbers[] = {"0", "-0", "-0.0", "0.4124", "6505", "0.1", "123456789012345", "1234567890123456", "0.123456789012345678",
+        "9007199254740993", "1.", ".5", "1.5e3x", "0x10", "1..2", "-", "", "+1", "nan", "inf", "1e5", "0.000000000000001", "99999.9999999999"};
+    for (size_t i = 0; i < COUNT(numbers); i++) {
+        char *end, *wanted_end;
+        double got = read_double(numbers[i], &end), wanted = strtod(numbers[i], &wanted_end);
+        check(end == wanted_end && (memcmp(&got, &wanted, sizeof got) == 0 || got != got), "number", numbers[i]);
+    }
+}
+
+// Windows takes a path of more than 260 characters only in a form of its own.
+static void test_long_path(void) {
+    enum { NAME = 120 };
+    char name[NAME + 1];
+    memset(name, 'n', NAME);
+    name[NAME] = 0;
+    char *folder = path_join(&g_arena, g_box, name), *file = path_join(&g_arena, path_join(&g_arena, folder, "."), name);
+    char *deep = path_join(&g_arena, folder, str_fmt(&g_arena, "%s%s", name, name + NAME / 2));
+    Err err = {0};
+    check(make_dirs(folder, &err) && write_text(file, "one", &err) && rename_file(file, deep), "long path", err.msg);
+    check_text(read_text(&g_arena, deep), "one", "file with a long path");
+    check(path_is_file(deep) && remove_file(deep) && !path_exists(deep), "long path", "not removed");
 }
 
 // ---------------------------------------------------------------- daemon.addr and the token
@@ -290,6 +371,10 @@ int main(void) {
     if (!make_box()) { err_fmt("FAILED: no temporary folder\n"); return 1; }
     test_config_dir();
     test_json_files();
+    test_replacing_files();
+    test_json_errors();
+    test_numbers();
+    test_long_path();
     test_endpoint();
     test_token();
     test_connection();
