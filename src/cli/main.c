@@ -1,100 +1,68 @@
 // asusdisplay, the command-line tool. Exit codes: 0 done, 1 failed, 2 the command line makes no
 // sense.
+#include "args.h"
 #include "commands.h"
 #include "base/console.h"
 #include "base/environment.h"
-#include "base/json.h"
-#include <math.h>
 
-static bool no_monitors(Arena *a, Err *err) {
-#ifdef _WIN32
-    const char *usual = "check the monitor supports DDC/CI and it's enabled in the OSD";
-#else
-    const char *usual = "Load i2c-dev and install the udev rule (see README), or retry with -v";
-#endif
-    const char *hint = ddc_hint(a);
-    return fail(err, "no DDC/CI monitors found. %s", hint ? hint : usual);
-}
+// Every command, and the function that carries it out.
+static bool run(Arena *a, const Command *c, Err *err) {
+    switch (c->id) {
+    case CMD_LIST:
+    case CMD_STATUS:
+    case CMD_GET:
+    case CMD_SET:
+    case CMD_PROFILE_APPLY: return ask(a, c, err);
 
-// Runs the command on every selected monitor. The first failure ends it.
-static bool run_on_selected(Arena *a, const Args *args, Monitor *monitors, size_t count, Err *err) {
-    size_t *picked, picked_count;
-    if (!monitors_select(a, monitors, count, args->display, &picked, &picked_count, err))
-        return false;
-    Json *results = json_array(a);
-    for (size_t i = 0; i < picked_count; i++) {
-        Monitor *m = &monitors[picked[i]];
-        Json *result = NULL;
-        if (!args->json && picked_count > 1) out_fmt("== %s (%s)\n", m->model, m->id);
-        if (!monitor_command(a, m, args, &result, err)) return false;
-        if (result) json_add(results, result);
-        out_flush(); // the next monitor may take seconds
-    }
-    if (args->json && results->count) print_one_or_all(a, results);
-    return true;
-}
+    case CMD_FEATURES: return on_monitors(a, c, show_features, err);
+    case CMD_DEBUG: return on_monitors(a, c, show_missing, err);
+    case CMD_CAPS: return on_monitors(a, c, show_capabilities, err);
+    case CMD_RAW: return on_monitors(a, c, read_or_write_code, err);
 
-static bool run_on_monitors(Arena *a, const Args *args, Err *err) {
-    DdcOptions options = {
-        .bus = (int)MIN(args->bus, INT32_MAX),
-        .sleep_multiplier = args->sleep_mult,
-        .no_cache = args->no_cache,
-        .verbose = args->verbose,
-    };
-    size_t count;
-    Monitor *monitors = monitors_find(a, &options, &count);
-    if (!count) return no_monitors(a, err);
-    bool ok = true;
-    if (args->command == CMD_LIST)
-        list_monitors(a, monitors, count, args->json);
-    else
-        ok = run_on_selected(a, args, monitors, count, err);
-    monitors_close(monitors, count);
-    return ok;
-}
+    case CMD_REPORT: return on_monitors(a, c, show_report, err);
+    case CMD_FIRMWARE_CHECK: return on_monitors(a, c, check_firmware, err);
+    case CMD_COLOR_REPORT: return on_monitors(a, c, show_color_report, err);
 
-// The app decides itself which bus to use and how long to wait, so a command with such wishes is
-// done here.
-static bool may_use_app(const Args *args) {
-    return args->bus < 0 && !args->no_cache && !args->verbose
-           && fabs(args->sleep_mult - 1.0) < 1e-15;
-}
+    case CMD_PROFILE_LIST: return list_profiles(a, c, err);
+    case CMD_PROFILE_SAVE: return on_monitors(a, c, save_profile, err);
+    case CMD_PROFILE_DELETE: return delete_profile(a, c, err);
+    case CMD_PROFILE_EXPORT: return export_profile(a, c, err);
+    case CMD_PROFILE_IMPORT: return import_profile(a, c, err);
 
-static bool run(Arena *a, const Args *args, Err *err) {
-    switch (args->command) {
     case CMD_LIGHTBAR_STATUS:
     case CMD_LIGHTBAR_WHITE:
     case CMD_LIGHTBAR_FRONT_OFF:
     case CMD_LIGHTBAR_RGB:
     case CMD_LIGHTBAR_RGB_OFF:
     case CMD_LIGHTBAR_PRESET:
-    case CMD_LIGHTBAR_OFF: return lightbar_command(a, args, err);
+    case CMD_LIGHTBAR_OFF: return use_lightbars(a, c, err);
+
     case CMD_DIAL_STATUS:
     case CMD_DIAL_MODE:
-    case CMD_DIAL_VIBRATION: return dial_command(a, args, err);
-    case CMD_ICC_LIST:
-    case CMD_ICC_INSTALL: return icc_command(a, args, err);
-    case CMD_PROFILE_LIST:
-    case CMD_PROFILE_DELETE:
-    case CMD_PROFILE_EXPORT:
-    case CMD_PROFILE_IMPORT: return profile_file_command(a, args, err);
-    case CMD_OS_INFO:
-    case CMD_OS_THEME:
-    case CMD_OS_TASKBAR: return os_command(a, args, err);
-    case CMD_UPDATE: return update_command(a, args, err);
-    default: break;
+    case CMD_DIAL_VIBRATION: return use_dials(a, c, err);
+
+    case CMD_ZENSCREEN: return on_monitors(a, c, show_power, err);
+    case CMD_OS_INFO: return show_system(a, c, err);
+    case CMD_OS_HDR: return on_monitors(a, c, set_hdr, err);
+    case CMD_OS_ROTATE: return on_monitors(a, c, rotate, err);
+    case CMD_OS_THEME: return set_theme(a, c, err);
+    case CMD_OS_TASKBAR: return set_taskbar(a, c, err);
+    case CMD_ICC_LIST: return list_color_profiles(a, c, err);
+    case CMD_ICC_INSTALL: return install_color_profile(a, c, err);
+
+    case CMD_UPDATE: return update_program(a, c, err);
     }
-    AppAnswer answer = may_use_app(args) ? run_in_app(a, args, err) : APP_NOT_ASKED;
-    return answer == APP_NOT_ASKED ? run_on_monitors(a, args, err) : answer == APP_DONE;
+    return fail(err, "this command does nothing");
 }
 
 int main(int argc, char **argv) {
     Arena arena = {0};
-    Args args;
+    Command command;
     Err err;
     int exit_code = 0;
     const char *const *words = program_arguments(&arena, &argc, argv);
-    if (args_parse(&arena, words, (size_t)argc, &args, &exit_code) && !run(&arena, &args, &err)) {
+    if (args_parse(&arena, words, (size_t)argc, &command, &exit_code)
+        && !run(&arena, &command, &err)) {
         err_fmt("error: %s\n", err.msg);
         exit_code = 1;
     }

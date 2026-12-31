@@ -1,11 +1,9 @@
 #include "grammar.h"
-#include "base/buf.h"
 #include "base/text.h"
-#include <string.h>
 
 // ---- options
 
-static const Option OPTIONS[MAX_OPTIONS] = {
+static const Option OPTIONS[OPTION_COUNT] = {
     [OPT_DISPLAY] =
         {"display", 'd', "DISPLAY", VALUE_TEXT,
          "Monitor: index from 'list', part of the model name, serial, id, connector, or 'all'"},
@@ -31,13 +29,19 @@ static const Option OPTIONS[MAX_OPTIONS] = {
 
 // ---- commands
 
+#define ARGUMENT(text, what, ...) \
+    { .name = text, .kind = what, __VA_ARGS__ }
+#define ARGUMENTS(...)                            \
+    .arguments = (const Argument[]){__VA_ARGS__}, \
+    .argument_count = COUNT(((const Argument[]){__VA_ARGS__}))
+
 #define HELP_ENTRY                                                                            \
     {                                                                                         \
         .name = "help", .about = "Print this message or the help of the given subcommand(s)", \
-        .id = CMD_HELP                                                                        \
+        .is_help = true                                                                       \
     }
 
-static const Command LIGHTBAR[] = {
+static const Syntax LIGHTBAR[] = {
     {.name = "status",
      .about = "Read connected light bar hardware status and zones",
      .id = CMD_LIGHTBAR_STATUS},
@@ -45,7 +49,7 @@ static const Command LIGHTBAR[] = {
      .alias = "front",
      .about = "Front white light: brightness 0-100, temperature 2700-6500 K",
      .id = CMD_LIGHTBAR_WHITE,
-     .arguments = {{"BRIGHTNESS", VALUE_U8}, {"KELVIN", VALUE_U16}}},
+     ARGUMENTS(ARGUMENT("BRIGHTNESS", VALUE_U8), ARGUMENT("KELVIN", VALUE_U16))},
     {.name = "front-off",
      .about = "Turn the front white light off without changing back RGB",
      .id = CMD_LIGHTBAR_FRONT_OFF},
@@ -53,47 +57,48 @@ static const Command LIGHTBAR[] = {
      .about =
          "Back Aura RGB colour: effect is static/breath/strobe/cycle/rainbow, then R G B (0-255)",
      .id = CMD_LIGHTBAR_RGB,
-     .arguments = {{"EFFECT", VALUE_TEXT}, {"R", VALUE_U8}, {"G", VALUE_U8}, {"B", VALUE_U8}}},
+     ARGUMENTS(ARGUMENT("EFFECT", VALUE_TEXT), ARGUMENT("R", VALUE_U8), ARGUMENT("G", VALUE_U8),
+               ARGUMENT("B", VALUE_U8))},
     {.name = "rgb-off",
      .about = "Turn the back Aura RGB light off without changing front white light",
      .id = CMD_LIGHTBAR_RGB_OFF},
     {.name = "preset",
      .about = "Apply a saved light bar preset by name (e.g. Reading, Gaming, Night)",
      .id = CMD_LIGHTBAR_PRESET,
-     .arguments = {{"NAME", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("NAME", VALUE_TEXT))},
     {.name = "off", .about = "Turn both light bar zones off", .id = CMD_LIGHTBAR_OFF},
     HELP_ENTRY,
     {0},
 };
 
-static const Command PROFILE[] = {
+static const Syntax PROFILE[] = {
     {.name = "list", .about = "List saved profiles", .id = CMD_PROFILE_LIST},
     {.name = "save",
      .about = "Save current monitor settings as a profile",
      .id = CMD_PROFILE_SAVE,
-     .arguments = {{"NAME", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("NAME", VALUE_TEXT))},
     {.name = "apply",
      .about = "Apply a saved profile to the monitor",
      .id = CMD_PROFILE_APPLY,
-     .arguments = {{"NAME", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("NAME", VALUE_TEXT))},
     {.name = "delete",
      .about = "Delete a saved profile",
      .id = CMD_PROFILE_DELETE,
-     .arguments = {{"NAME", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("NAME", VALUE_TEXT))},
     {.name = "export",
      .about = "Export a saved profile to a JSON file",
      .id = CMD_PROFILE_EXPORT,
-     .arguments = {{"NAME", VALUE_TEXT}, {"FILE", VALUE_PATH}},
+     ARGUMENTS(ARGUMENT("NAME", VALUE_TEXT), ARGUMENT("FILE", VALUE_PATH)),
      .own_option = OPT_DWC},
     {.name = "import",
      .about = "Import a profile from a JSON file",
      .id = CMD_PROFILE_IMPORT,
-     .arguments = {{"FILE", VALUE_PATH}}},
+     ARGUMENTS(ARGUMENT("FILE", VALUE_PATH))},
     HELP_ENTRY,
     {0},
 };
 
-static const Command FIRMWARE[] = {
+static const Syntax FIRMWARE[] = {
     {.name = "check",
      .about = "Probe ASUS CDN for newer scalar/MCU firmware",
      .id = CMD_FIRMWARE_CHECK,
@@ -102,58 +107,58 @@ static const Command FIRMWARE[] = {
     {0},
 };
 
-static const Command ICC[] = {
+static const Syntax ICC[] = {
     {.name = "list", .about = "List installed .icc / .icm profiles", .id = CMD_ICC_LIST},
     {.name = "install",
      .about = "Install an .icc / .icm color profile",
      .id = CMD_ICC_INSTALL,
-     .arguments = {{"FILE", VALUE_PATH}}},
+     ARGUMENTS(ARGUMENT("FILE", VALUE_PATH))},
     HELP_ENTRY,
     {0},
 };
 
-static const Command DIAL[] = {
+static const Syntax DIAL[] = {
     {.name = "status",
      .about = "Read connected CaliContrO MCA02 dial status and settings",
      .id = CMD_DIAL_STATUS},
     {.name = "mode",
      .about = "Set dial mode: ms | asus | osd (calicontrol) | calibration",
      .id = CMD_DIAL_MODE,
-     .arguments = {{"MODE", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("MODE", VALUE_TEXT))},
     {.name = "vibration",
      .about = "Enable or disable dial haptic vibration (on/off)",
      .id = CMD_DIAL_VIBRATION,
-     .arguments = {{"STATE", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("STATE", VALUE_TEXT))},
     HELP_ENTRY,
     {0},
 };
 
-static const Command OS[] = {
+static const Syntax OS[] = {
     {.name = "info",
      .about = "Show OS display geometry, HDR state, themes, and taskbar auto-hide",
      .id = CMD_OS_INFO},
     {.name = "hdr",
      .about = "Enable or disable OS HDR for the selected monitor (on/off)",
      .id = CMD_OS_HDR,
-     .arguments = {{"STATE", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("STATE", VALUE_TEXT))},
     {.name = "rotate",
      .about = "Rotate the selected monitor (0, 90, 180, or 270 degrees)",
      .id = CMD_OS_ROTATE,
-     .arguments = {{"DEGREES", VALUE_U16}}},
+     ARGUMENTS(ARGUMENT("DEGREES", VALUE_U16))},
     {.name = "theme",
      .about = "Set OS light/dark theme for system, app, or both",
      .id = CMD_OS_THEME,
-     .arguments = {{"TARGET", VALUE_TEXT, "Target: system | app | both"},
-                   {"MODE", VALUE_TEXT, "Mode: light | dark"}}},
+     ARGUMENTS(ARGUMENT("TARGET", VALUE_TEXT, .help = "Target: system | app | both"),
+               ARGUMENT("MODE", VALUE_TEXT, .help = "Mode: light | dark"))},
     {.name = "taskbar-autohide",
      .about = "Enable or disable Windows taskbar auto-hide (on/off)",
      .id = CMD_OS_TASKBAR,
-     .arguments = {{"STATE", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("STATE", VALUE_TEXT))},
     HELP_ENTRY,
     {0},
 };
 
-static const Command COMMANDS[] = {
+static const Syntax COMMANDS[] = {
     {.name = "list", .about = "List monitors", .id = CMD_LIST},
     {.name = "status", .about = "Show every setting and its value", .id = CMD_STATUS},
     {.name = "features",
@@ -162,11 +167,12 @@ static const Command COMMANDS[] = {
     {.name = "get",
      .about = "Read a setting",
      .id = CMD_GET,
-     .arguments = {{"FEATURE", VALUE_TEXT}}},
+     ARGUMENTS(ARGUMENT("FEATURE", VALUE_TEXT))},
     {.name = "set",
      .about = "Change a setting",
      .id = CMD_SET,
-     .arguments = {{"FEATURE", VALUE_TEXT}, {"VALUE", VALUE_TEXT, .may_be_negative = true}}},
+     ARGUMENTS(ARGUMENT("FEATURE", VALUE_TEXT),
+               ARGUMENT("VALUE", VALUE_TEXT, .may_be_negative = true))},
     {.name = "debug",
      .about = "List settings the monitor doesn't expose, and why",
      .id = CMD_DEBUG},
@@ -174,7 +180,7 @@ static const Command COMMANDS[] = {
     {.name = "raw",
      .about = "Read or write any VCP code, without checks",
      .id = CMD_RAW,
-     .arguments = {{"CODE", VALUE_TEXT}, {"VALUE", VALUE_TEXT, .optional = true}}},
+     ARGUMENTS(ARGUMENT("CODE", VALUE_TEXT), ARGUMENT("VALUE", VALUE_TEXT, .is_optional = true))},
     {.name = "lightbar",
      .about = "Control the monitor light bar (USB HID 0b05:1ac8)",
      .children = LIGHTBAR},
@@ -205,7 +211,7 @@ static const Command COMMANDS[] = {
     {0},
 };
 
-const Command ROOT = {
+const Syntax ROOT = {
     .name = "asusdisplay", .about = "Control ASUS monitors over DDC/CI", .children = COMMANDS};
 
 // ---- looking things up
@@ -214,98 +220,36 @@ const Option *option_info(OptionId id) {
     return &OPTIONS[id];
 }
 
-size_t argument_count(const Command *c) {
-    size_t n = 0;
-    while (c->arguments[n].name)
-        n++;
-    return n;
+bool options_have(const OptionList *list, OptionId id) {
+    for (size_t i = 0; i < list->count; i++)
+        if (list->at[i] == id) return true;
+    return false;
 }
 
-const Command *find_child(const Command *c, const char *name) {
-    for (const Command *child = c->children; child && child->name; child++) {
+void options_add(OptionList *list, OptionId id) {
+    if (!options_have(list, id)) list->at[list->count++] = id;
+}
+
+void options_remove(OptionList *list, OptionId id) {
+    size_t kept = 0;
+    for (size_t i = 0; i < list->count; i++)
+        if (list->at[i] != id) list->at[kept++] = list->at[i];
+    list->count = kept;
+}
+
+const Syntax *find_child(const Syntax *s, const char *name) {
+    for (const Syntax *child = s->children; child && child->name; child++) {
         if (str_eq(child->name, name) || (child->alias && str_eq(child->alias, name))) return child;
     }
     return NULL;
 }
 
-size_t options_of(const Command *c, OptionId out[MAX_OPTIONS]) {
-    size_t n = 0;
-    if (c->own_option) out[n++] = c->own_option;
+OptionList options_of(const Syntax *s) {
+    OptionList list = {0};
+    if (s->own_option) options_add(&list, s->own_option);
     for (OptionId id = FIRST_COMMON; id <= LAST_COMMON; id++)
-        out[n++] = id;
-    out[n++] = OPT_HELP;
-    if (c == &ROOT) out[n++] = OPT_VERSION;
-    return n;
-}
-
-const char *option_label(Arena *a, OptionId id) {
-    const Option *o = &OPTIONS[id];
-    return o->value ? str_fmt(a, "--%s <%s>", o->name, o->value) : str_fmt(a, "--%s", o->name);
-}
-
-const char *argument_label(Arena *a, const Argument *arg, bool required) {
-    return str_fmt(a, required ? "<%s>" : "[%s]", arg->name);
-}
-
-// ---- help
-
-const char *plain_usage(Arena *a, const Command *c, const char *path) {
-    Buf b = {.arena = a};
-    if (c->id == CMD_HELP) return str_fmt(a, "%s [COMMAND]...", path);
-    buf_fmt(&b, "%s [OPTIONS]", path);
-    for (const Argument *arg = c->arguments; arg->name; arg++)
-        buf_fmt(&b, " %s", argument_label(a, arg, !arg->optional));
-    if (c->children) buf_puts(&b, " <COMMAND>");
-    return buf_str(&b);
-}
-
-static void write_children(Buf *b, const Command *c) {
-    int width = 0;
-    for (const Command *child = c->children; child->name; child++)
-        width = MAX(width, (int)strlen(child->name));
-    buf_puts(b, "\nCommands:\n");
-    for (const Command *child = c->children; child->name; child++)
-        buf_fmt(b, "  %-*s  %s\n", width, child->name, child->about);
-}
-
-static void write_arguments(Buf *b, const Command *c) {
-    int width = 0;
-    for (const Argument *arg = c->arguments; arg->name; arg++)
-        width = MAX(width, (int)strlen(arg->name) + 2);
-    buf_puts(b, "\nArguments:\n");
-    for (const Argument *arg = c->arguments; arg->name; arg++) {
-        buf_fmt(b, "  %-*s  %s\n", width, argument_label(b->arena, arg, !arg->optional),
-                arg->help ? arg->help : "");
-    }
-}
-
-static void write_options(Buf *b, const Command *c) {
-    enum { WIDTH = 25 }; // "--sleep-mult <SLEEP_MULT>", the longest one, which every command takes
-    OptionId ids[MAX_OPTIONS];
-    size_t count = options_of(c, ids);
-    buf_puts(b, "\nOptions:\n");
-    for (size_t i = 0; i < count; i++) {
-        const Option *o = &OPTIONS[ids[i]];
-        if (o->letter)
-            buf_fmt(b, "  -%c, ", o->letter);
-        else
-            buf_puts(b, "      ");
-        buf_fmt(b, "%-*s  %s\n", WIDTH, option_label(b->arena, ids[i]), o->help);
-    }
-}
-
-const char *help_text(Arena *a, const Command *c, const char *path) {
-    Buf b = {.arena = a};
-    buf_fmt(&b, "%s\n\nUsage: %s\n", c->about, plain_usage(a, c, path));
-    if (c->id == CMD_HELP) {
-        buf_puts(&b, "\nArguments:\n  [COMMAND]...  Print help for the subcommand(s)\n");
-        return buf_str(&b);
-    }
-    if (c->children) write_children(&b, c);
-    if (c->arguments[0].name) write_arguments(&b, c);
-    write_options(&b, c);
-    if (c == &ROOT)
-        buf_puts(&b,
-                 "\nValues: 50, +5, -10, 0x32, a choice name from 'features', or on/off/toggle.\n");
-    return buf_str(&b);
+        options_add(&list, id);
+    options_add(&list, OPT_HELP);
+    if (s == &ROOT) options_add(&list, OPT_VERSION);
+    return list;
 }
