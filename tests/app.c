@@ -1365,7 +1365,7 @@ static void test_server(App *a) {
 
     Socket silent = call_server(NULL, 0);             // holds the line for half a second, not longer
     u64 before = now_ms();
-    CHECK_TEXT(ask_server("PING"), "OK");
+    CHECK(daemon_activate_existing(-1, NULL, false));   // a second start waits for its turn
     CHECK(now_ms() - before < 3000);
     if (silent != NO_SOCKET) socket_close(silent);
     app_stop(a);

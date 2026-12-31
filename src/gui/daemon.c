@@ -9,7 +9,9 @@
 #include "../platform/platform.h"
 #include "worker.h"
 
-enum { LINE_LIMIT_MS = 500, REPLY_LIMIT_MS = 8000, LONG_REPLY_LIMIT_MS = 20000, SECOND_START_LIMIT_MS = 250 };
+enum { LINE_LIMIT_MS = 500, REPLY_LIMIT_MS = 8000, LONG_REPLY_LIMIT_MS = 20000 };
+// The server may be busy with a command of the tool. Giving up on it early would start a second app on the same monitors.
+enum { SECOND_START_LIMIT_MS = LONG_REPLY_LIMIT_MS + 1000 };
 
 // ---------------------------------------------------------------- work for the worker
 
