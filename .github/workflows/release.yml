@@ -399,11 +399,6 @@ jobs:
           readme = re.sub(r"AsusDisplay-[0-9A-Za-z._-]+-x86_64\.AppImage", f"AsusDisplay-{ver}-x86_64.AppImage", readme)
           readme_path.write_text(readme, encoding="utf-8")
 
-          pkgbuild_path = pathlib.Path("packaging/aur/PKGBUILD")
-          pkgbuild = pkgbuild_path.read_text(encoding="utf-8")
-          pkgbuild = re.sub(r"(?m)^pkgver=.*$", f"pkgver={ver}", pkgbuild)
-          pkgbuild_path.write_text(pkgbuild, encoding="utf-8")
-
           flake_path = pathlib.Path("flake.nix")
           flake = flake_path.read_text(encoding="utf-8")
           flake = re.sub(r'(?m)^(\s*version\s*=\s*)"[^"]*";', rf'\1"{ver}";', flake, count=1)
@@ -418,7 +413,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --quiet; then
-            git add README.md packaging/aur/PKGBUILD flake.nix packaging/windows/installer.iss
+            git add README.md flake.nix packaging/windows/installer.iss
             git commit -m "Update download links for ${REL_TAG} [skip ci]"
             git push origin HEAD:main
           fi
+
+  # After publish: the packages need the checksums of the released files. A failure here doesn't touch the release.
+  aur:
+    name: AUR
+    needs: [meta, publish]
+    # A pre-release such as 1.3.0-beta isn't packaged.
+    if: ${{ !contains(needs.meta.outputs.version, '-') }}
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+    secrets: inherit

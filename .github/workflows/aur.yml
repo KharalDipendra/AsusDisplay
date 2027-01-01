@@ -1,0 +1,99 @@
+name: AUR packages
+
+# Points packaging/aur at a published release, builds both packages on Arch and saves them to main.
+# release.yml calls this for every release. Run it by hand for a release that is already out.
+#
+# It uploads to the AUR only if the AUR_SSH_PRIVATE_KEY secret is set. To set that up once:
+#   1. Make an account on aur.archlinux.org and a key for it: ssh-keygen -t ed25519 -f aur
+#   2. Paste aur.pub into "SSH Public Key" under My Account.
+#   3. Save the contents of the file "aur" as the repository secret AUR_SSH_PRIVATE_KEY.
+# The first upload creates the packages.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version, without the v (e.g. 1.2.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  aur:
+    name: Build and publish AUR packages
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Update and build both packages
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::'$VERSION' isn't a release version"; exit 1; }
+          # makepkg refuses to run as root.
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder packaging/aur
+          cat > /tmp/build.sh <<'EOF'
+          set -euo pipefail
+          for pkg in asusdisplay-bin asusdisplay; do
+            cd "$1/packaging/aur/$pkg"
+            # A rerun for the same version keeps its pkgrel.
+            grep -qx "pkgver=$VERSION" PKGBUILD || sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+            updpkgsums
+            makepkg --printsrcinfo > .SRCINFO
+            makepkg --syncdeps --noconfirm
+          done
+          EOF
+          sudo -H -u builder env VERSION="$VERSION" bash /tmp/build.sh "$PWD"
+
+      - name: Save the packages to main
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/aur/*/PKGBUILD packaging/aur/*/.SRCINFO
+          if ! git diff --cached --quiet; then
+            git commit -m "Update AUR packages to v$VERSION [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload to the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::notice::Not uploaded to the AUR: the AUR_SSH_PRIVATE_KEY secret isn't set."
+            exit 0
+          fi
+          ssh_dir="$(mktemp -d)"
+          (umask 077; printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$ssh_dir/key")
+          # Fingerprint SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4, see https://archlinux.org/news/aur-migration-new-ssh-hostkeys/
+          echo 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' > "$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
+          for pkg in asusdisplay asusdisplay-bin; do
+            git clone "ssh://aur@aur.archlinux.org/$pkg.git" "$ssh_dir/$pkg"
+            cp "packaging/aur/$pkg/PKGBUILD" "packaging/aur/$pkg/.SRCINFO" packaging/aur/LICENSE "$ssh_dir/$pkg/"
+            git -C "$ssh_dir/$pkg" add PKGBUILD .SRCINFO LICENSE
+            if ! git -C "$ssh_dir/$pkg" diff --cached --quiet; then
+              git -C "$ssh_dir/$pkg" commit -m "Update to $VERSION"
+              git -C "$ssh_dir/$pkg" push origin HEAD:master
+            fi
+          done

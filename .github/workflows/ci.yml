@@ -24,7 +24,6 @@ jobs:
           echo "Workspace version: $ver"
           grep -q "^version = \"$ver\"" gui/Cargo.toml
           grep -q "version = \"$ver\"" flake.nix
-          grep -q "^pkgver=$ver" packaging/aur/PKGBUILD
           grep -q "#define AppVersion \"$ver\"" packaging/windows/installer.iss
           grep -q "v$ver" README.md
 
@@ -38,7 +37,7 @@ jobs:
           done
 
           # Verify LF line endings on tracked text source/doc files
-          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' | xargs -r grep -l $'\r'; then
+          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' 'packaging/aur/*' | xargs -r grep -l $'\r'; then
             echo "CRLF line endings found (violates .gitattributes eol=lf)"; exit 1
           fi
 

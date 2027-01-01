@@ -158,6 +158,18 @@ chmod +x AsusDisplay-1.2.2-x86_64.AppImage
 
 You can also run the bundled CLI with `./AsusDisplay-1.2.2-x86_64.AppImage --cli list`.
 
+**Arch Linux:** build the package from this repository. `asusdisplay-bin` uses the released binaries,
+`asusdisplay` (the folder next to it) compiles them on your machine. Both set up the `i2c-dev` module and
+udev permissions:
+
+```sh
+git clone https://github.com/KharalDipendra/AsusDisplay
+cd AsusDisplay/packaging/aur/asusdisplay-bin
+makepkg -si
+```
+
+They aren't on the AUR yet. Once they are, `yay -S asusdisplay-bin` will do the same.
+
 **Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 
 **NixOS:** run directly with `nix run github:KharalDipendra/AsusDisplay` (enable

@@ -1,0 +1,63 @@
+# Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
+pkgname=asusdisplay
+pkgver=1.2.1
+pkgrel=1
+pkgdesc="Control ASUS monitors over DDC/CI, a free alternative to ASUS DisplayWidget Center"
+arch=('x86_64')
+url="https://github.com/KharalDipendra/AsusDisplay"
+license=('MIT')
+depends=(
+    'curl'
+    'fontconfig'
+    'glibc'
+    'hicolor-icon-theme'
+    'libgcc'
+    'libglvnd'
+    'libxcb'
+    'libxkbcommon'
+    'libxkbcommon-x11'
+    'vulkan-icd-loader'
+    'wayland'
+)
+makedepends=('cargo')
+optdepends=(
+    'colord: install colour profiles'
+    'glib2: dim when idle and switch dark mode on GNOME'
+    'libkscreen: HDR and rotation on Plasma'
+    'xdotool: switch profiles per app on X11'
+    'xorg-xrandr: match monitors to screens and rotate them on X11'
+    'xprintidle: dim when idle on X11'
+)
+options=('!debug') # the release profile strips the binaries
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('4aa225edc8f9dbce21a28983f6b1a8a4e5b552e7f0c0d8c641cdd84e41961e71')
+
+prepare() {
+    cd "AsusDisplay-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "AsusDisplay-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release --workspace
+}
+
+check() {
+    cd "AsusDisplay-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --workspace
+}
+
+package() {
+    cd "AsusDisplay-$pkgver"
+    install -Dm755 -t "$pkgdir/usr/bin" target/release/asusdisplay target/release/asusdisplay-gui
+    install -Dm644 -t "$pkgdir/usr/share/applications" linux/asusdisplay.desktop
+    install -Dm644 gui/assets/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
+    install -Dm644 linux/i2c-dev.conf "$pkgdir/usr/lib/modules-load.d/asusdisplay.conf"
+    install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" linux/60-asusdisplay-i2c.rules
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

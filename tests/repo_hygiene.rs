@@ -49,12 +49,6 @@ fn version_sync_across_all_manifests() {
         "flake.nix version out of sync with Cargo.toml ({ver})"
     );
 
-    let pkgbuild = read_text("packaging/aur/PKGBUILD");
-    assert!(
-        pkgbuild.lines().any(|l| l.trim() == format!("pkgver={ver}")),
-        "packaging/aur/PKGBUILD pkgver out of sync with Cargo.toml ({ver})"
-    );
-
     let iss = read_text("packaging/windows/installer.iss");
     assert!(
         iss.contains(&format!("#define AppVersion \"{ver}\""))
@@ -75,6 +69,32 @@ fn version_sync_across_all_manifests() {
         readme.contains(&format!("asusdisplay_{ver}_amd64.deb")),
         "README.md .deb link out of sync with {ver}"
     );
+}
+
+/// The AUR packages describe the last published release, so they may be behind Cargo.toml: a package can't hold the checksum of
+/// an archive it is part of. aur.yml updates them after each release.
+#[test]
+fn aur_packages_have_checksums_and_match_their_srcinfo() {
+    let number = |v: &str| -> Vec<u32> { v.split('.').map(|n| n.parse().expect("numeric version")).collect() };
+    for pkg in ["asusdisplay", "asusdisplay-bin"] {
+        let build = read_text(&format!("packaging/aur/{pkg}/PKGBUILD"));
+        let srcinfo = read_text(&format!("packaging/aur/{pkg}/.SRCINFO"));
+        let var = |name: &str| build.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('=')).unwrap_or_else(|| panic!("{pkg}: no {name}"));
+        let ver = var("pkgver");
+        assert!(number(ver) <= number(&workspace_version()), "{pkg} {ver} is newer than Cargo.toml");
+        let sum = var("sha256sums").trim_matches(['(', ')', '\'']);
+        assert!(sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()), "{pkg}: sha256sums must be one real checksum, got {sum}");
+
+        let mut want = vec![format!("pkgbase = {pkg}"), format!("pkgname = {pkg}"), format!("\tpkgver = {ver}"), format!("\tpkgrel = {}", var("pkgrel")), format!("\tsha256sums = {sum}")];
+        let mut array = None;
+        for line in build.lines() {
+            if let Some(name) = line.strip_suffix("=(") { array = Some(name); }
+            else if line == ")" { array = None; }
+            else if let Some(name) = array { want.push(format!("\t{name} = {}", line.trim().trim_matches('\''))); }
+        }
+        assert!(want.iter().any(|l| l == "\tdepends = glibc"), "{pkg}: depends wasn't read");
+        for l in want { assert!(srcinfo.lines().any(|s| s == l), "{pkg}: .SRCINFO lacks {l:?}, run makepkg --printsrcinfo > .SRCINFO"); }
+    }
 }
 
 #[test]
@@ -165,6 +185,10 @@ fn zero_crlf_in_tracked_source_and_docs() {
         root.join("gui/Cargo.toml"),
         root.join("README.md"),
         root.join(".github/workflows/ci.yml"),
+        root.join("packaging/aur/asusdisplay/PKGBUILD"),
+        root.join("packaging/aur/asusdisplay/.SRCINFO"),
+        root.join("packaging/aur/asusdisplay-bin/PKGBUILD"),
+        root.join("packaging/aur/asusdisplay-bin/.SRCINFO"),
     ];
     collect_files(&root.join("src"), &["rs"], &mut files);
     collect_files(&root.join("gui/src"), &["rs"], &mut files);

@@ -1,0 +1,44 @@
+# Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
+pkgname=asusdisplay-bin
+pkgver=1.2.1
+pkgrel=1
+pkgdesc="Control ASUS monitors over DDC/CI, a free alternative to ASUS DisplayWidget Center"
+arch=('x86_64')
+url="https://github.com/KharalDipendra/AsusDisplay"
+license=('MIT')
+depends=(
+    'curl'
+    'fontconfig'
+    'glibc'
+    'hicolor-icon-theme'
+    'libgcc'
+    'libglvnd'
+    'libxcb'
+    'libxkbcommon'
+    'libxkbcommon-x11'
+    'vulkan-icd-loader'
+    'wayland'
+)
+optdepends=(
+    'colord: install colour profiles'
+    'glib2: dim when idle and switch dark mode on GNOME'
+    'libkscreen: HDR and rotation on Plasma'
+    'xdotool: switch profiles per app on X11'
+    'xorg-xrandr: match monitors to screens and rotate them on X11'
+    'xprintidle: dim when idle on X11'
+)
+provides=("asusdisplay=$pkgver")
+conflicts=('asusdisplay')
+options=('!debug' '!strip') # already stripped
+source=("$url/releases/download/v$pkgver/asusdisplay-v$pkgver-linux-x86_64.tar.gz")
+sha256sums=('77a1244275fabfdbb003f065eb5a1b55816dbb09a4bd94fdb6d2e1848723be3b')
+
+package() {
+    cd "asusdisplay-v$pkgver-linux-x86_64"
+    install -Dm755 -t "$pkgdir/usr/bin" asusdisplay asusdisplay-gui
+    install -Dm644 -t "$pkgdir/usr/share/applications" linux/asusdisplay.desktop
+    install -Dm644 icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/asusdisplay.png"
+    install -Dm644 linux/i2c-dev.conf "$pkgdir/usr/lib/modules-load.d/asusdisplay.conf"
+    install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" linux/60-asusdisplay-i2c.rules
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}
