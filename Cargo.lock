@@ -382,6 +382,8 @@ name = "asusdisplay"
 version = "1.2.2"
 dependencies = [
  "clap",
+ "crc32fast",
+ "flate2",
  "libc",
  "serde",
  "serde_json",

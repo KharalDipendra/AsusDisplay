@@ -4,6 +4,7 @@ pub mod caps;
 pub mod catalog;
 pub mod ddc_wire;
 pub mod edid;
+pub mod registry;
 
 pub type Result<T> = std::result::Result<T, String>;
 

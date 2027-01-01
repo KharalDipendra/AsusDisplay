@@ -11,6 +11,7 @@ pub use crate::protocol::parse_number;
 use crate::protocol::caps::{self, Capabilities};
 use crate::protocol::catalog::{self, Feature, Kind, ProductLine};
 use crate::protocol::edid::Edid;
+use crate::protocol::registry::{MonitorRegistry, ProfileMatch};
 use crate::protocol::{Result, Vcp, format_fw_label, parse_bool};
 use crate::transport::Ddc;
 
@@ -30,6 +31,7 @@ pub struct Support { #[serde(flatten)] pub feature: Feature, pub reason: String 
 pub struct Monitor {
     pub id: String, pub connector: Option<String>, pub model: String, pub edid: Option<Edid>,
     product_line: ProductLine, is_oled: bool, is_dock: bool, is_self_cal: bool, is_asus: bool, usage_time_unit: catalog::UsageTimeUnit,
+    profile: ProfileMatch<'static>,
     ddc: Box<dyn Ddc>, caps: Option<Result<Capabilities>>, use_cache: bool, skip_sleeps: bool,
     version: Option<Option<Vcp>>, shadow: [Option<Vcp>; 256],
     table_features: Option<Vec<Feature>>, feature_index: HashMap<&'static str, usize>, supported_indices: Option<Vec<usize>>,
@@ -38,11 +40,10 @@ pub struct Monitor {
 impl Monitor {
     pub fn new(ddc: Box<dyn Ddc>, id: String, connector: Option<String>, edid: Option<Edid>, os_name: Option<String>) -> Monitor {
         let model = edid.as_ref().and_then(|e| e.name.clone()).or(os_name).unwrap_or_else(|| "unknown".into());
-        let product_line = ProductLine::from_model(&model);
-        let is_asus = edid.as_ref().is_some_and(|e| e.manufacturer == "AUS") || product_line != ProductLine::Unknown;
+        let profile = MonitorRegistry::global().match_monitor(edid.as_ref().map(|e| e.manufacturer.as_str()), &model);
         Monitor {
-            id, connector, edid, product_line, is_asus, ddc,
-            is_oled: catalog::is_oled(&model), is_dock: catalog::is_dock(&model), is_self_cal: catalog::is_self_calibration(&model), usage_time_unit: catalog::usage_time_unit(&model), model,
+            id, connector, edid, ddc, model, product_line: profile.product_line(), is_asus: profile.is_asus(),
+            is_oled: profile.is_oled(), is_dock: profile.is_dock(), is_self_cal: profile.is_self_calibration(), usage_time_unit: profile.usage_time_unit(), profile,
             caps: None, use_cache: false, skip_sleeps: false, version: None, shadow: [None; 256],
             table_features: None, feature_index: HashMap::new(), supported_indices: None,
         }
@@ -51,6 +52,10 @@ impl Monitor {
     pub fn set_use_cache(&mut self, use_cache: bool) { self.use_cache = use_cache; }
     pub fn set_skip_sleeps(&mut self, skip: bool) { self.skip_sleeps = skip; }
     #[inline] pub fn is_asus(&self) -> bool { self.is_asus }
+    /// The registry's entry for this monitor: category, how far its facts are checked, and where they come from.
+    #[inline] pub fn profile_match(&self) -> ProfileMatch<'static> { self.profile }
+    /// Its EDID names another maker, so its private codes aren't ASUS's whatever 0xEF reads. Without an EDID, 0xEF decides.
+    fn is_other_maker(&self) -> bool { self.edid.is_some() && !self.is_asus }
     #[inline] pub fn product_line(&self) -> ProductLine { self.product_line }
     #[inline] pub fn is_oled(&self) -> bool { self.is_oled }
     #[inline] pub fn is_dock(&self) -> bool { self.is_dock }
@@ -95,7 +100,7 @@ impl Monitor {
             self.caps = Some(if let Some(c) = key.as_deref().and_then(|k| caps::load_cached_with_fw(k, live_fw)) { Ok(Capabilities::parse(&c)) } else {
                 match self.ddc.capabilities() {
                     Ok(raw) => { if let Some(k) = &key { caps::save_cached_with_fw(k, &raw, live_fw); } Ok(Capabilities::parse(&raw)) }
-                    Err(e) => caps::fallback(&self.model).map(Capabilities::parse).ok_or(e),
+                    Err(e) => self.profile.stand_in_caps().map(Capabilities::parse).ok_or(e),
                 }
             });
         }
@@ -117,9 +122,9 @@ impl Monitor {
     pub fn is_blocked(&mut self, code: u8) -> bool {
         if self.old_layout() { self.ensure_catalog(); return !self.table_features.as_ref().expect("catalog").iter().any(|f| f.code == code && !f.force && !matches!(f.kind, Kind::Action | Kind::Info)); }
         let nt = self.new_table();
-        Self::is_blocked_code(code, nt)
+        Self::is_blocked_code(code, nt) || (catalog::is_private(code) && (self.is_other_maker() || self.capabilities().is_err()))
     }
-    pub fn is_asus_vcp(&mut self) -> bool { self.version().is_some_and(|v| catalog::is_asus_vendor(v.current)) }
+    pub fn is_asus_vcp(&mut self) -> bool { !self.is_other_maker() && self.version().is_some_and(|v| catalog::is_asus_vendor(v.current)) }
     pub fn get_vcp(&mut self, code: u8) -> Result<Vcp> { self.raw_get(code) }
     pub fn set_vcp(&mut self, code: u8, value: u16) -> Result<()> { self.raw_set(code, value) }
 
@@ -152,6 +157,7 @@ impl Monitor {
     fn ensure_catalog(&mut self) {
         if self.table_features.is_some() { return; }
         let mut feats = if self.old_layout() { catalog::old_layout_features(&self.model) } else { let nt = self.new_table(); catalog::all_for_table(&self.model, nt) };
+        if self.is_other_maker() { feats.retain(|f| !catalog::is_private(f.code)); }
         feats.sort_by_key(Feature::group_rank);
         self.feature_index = feats.iter().enumerate().map(|(i, f)| (f.key, i)).collect();
         self.table_features = Some(feats);
@@ -225,6 +231,7 @@ impl Monitor {
     pub fn write(&mut self, f: &Feature, input: &str, force: bool) -> Result<()> {
         if f.kind == Kind::Info { return Err(format!("{} is read-only", f.key)); }
         if f.force && !force { return Err(format!("{}: {} Use --force to do it anyway.", f.key, f.note.unwrap_or("disruptive."))); }
+        if !force && needs_caps(f) && self.capabilities().is_err() { return Err(format!("{} didn't say which settings it has, so {} may mean something else on it. Use --force to send it anyway.", self.model, f.key)); }
         let input = input.trim();
         match f.kind {
             Kind::Continuous if f.packed => { let v = self.packed_slider_raw(f, input)?; self.raw_set(f.code, v)?; }
@@ -425,10 +432,14 @@ pub fn choice_is_declared(f: &Feature, value: u16, declared: &[u16]) -> bool {
     f.mask == 0x00FF && declared.contains(&(value & 0xFF))
 }
 
+/// Settings on ASUS's own codes. Without the monitor's list, offering or changing one would be a guess; standard MCCS settings are safe to try.
+fn needs_caps(f: &Feature) -> bool { f.kind != Kind::Info && (catalog::is_private(f.code) || f.group == "Spatial" || matches!(f.code, catalog::PD_IN | catalog::PD_OUT)) }
+
 fn support_reason_with(f: &Feature, is_asus_vcp: bool, is_oled: bool, caps: Option<&Capabilities>) -> Option<String> {
     if catalog::is_private(f.code) && !is_asus_vcp { return Some("ASUS-only setting; this isn't an ASUS monitor".into()); }
     if f.hide_oled && is_oled { return Some("not used on OLED panels".into()); }
-    let Some(values) = caps?.values(f.code) else { return Some(format!("not advertised (VCP 0x{:02X})", f.code)); };
+    let Some(caps) = caps else { return needs_caps(f).then(|| "the monitor didn't say which settings it has".into()) };
+    let Some(values) = caps.values(f.code) else { return Some(format!("not advertised (VCP 0x{:02X})", f.code)); };
     if f.kind == Kind::Toggle && values.len() == 1 && values[0] & f.bit == 0 { return Some("not in the monitor's toggle set".into()); }
     if !f.need.is_empty() && !f.need.iter().any(|v| values.contains(v)) { return Some("not available on this monitor".into()); }
     if f.avoid.iter().any(|v| values.contains(v)) { return Some("marked not available".into()); }

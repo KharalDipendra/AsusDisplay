@@ -1,5 +1,7 @@
 //! Minimal EDID 1.3/1.4 parser extracting manufacturer PNP ID, monitor name, and serial string.
 
+use super::registry::MonitorRegistry;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edid {
     pub manufacturer: String,
@@ -21,6 +23,12 @@ impl Edid {
             let raw = d[5..].split(|&b| b == b'\n').next().unwrap_or_default();
             let text = String::from_utf8_lossy(raw).trim().to_string();
             if d[3] == 0xFC { edid.name = Some(text); } else { edid.serial = Some(text); }
+        }
+        // Some EDIDs only say "ROG", "ASUS" or nothing at all: the product code still tells which model it is.
+        if edid.name.as_deref().is_none_or(|n| n.is_empty() || n.eq_ignore_ascii_case("ASUS") || n.eq_ignore_ascii_case("ROG"))
+            && let Some(m) = MonitorRegistry::global().model_by_edid_code(&edid.manufacturer, u16::from_le_bytes([data[10], data[11]]))
+        {
+            edid.name = Some(m.model.clone());
         }
         Some(edid)
     }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::monitor::Monitor;
 use crate::protocol::catalog::ProductLine;
+use crate::protocol::registry::FirmwareScope;
 pub use crate::protocol::format_fw_label;
 use crate::protocol::Result;
 use crate::transport::http;
@@ -67,6 +68,7 @@ fn probe_newest(candidates: &[(u16, Option<u16>, String)]) -> Option<usize> {
 }
 
 pub fn check_monitor(mon: &mut Monitor) -> Result<FirmwareCheckResult> {
+    if mon.profile_match().firmware_scope() == FirmwareScope::OutOfScope { return Err(format!("{} isn't an ASUS monitor, so there is no firmware to check", mon.model)); }
     let scalar = mon.firmware_raw().ok_or_else(|| format!("couldn't read firmware version from {}", mon.model))?;
     let mcu = mon.is_self_calibration().then(|| mon.mcu_firmware_raw()).flatten();
     let candidates = candidate_urls(&mon.model, mon.product_line(), scalar, mcu);

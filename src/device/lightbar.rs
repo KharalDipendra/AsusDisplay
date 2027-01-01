@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::platform::{load_json, save_json};
 use crate::protocol::Result;
+use crate::protocol::registry::{MonitorRegistry, UsbKind};
 use crate::transport::hid::{self, HidDevice, HidFilter};
 
-pub const VID: u16 = 0x0B05;
-pub const PID: u16 = 0x1AC8;
 const REPORT_ID: u8 = 0xEC;
 const REPORT_LEN: usize = 65;
-const HID_FILTER: HidFilter = HidFilter { vid: VID, pid: PID, usage_pages: &[], min_output_len: REPORT_LEN as u16, min_feature_len: 0 };
+/// What the control interface looks like. The USB ids come from the registry.
+const HID_FILTER: HidFilter = HidFilter { vid: 0, pid: 0, usage_pages: &[], min_output_len: REPORT_LEN as u16, min_feature_len: 0 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect { Static = 1, Breath = 2, Strobe = 3, Cycle = 4, Rainbow = 5 }
@@ -80,7 +80,9 @@ fn cstr(slice: &[u8]) -> Option<String> {
 }
 
 pub struct LightBar { dev: HidDevice }
-pub fn find() -> Vec<LightBar> { hid::enumerate(&HID_FILTER).into_iter().map(|dev| LightBar { dev }).collect() }
+pub fn find() -> Vec<LightBar> {
+    MonitorRegistry::global().usb_of(UsbKind::LightBar).flat_map(|u| hid::enumerate(&HidFilter { vid: u.vid, pid: u.pid, ..HID_FILTER })).map(|dev| LightBar { dev }).collect()
+}
 
 impl LightBar {
     pub fn path(&self) -> &str { self.dev.path() }

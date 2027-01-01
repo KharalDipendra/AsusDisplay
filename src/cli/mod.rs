@@ -7,7 +7,7 @@ use asusdisplay::dial::{self, DialInfo, DialMode};
 use asusdisplay::lightbar::{self, Effect, LightBarHwState};
 use asusdisplay::updater::{self, ApplyOutcome};
 use asusdisplay::{
-    Feature, Kind, Monitor, Options, ProductLine, Reading, Result, color_report, firmware, icc,
+    Feature, Kind, Monitor, Options, ProductLine, ProfileMatch, Reading, Result, color_report, firmware, icc,
     os_controls, parse_number, profiles, report, zenscreen,
 };
 use clap::{Parser, Subcommand};
@@ -107,6 +107,9 @@ fn parse_bool_arg(s: &str) -> Result<bool> {
         "enable" | "enabled" => Some(true), "disable" | "disabled" => Some(false), _ => None,
     }).ok_or_else(|| format!("expected on/off, got '{s}'"))
 }
+fn profile_json(p: &ProfileMatch) -> Value {
+    json!({ "model": p.model.map(|m| &m.model), "category": p.category(), "trust": p.trust, "verified": p.is_verified(), "evidence": p.evidence(), "color": p.color_profile(), "firmware": p.firmware_scope() })
+}
 fn reading_json(f: &Feature, r: &Reading, mon: Option<(&str, &str)>) -> Value {
     let mut o = json!({ "key": f.key, "label": f.label, "code": format!("0x{:02X}", f.code), "current": r.current, "max": r.max, "text": r.text, "unavailable": r.unavailable, "on": r.on, "selected": r.selected });
     if let Some(m) = o.as_object_mut() {
@@ -131,7 +134,7 @@ fn run(cli: &Cli) -> Result<()> {
             monitors.iter().enumerate().map(|(i, m)| json!({
                 "index": i, "model": m.model, "id": m.id, "connector": m.connector,
                 "manufacturer": m.edid.as_ref().map(|e| &e.manufacturer), "serial": m.edid.as_ref().and_then(|e| e.serial.as_deref()),
-                "product_line": m.product_line(), "is_asus": m.is_asus(), "is_oled": m.is_oled(),
+                "product_line": m.product_line(), "is_asus": m.is_asus(), "is_oled": m.is_oled(), "profile": profile_json(&m.profile_match()),
             })).collect()
         } else { Vec::new() };
         return emit(cli.json, &items, || for (i, m) in monitors.iter().enumerate() {

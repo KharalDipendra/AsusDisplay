@@ -1,6 +1,6 @@
 # Unmapped ASUS DisplayWidget Center Hardware Reference
 
-Implemented VCP codes, bitmasks, and product-line tables live in `src/protocol/catalog.rs` and `src/protocol/caps.rs`.
+Implemented VCP codes and bitmasks live in `src/protocol/catalog.rs`. Which model gets what (category, product line, trust, quirks, stand-in capabilities) is data: edit `data/monitors.json`, then run `cargo run --example pack_monitors` to update `assets/monitors.bin`.
 This file records only reverse-engineered DWC protocol details **not yet mapped in code**.
 
 ## Unmapped `ToggleSettings2` (VCP `0xFD`) bits

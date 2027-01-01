@@ -1,7 +1,8 @@
 //! ASUS DDC/CI feature catalog using static `Cow<'static, ...>` tables (0 alloc for choices).
 
 use std::borrow::Cow;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use super::registry::{ColorTemps, MonitorRegistry, ProfileMatch};
 
 macro_rules! vcp_consts { ($($name:ident = $val:expr),* $(,)?) => { $(pub const $name: u8 = $val;)* }; }
 vcp_consts!(
@@ -13,45 +14,26 @@ vcp_consts!(
     RESET_MODE = 0xEC, VERSION = 0xEF, TABLE_VERSION = 0xEF, HDR_LEGACY = 0xF8, TOGGLES = 0xFD, FIRMWARE = 0xFF,
 );
 
-#[inline] fn contains_ascii_ci(h: &[u8], n: &[u8]) -> bool { !n.is_empty() && h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)) }
 /// The model name without the brand some EDIDs put in front ("ROG XG27UQ", "ASUS VG278"), so every model check sees the bare model.
 pub fn bare_model(model: &str) -> &str {
     let m = model.trim();
     match m.split_once(' ') { Some((p, rest)) if p.eq_ignore_ascii_case("ASUS") || p.eq_ignore_ascii_case("ROG") => rest.trim_start(), _ => m }
 }
-#[inline] fn ascii_prefix2(s: &str) -> Option<[u8; 2]> { let b = bare_model(s).as_bytes(); (b.len() >= 2).then(|| [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()]) }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ProductLine { Gaming, MainStream, Portable, ProArt, Unknown }
-impl ProductLine {
-    pub fn from_model(model: &str) -> ProductLine {
-        let b = bare_model(model).as_bytes();
-        if b.len() < 5 { return ProductLine::Unknown; }
-        if contains_ascii_ci(b, b"_d") { return ProductLine::Gaming; }
-        match [b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()] {
-            [b'v', b'g'] | [b'p', b'g'] | [b'x', b'g'] => ProductLine::Gaming,
-            [b'v', b'x' | b'p' | b'y' | b'z' | b'u' | b'a' | b't'] | [b'b', b'e'] => ProductLine::MainStream,
-            [b'm', b'b' | b'q'] => ProductLine::Portable,
-            [b'p', b'a' | b'q'] => ProductLine::ProArt,
-            _ => ProductLine::Unknown,
-        }
-    }
-}
+/// Which set of private settings a monitor has. `Healthcare` (HA / MH clinical displays) only names them: they get no product line's own settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProductLine { Gaming, MainStream, Portable, ProArt, Unknown, Healthcare }
+impl ProductLine { pub fn from_model(model: &str) -> ProductLine { profile(model).product_line() } }
 
-pub fn is_oled(model: &str) -> bool {
-    let b = bare_model(model).as_bytes();
-    contains_ascii_ci(b, b"mq") || (matches!(ascii_prefix2(model), Some([b'v', b'g'] | [b'p', b'g'] | [b'x', b'g'])) && matches!(b.get(6).map(u8::to_ascii_lowercase), Some(b'd' | b'w')))
-}
-pub fn is_dock(model: &str) -> bool { contains_ascii_ci(model.trim().as_bytes(), b"_d") }
-pub fn is_self_calibration(model: &str) -> bool { ["pa32dc", "pa24us", "pa32ucxr", "pa32uce", "pa27ucge"].iter().any(|&t| bare_model(model).eq_ignore_ascii_case(t)) }
+fn profile(model: &str) -> ProfileMatch<'static> { MonitorRegistry::global().match_model(model) }
+pub fn is_oled(model: &str) -> bool { profile(model).is_oled() }
+pub fn is_dock(model: &str) -> bool { profile(model).is_dock() }
+pub fn is_self_calibration(model: &str) -> bool { profile(model).is_self_calibration() }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum UsageTimeUnit { Hours, Minutes }
-
-pub fn usage_time_unit(model: &str) -> UsageTimeUnit {
-    if ["pa32qcv"].iter().any(|&t| bare_model(model).eq_ignore_ascii_case(t)) { UsageTimeUnit::Minutes } else { UsageTimeUnit::Hours }
-}
+pub enum UsageTimeUnit { #[default] Hours, Minutes }
+pub fn usage_time_unit(model: &str) -> UsageTimeUnit { profile(model).usage_time_unit() }
 
 pub fn format_usage_time(raw: u16, unit: UsageTimeUnit) -> String {
     match unit {
@@ -238,10 +220,8 @@ fn modes_choices(l: ProductLine, hi: bool) -> &'static [Choice] {
 fn shortcut_choices(l: ProductLine, hi: bool) -> &'static [Choice] {
     match (l, hi) { (ProductLine::ProArt, false) => SHORTCUTS_PROART_LO, (ProductLine::ProArt, true) => SHORTCUTS_PROART_HI, (ProductLine::MainStream, false) => SHORTCUTS_MAINSTREAM_LO, (ProductLine::MainStream, true) => SHORTCUTS_MAINSTREAM_HI, (ProductLine::Portable, false) => SHORTCUTS_PORTABLE_LO, (ProductLine::Portable, true) => SHORTCUTS_PORTABLE_HI, (_, false) => SHORTCUTS_GAMING_LO, (_, true) => SHORTCUTS_GAMING_HI }
 }
-fn color_temps(model: &str, line: ProductLine) -> &'static [Choice] {
-    if line == ProductLine::ProArt { CT_PROART }
-    else if matches!(ascii_prefix2(model), Some([b'v', b'x' | b'p' | b'y' | b'z' | b'u' | b'a' | b't' | b'g'] | [b'b', b'e'] | [b'm', b'b'])) { CT_WARM }
-    else { CT_GAMING }
+fn color_temps(model: &str) -> &'static [Choice] {
+    match profile(model).color_temps() { ColorTemps::ProArt => CT_PROART, ColorTemps::Warm => CT_WARM, ColorTemps::Kelvin => CT_GAMING }
 }
 
 pub fn dock_features() -> Vec<Feature> {
@@ -272,7 +252,7 @@ fn build_features(model: &str, filter_table: Option<Table>) -> Vec<Feature> {
 
     for f in [
         s("brightness", "Brightness", BRIGHTNESS, "Picture"), s("contrast", "Contrast", CONTRAST, "Picture"),
-        c("color-temp", "Color Temperature", COLOR_TEMP, "Picture", color_temps(model, line)).mask(0x00FF),
+        c("color-temp", "Color Temperature", COLOR_TEMP, "Picture", color_temps(model)).mask(0x00FF),
         s("red", "Red Gain", RED_GAIN, "Color"), s("green", "Green Gain", GREEN_GAIN, "Color"), s("blue", "Blue Gain", BLUE_GAIN, "Color"),
         s("sat-red", "Saturation: Red", 0x59, "Color"), s("sat-yellow", "Saturation: Yellow", 0x5A, "Color"), s("sat-green", "Saturation: Green", 0x5B, "Color"),
         s("sat-cyan", "Saturation: Cyan", 0x5C, "Color"), s("sat-blue", "Saturation: Blue", 0x5D, "Color"), s("sat-magenta", "Saturation: Magenta", 0x5E, "Color"),
@@ -360,7 +340,7 @@ const OLD_CROSSHAIRS: &[Choice] = choices![
 pub const OLD_CROSSHAIR: u8 = 0xEC;
 /// How much further than its reported limit an old-layout crosshair can go. With a Dial on, the XG27UQ reports 3722 x 2042, but its own
 /// menu reaches 3774 x 2094 (issue #11, read with Red Dial). The Target Points' limit is right; the Crosshairs' hasn't been measured.
-pub fn old_crosshair_extra(model: &str, crosshair: u16) -> u16 { if model.to_ascii_uppercase().contains("XG27UQ") && matches!(crosshair, 1 | 2) { 52 } else { 0 } }
+pub fn old_crosshair_extra(model: &str, crosshair: u16) -> u16 { profile(model).crosshair_extra(crosshair) }
 const OLD_TIMER: &[Choice] = choices![(0, "off", "Off"), (30, "30", "30 min"), (40, "40", "40 min"), (50, "50", "50 min"), (60, "60", "60 min"), (90, "90", "90 min")];
 const OLD_SHADOW_BOOST: &[Choice] = choices![(0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (0xFF, "dynamic", "Dynamic Adjustment")];
 const OLD_GAMMA: &[Choice] = choices![(0x50, "1.8", "1.8"), (0x64, "2.0", "2.0"), (0x78, "2.2", "2.2"), (0x8C, "2.4", "2.4"), (0x96, "2.5", "2.5"), (0xA0, "2.6", "2.6")];

@@ -17,6 +17,7 @@ pub use platform::{config_dir, daemon_ipc, icc, os_controls, report};
 pub use protocol::caps::{Capabilities, clear_cache as clear_caps_cache};
 pub use protocol::catalog::{Choice, Feature, Kind, ProductLine, UsageTimeUnit};
 pub use protocol::edid::Edid;
+pub use protocol::registry::{Category, MonitorRegistry, ProfileMatch, ProfileTrust};
 pub use protocol::{Result, Vcp, parse_number};
 pub use transport::{Ddc, Options, discovery_hint, http};
 pub use update as updater;
@@ -26,7 +27,7 @@ pub use update as updater;
 pub fn dedup_mq149cd(monitors: &mut Vec<Monitor>) {
     let mut seen_primary = false;
     monitors.retain_mut(|m| {
-        if !m.model.as_bytes().windows(7).any(|w| w.eq_ignore_ascii_case(b"mq149cd")) { return true; }
+        if !m.profile_match().has_clone_outputs() { return true; }
         if let Ok(v) = m.get_vcp(0xF2) && (v.current >> 8) == 2 && v.current != 0x0205 && (v.current & 0xFF) != 254 {
             if seen_primary { return false; }
             seen_primary = true;

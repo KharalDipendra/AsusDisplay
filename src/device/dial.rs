@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::monitor::Monitor;
 use crate::protocol::Result;
+use crate::protocol::registry::{MonitorRegistry, UsbKind};
 use crate::transport::hid::{self, HidDevice, HidFilter};
 
-pub const VID: u16 = 0x0B05;
-pub const PID: u16 = 0x1CE0;
 const FEATURE_REPORT_ID: u8 = 0x0A;
 const CMD_SET: u8 = 0xC0;
 const CMD_GET: u8 = 0xC1;
-const HID_FILTER: HidFilter = HidFilter { vid: VID, pid: PID, usage_pages: &[(0xFFC0, 0x0E), (0xFF00, 0x01)], min_output_len: 0, min_feature_len: 32 };
+/// What the control interface looks like. The USB ids come from the registry.
+const HID_FILTER: HidFilter = HidFilter { vid: 0, pid: 0, usage_pages: &[(0xFFC0, 0x0E), (0xFF00, 0x01)], min_output_len: 0, min_feature_len: 32 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DialMode { MicrosoftRadial = 1, AsusRadial = 2, CaliContrO = 3, Calibration = 4 }
@@ -67,7 +67,7 @@ pub fn claim_monitor_dial(mon: &mut Monitor) -> Result<()> {
 pub struct DialDevice { dev: HidDevice, queued: VecDeque<DialEvent> }
 
 pub fn find() -> Vec<DialDevice> {
-    hid::enumerate(&HID_FILTER).into_iter().filter_map(|dev| {
+    MonitorRegistry::global().usb_of(UsbKind::Dial).flat_map(|u| hid::enumerate(&HidFilter { vid: u.vid, pid: u.pid, ..HID_FILTER })).filter_map(|dev| {
         #[cfg(target_os = "linux")] let mut dev = dev;
         #[cfg(target_os = "linux")] let _ = dev.set_nonblocking(true);
         let mut d = DialDevice { dev, queued: VecDeque::new() };
