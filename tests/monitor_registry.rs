@@ -252,7 +252,7 @@ fn offered_private(m: &mut Monitor) -> Vec<&'static str> { m.features(false).ite
 
 #[test]
 fn unverified_monitors_need_their_own_capabilities_before_anything_private() {
-    for name in ["XG27UCS", "XG27NEW99", "VG27AQ3A", "VA24EHE", "MB16AC", "HA3281A", "QQ99NEW"] {
+    for name in ["XG27UCS", "XG27NEW99", "VG27AQ3A", "VA24EHE", "MB16AC", "HA3281A", "PA99XX", "PQ99VX", "XG99_D", "QQ99NEW"] {
         let (mut m, writes) = monitor("AUS", name, None);
         assert!(!m.profile_match().is_verified(), "{name}");
         assert_eq!(offered_private(&mut m), [""; 0], "{name}");
@@ -261,6 +261,10 @@ fn unverified_monitors_need_their_own_capabilities_before_anything_private() {
             let input = f.choices.first().map_or("1", |c| c.name.as_ref()).to_string();
             assert!(m.write(&f, &input, false).is_err(), "{name} {}", f.key);
         }
+        // --force still sends it.
+        let f = m.feature("blue-light").unwrap();
+        m.write(&f, "2", true).unwrap();
+        assert_eq!(std::mem::take(&mut *writes.lock().unwrap()), [(0xE6, 2)], "{name}");
         // A saved profile brings its standard settings only.
         let p: profiles::MonitorProfile = serde_json::from_str(r#"{"name":"p","model":"XG27ACDMS","vcp_values":{"0x10":40,"0xDC":5,"0xE3":7,"0xE5":2,"0xFD":1}}"#).unwrap();
         profiles::apply_profile(&mut m, &p).unwrap();
@@ -268,7 +272,7 @@ fn unverified_monitors_need_their_own_capabilities_before_anything_private() {
 
         // Its own list is enough, whatever the registry knows.
         let (mut m, writes) = monitor("AUS", name, Some("(vcp(10 DC(01 02 04) E6 EF))"));
-        assert!(offered_private(&mut m).contains(&"mode"), "{name}");
+        assert!(offered_private(&mut m).contains(&"blue-light"), "{name}");
         let f = m.feature("blue-light").unwrap();
         m.write(&f, "2", false).unwrap();
         assert_eq!(*writes.lock().unwrap(), [(0xE6, 2)], "{name}");
@@ -295,10 +299,10 @@ fn verified_monitors_keep_their_known_settings_without_live_capabilities() {
 #[test]
 fn other_makers_never_get_asus_codes() {
     // Worst case: 0xEF happens to read like ASUS's vendor ID and the monitor lists the same codes.
-    for (maker, name) in [("DEL", "U2723QE"), ("VSC", "VX2758"), ("XYZ", "XG27ACDMS")] {
+    for (maker, name) in [("DEL", "U2723QE"), ("VSC", "VX2758"), ("AOC", "G4309VX_D"), ("XYZ", "XG27ACDMS")] {
         let (mut m, writes) = monitor(maker, name, Some("(vcp(10 12 14(05 0B) DC(01 02 04) E3(00 07) E6 EB(00 01) EF F3(01 02) FD(0029) FF))"));
         assert_eq!((m.is_asus(), m.is_asus_vcp(), m.old_layout(), m.profile_match().trust), (false, false, false, ProfileTrust::GenericNonAsus), "{name}");
-        assert!(m.features(true).iter().all(|f| !is_private(f.code)), "{name}");
+        assert!(m.features(true).iter().all(|f| !is_private(f.code) && f.group != "Spatial"), "{name}");
         for key in ["osd", "mode", "crosshair", "blue-light"] { assert!(m.feature(key).is_none(), "{name} {key}"); }
         let p: profiles::MonitorProfile = serde_json::from_str(r#"{"name":"p","model":"XG27ACDMS","vcp_values":{"0x10":40,"0xDC":5,"0xE3":7,"0xFD":1}}"#).unwrap();
         profiles::apply_profile(&mut m, &p).unwrap();

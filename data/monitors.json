@@ -13,7 +13,7 @@
     "proart-v": "(prot(monitor) type(LCD)model(ProArtDisplay) cmds(01 02 03 07 0C F3) vcp(02 04 05 08 0B 0C 0F 10 12 14(04 05 08 0E 0F 11) 16 18 1A 52 60(0F 11 15) 61(01 02 03) 62 6B(00 01) 6C 6E 70 72 82(00 01) 87 8A 90 AA(01 02 03 04) C0 C6 CC(01 02 03 04 05 06 07 08 09 0A 0C 0D 11 12 14 1A 1E 1F 23 24 25 26 27) D6(01 02 04 05) DD(00 01) E0 E1(00 01) E3(01 05 08 09 0A 0B 0E 14 16 17 1F 20) E4(00 01 02 03) E5(0503) E6 E7(00 02 06 60 61 62 63 70 71 72) E9 EA(00 01 02) EB(00 01 02 03 04 05 06 07 08 09 0A 0B) EC(01 FF) EF F2 F4(00 01 02 03 04 05 09 0A FE) F5 F6 F7 F8 FB(01 02 03 04 08 09 0A 0B 0C 0E) FC(183D) FD(1A04) FF)mccs_ver(2.2)asset_eep(32)mpu(01)mswhql(1))"
   },
   "families": [
-    {"contains": "_D", "any_manufacturer": true, "category": "portable", "product_line": "Gaming", "color_temps": "kelvin", "dock": true},
+    {"contains": "_D", "category": "portable", "product_line": "Gaming", "color_temps": "kelvin", "dock": true},
     {"prefix": "PG", "category": "rog", "product_line": "Gaming", "color_temps": "kelvin", "oled_mark": {"index": 6, "letters": "DW"}},
     {"prefix": "XG", "category": "rog", "product_line": "Gaming", "color_temps": "kelvin", "oled_mark": {"index": 6, "letters": "DW"}},
     {"prefix": "VG", "category": "tuf-gaming", "product_line": "Gaming", "color_temps": "warm", "oled_mark": {"index": 6, "letters": "DW"}},

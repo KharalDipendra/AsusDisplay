@@ -89,8 +89,6 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool { *v == T::default() }
 pub struct Family {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub contains: Option<String>,
-    /// Match even if the EDID names another maker. Nobody has read the AirVision dock's EDID yet.
-    #[serde(default, skip_serializing_if = "is_false")] pub any_manufacturer: bool,
     pub category: Category,
     pub product_line: ProductLine,
     pub color_temps: ColorTemps,
@@ -285,7 +283,7 @@ impl MonitorRegistry {
     pub fn match_monitor(&self, manufacturer: Option<&str>, name: &str) -> ProfileMatch<'_> {
         let (bare, asus) = (bare_model(name), manufacturer.map(|m| self.is_asus_manufacturer(m)));
         let model = (asus != Some(false)).then(|| self.by_name.binary_search_by(|&i| cmp_ci(&self.manifest.models[i].model, bare)).ok().map(|p| &self.manifest.models[self.by_name[p]])).flatten();
-        let mut families = self.manifest.families.iter().filter(|f| (asus != Some(false) || f.any_manufacturer) && f.matches(bare));
+        let mut families = self.manifest.families.iter().filter(|f| asus != Some(false) && f.matches(bare));
         let family = families.clone().next();
         let trust = match (model, family) {
             (Some(m), _) => m.trust,
@@ -333,9 +331,11 @@ impl<'a> ProfileMatch<'a> {
     pub fn fallback_caps(&self) -> Option<&'a str> {
         if self.trust == ProfileTrust::FirmwareVerified { self.model.and_then(|m| m.capabilities.as_deref()) } else { self.fallback }
     }
-    /// Capabilities to use when this monitor won't give its own: also those read from another unit of the same model. Not on the old
-    /// DisplayWidget layout: there the capabilities decide what the private codes mean, so only a live read counts.
+    /// Capabilities to use when this monitor won't give its own: also those read from another unit of the same model. None for a model
+    /// that isn't listed, where a product line's would be a guess. None on the old DisplayWidget layout either: there the capabilities
+    /// decide what the private codes mean, so only a live read counts.
     pub fn stand_in_caps(&self) -> Option<&'a str> {
-        self.fallback_caps().or_else(|| self.model.filter(|m| m.trust.is_verified() && m.vcp_layout != Some(VcpLayout::OldDisplayWidget)).and_then(|m| m.capabilities.as_deref()))
+        let m = self.model?;
+        self.fallback_caps().or_else(|| m.capabilities.as_deref().filter(|_| m.trust.is_verified() && m.vcp_layout != Some(VcpLayout::OldDisplayWidget)))
     }
 }

@@ -157,7 +157,7 @@ impl Monitor {
     fn ensure_catalog(&mut self) {
         if self.table_features.is_some() { return; }
         let mut feats = if self.old_layout() { catalog::old_layout_features(&self.model) } else { let nt = self.new_table(); catalog::all_for_table(&self.model, nt) };
-        if self.is_other_maker() { feats.retain(|f| !catalog::is_private(f.code)); }
+        if self.is_other_maker() { feats.retain(|f| !is_asus_only(f)); }
         feats.sort_by_key(Feature::group_rank);
         self.feature_index = feats.iter().enumerate().map(|(i, f)| (f.key, i)).collect();
         self.table_features = Some(feats);
@@ -432,8 +432,10 @@ pub fn choice_is_declared(f: &Feature, value: u16, declared: &[u16]) -> bool {
     f.mask == 0x00FF && declared.contains(&(value & 0xFF))
 }
 
-/// Settings on ASUS's own codes. Without the monitor's list, offering or changing one would be a guess; standard MCCS settings are safe to try.
-fn needs_caps(f: &Feature) -> bool { f.kind != Kind::Info && (catalog::is_private(f.code) || f.group == "Spatial" || matches!(f.code, catalog::PD_IN | catalog::PD_OUT)) }
+/// On ASUS's own codes, or on a code ASUS gave its own meaning.
+fn is_asus_only(f: &Feature) -> bool { catalog::is_private(f.code) || f.group == "Spatial" || matches!(f.code, catalog::PD_IN | catalog::PD_OUT) }
+/// Without the monitor's list, offering or changing one of these would be a guess; standard MCCS settings are safe to try.
+fn needs_caps(f: &Feature) -> bool { f.kind != Kind::Info && is_asus_only(f) }
 
 fn support_reason_with(f: &Feature, is_asus_vcp: bool, is_oled: bool, caps: Option<&Capabilities>) -> Option<String> {
     if catalog::is_private(f.code) && !is_asus_vcp { return Some("ASUS-only setting; this isn't an ASUS monitor".into()); }
