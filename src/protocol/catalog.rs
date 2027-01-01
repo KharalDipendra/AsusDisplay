@@ -49,6 +49,8 @@ pub fn format_usage_time(raw: u16, unit: UsageTimeUnit) -> String {
 pub fn is_asus_vendor(c: u16) -> bool {
     matches!(c, 0x1A | 0x55..=0x58 | 0x66..=0x69 | 0x77..=0x7A | 0x88..=0x8B | 0x99..=0x9C | 0xA0..=0xA3 | 0xB1..=0xB4 | 0xC2..=0xC5 | 0xD3..=0xD6 | 0xE4..=0xE7 | 0xF5..=0xF8)
 }
+/// Extracts the MCCS gamma byte (`0x50` = 1.8 .. `0xA0` = 2.6) from either high-byte (`0x7800`) or low-byte (`0x0078`) form.
+#[inline] pub const fn gamma_byte(v: u16) -> u8 { if v > 0xFF { (v >> 8) as u8 } else { v as u8 } }
 pub fn is_private(code: u8) -> bool { code == MODE || (0xE0..=0xFD).contains(&code) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -95,6 +97,10 @@ impl Feature {
         match self.group { "Picture" => 0, "Color" => 1, "HDR" => 2, "Gaming" => 3, "GamePlus" => 4, "OLED Care" => 5, "Spatial" => 6, "System" => 7, "PIP" => 8, "OSD" => 9, "Info" => 10, _ => 11 }
     }
     pub fn choice_for(&self, value: u16) -> Option<&Choice> {
+        if self.code == GAMMA {
+            let b = gamma_byte(value);
+            return self.choices.iter().find(|c| gamma_byte(c.raw) == b);
+        }
         self.choices.iter().find(|c| c.raw & self.mask == value & self.mask)
             .or_else(|| (self.code == PROART_PRESET && self.key == "mode").then(|| self.choices.iter().find(|c| (c.raw >> 8) == (value >> 8))).flatten())
     }
@@ -181,6 +187,8 @@ const CROSSHAIRS: &[Choice] = choices![
     (0, "off", "Off"), (1, "red-dot", "Red Dot"), (2, "green-dot", "Green Dot"), (3, "red-bullseye", "Red Bullseye"), (4, "green-bullseye", "Green Bullseye"), (5, "red-rangefinder", "Red Rangefinder"),
     (6, "green-rangefinder", "Green Rangefinder"), (7, "blue-dot", "Blue Dot"), (8, "green-dot-2", "Green Dot (2)"), (9, "blue-mini-duplex", "Blue Mini Duplex"),
     (10, "green-mini-duplex", "Green Mini Duplex"), (11, "blue-heavy-duplex", "Blue Heavy Duplex"), (12, "green-heavy-duplex", "Green Heavy Duplex"),
+    // Dynamic Crosshair (background-adaptive color): offered only where declared in 0xE3 capabilities (e.g. PG32UCWM, XG27ACDMS, XG27AQDMES).
+    (13, "dynamic-dot", "Dynamic Dot"), (14, "dynamic-mini-duplex", "Dynamic Mini Duplex"), (15, "dynamic-heavy-duplex", "Dynamic Heavy Duplex"),
 ];
 const TIMER: &[Choice] = choices![(0, "off", "Off"), (1, "30", "30 min"), (2, "40", "40 min"), (3, "50", "50 min"), (4, "60", "60 min"), (5, "90", "90 min")];
 const DYNAMIC_DIMMING: &[Choice] = choices![(0, "off", "Off"), (1, "level1", "Level 1"), (2, "level2", "Level 2"), (3, "level3", "Level 3"), (4, "level4", "Level 4"), (5, "level5", "Level 5")];

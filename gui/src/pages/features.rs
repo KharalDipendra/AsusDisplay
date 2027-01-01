@@ -44,7 +44,10 @@ fn feature_row(vr: &MainView, state: &DaemonState, f: &FeatureState, view: &Enti
             Kind::Enum => {
                 let ch: Vec<(&str, &str)> = f.choices.iter().map(|c| (c.name.as_ref(), c.label.as_ref())).collect();
                 if ch.len() <= 4 && ch.iter().map(|(_, l)| l.len()).sum::<usize>() <= 28 { segmented(key, &ch, f.selected.as_deref(), locked, write).into_any_element() }
-                else { dropdown(key, &ch, f.selected.as_deref(), vr.is_menu_open(key), locked, px(DEFAULT_DROPDOWN_WIDTH), "Select…", menu_toggle(view, id), write).into_any_element() }
+                else {
+                    let placeholder = if !locked && !f.text.is_empty() && !f.text.starts_with("unknown (") { f.text.as_str() } else { "Select…" };
+                    dropdown(key, &ch, f.selected.as_deref(), vr.is_menu_open(key), locked, px(DEFAULT_DROPDOWN_WIDTH), placeholder, menu_toggle(view, id), write).into_any_element()
+                }
             }
             Kind::Action => hbox(6.).flex_wrap().justify_end().children(f.choices.iter().map(|c| {
                 let (write, name, v) = (write.clone(), c.name.to_string(), if f.force { Variant::Danger } else { Variant::Normal });

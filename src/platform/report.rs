@@ -3,14 +3,26 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::device::monitor::Monitor;
+use crate::device::monitor::{BLOCKED_BATCH_CODES, Monitor};
 use crate::protocol::catalog::Kind;
+
+/// Advertised VCP codes skipped by the read-only unmapped scan in support reports:
+/// MCCS write-only/reset/action/table/FIFO codes (`0x00`–`0x06`, `0x08`, `0x0A`–`0x0C`, `0x1E`, `0x1F`,
+/// `0x52`, `0x74`–`0x76`, `0xB0`, `0xC2`, `0xC4`, `0xC7`, `0xCF`) plus `BLOCKED_BATCH_CODES` (`0xD6`, `0xE2`, `0xE8`, `0xEB`, `0xEC`).
+pub fn is_report_scan_skipped(code: u8) -> bool {
+    BLOCKED_BATCH_CODES.contains(&code)
+        || matches!(
+            code,
+            0x00 | 0x01 | 0x02 | 0x03 | 0x0B | 0x0C | 0x1E | 0x1F | 0x52 | 0x74 | 0x75 | 0x76 | 0xB0 | 0xC2 | 0xC4 | 0xC7 | 0xCF
+        )
+}
 
 pub fn generate_device_report(mon: &mut Monitor) -> String {
     let (mut out, mut cache) = (String::with_capacity(4096), HashMap::new());
     let (model, connector, id) = (mon.model.clone(), mon.connector.clone().unwrap_or_else(|| "-".into()), mon.id.clone());
     let panel = format!("{:?}{}", mon.product_line(), if mon.is_oled() { " (OLED)" } else { "" });
-    let (is_asus, is_asus_vcp, table_kind) = (mon.is_asus(), mon.is_asus_vcp(), if mon.old_layout() { "old DisplayWidget" } else if mon.new_table() { "new (v2)" } else { "legacy" });
+    let old_layout = mon.old_layout();
+    let (is_asus, is_asus_vcp, table_kind) = (mon.is_asus(), mon.is_asus_vcp(), if old_layout { "old DisplayWidget" } else if mon.new_table() { "new (v2)" } else { "legacy" });
 
     let ff = mon.get_vcp(0xFF);
     let fw = match &ff {
@@ -39,8 +51,13 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
     let _ = writeln!(out, "\n## Raw Capabilities\n\n{fence}text\n{raw_body}\n{fence}");
     let _ = writeln!(out, "\n## Supported Features\n\n| Code | Feature | CLI Name | Value | Max | Raw (SH/SL) |\n|---|---|---|---|---|---|");
 
-    for f in mon.features(false).into_iter().filter(|f| f.kind != Kind::Action) {
-        match mon.read_cached(&f, &mut cache) {
+    let supported = mon.features(false);
+    let mut covered = [false; 256];
+    for c in 0xE0u8..=0xFF { covered[usize::from(c)] = true; }
+    for f in &supported {
+        covered[usize::from(f.code)] = true;
+        if f.kind == Kind::Action { continue; }
+        match mon.read_cached(f, &mut cache) {
             Ok(r) => { let _ = writeln!(out, "| `0x{:02X}` | {} | `{}` | {} | {} | `0x{:04X}` (`0x{:02X}` / `0x{:02X}`) |",
                 f.code, md_escape(f.label), f.key, md_escape(&r.text), r.max, r.current, r.current >> 8, r.current & 0xFF); }
             Err(e) => { let _ = writeln!(out, "| `0x{:02X}` | {} | `{}` | <{}> | - | - |",
@@ -51,6 +68,8 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
     let _ = writeln!(out, "\n## Vendor VCP Scan (`0xE0`–`0xFE`)\n\n| Code | Current | Max | Raw (SH/SL) |\n|---|---|---|---|");
     let mut found = false;
     for code in 0xE0u8..=0xFE {
+        // Skip ASUS write-only command codes (GamePlus move, OSD keys, mode reset) on current layouts.
+        if !old_layout && matches!(code, 0xE8 | 0xEB | 0xEC) && !cache.contains_key(&code) { continue; }
         if let Ok(v) = cache.entry(code).or_insert_with(|| mon.get_vcp(code)).clone() {
             found = true;
             let _ = writeln!(out, "| `0x{code:02X}` | {} (`0x{:04X}`) | {} (`0x{:04X}`) | `0x{:02X}` / `0x{:02X}` |",
@@ -58,6 +77,22 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
         }
     }
     if !found { let _ = writeln!(out, "| - | No responding vendor VCP codes | - | - |"); }
+
+    let unmapped: Vec<u8> = mon.capabilities().ok()
+        .map(|c| c.codes().filter(|&code| !covered[usize::from(code)] && !is_report_scan_skipped(code)).collect())
+        .unwrap_or_default();
+    if !unmapped.is_empty() {
+        let _ = writeln!(out, "\n## Unmapped Advertised VCP Scan\n\n| Code | Current | Max | Raw (SH/SL) |\n|---|---|---|---|");
+        let mut found_unmapped = false;
+        for code in unmapped {
+            if let Ok(v) = cache.entry(code).or_insert_with(|| mon.get_vcp(code)).clone() {
+                found_unmapped = true;
+                let _ = writeln!(out, "| `0x{code:02X}` | {} (`0x{:04X}`) | {} (`0x{:04X}`) | `0x{:02X}` / `0x{:02X}` |",
+                    v.current, v.current, v.max, v.max, v.current >> 8, v.current & 0xFF);
+            }
+        }
+        if !found_unmapped { let _ = writeln!(out, "| - | No responding unmapped advertised VCP codes | - | - |"); }
+    }
     out
 }
 

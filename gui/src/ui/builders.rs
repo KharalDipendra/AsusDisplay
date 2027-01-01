@@ -57,6 +57,6 @@ pub fn dropdown_row<V: AsRef<str>, L: AsRef<str>>(id: &str, label: impl Into<Sha
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn dropdown_row_sized<V: AsRef<str>, L: AsRef<str>>(id: &str, label: impl Into<SharedString>, sub: Option<(SharedString, Rgba)>, options: &[(V, L)], selected: Option<&str>, open: bool, disabled: bool, width: Pixels, placeholder: &'static str, on_open: Callback<bool>, on_select: Callback<String>) -> AnyElement {
+pub fn dropdown_row_sized<V: AsRef<str>, L: AsRef<str>>(id: &str, label: impl Into<SharedString>, sub: Option<(SharedString, Rgba)>, options: &[(V, L)], selected: Option<&str>, open: bool, disabled: bool, width: Pixels, placeholder: &str, on_open: Callback<bool>, on_select: Callback<String>) -> AnyElement {
     row(label, sub, dropdown(id, options, selected, open, disabled, width, placeholder, on_open, on_select)).into_any_element()
 }

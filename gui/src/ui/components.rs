@@ -133,7 +133,7 @@ pub fn segmented<V: AsRef<str>, L: AsRef<str>>(id: &str, options: &[(V, L)], sel
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn dropdown<V: AsRef<str>, L: AsRef<str>>(id: &str, options: &[(V, L)], selected: Option<&str>, open: bool, disabled: bool, width: Pixels, placeholder: &'static str, on_open: Callback<bool>, on_select: Callback<String>) -> impl IntoElement {
+pub fn dropdown<V: AsRef<str>, L: AsRef<str>>(id: &str, options: &[(V, L)], selected: Option<&str>, open: bool, disabled: bool, width: Pixels, placeholder: &str, on_open: Callback<bool>, on_select: Callback<String>) -> impl IntoElement {
     let matched = selected.and_then(|s| options.iter().find(|(v, _)| v.as_ref() == s));
     let (current, toggle) = (matched.map_or_else(|| placeholder.to_string(), |(_, l)| l.as_ref().to_string()), on_open.clone());
     // The trigger's bounds, so a press on it isn't treated as "outside the menu" (which would close the menu and

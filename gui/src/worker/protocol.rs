@@ -228,4 +228,26 @@ mod tests {
         assert_eq!(classify_lock(&pic, "n/a in current mode", false, Some("User 1")), LockReason::PictureMode("User 1".into()));
         assert_eq!(classify_lock(&pic, "n/a in current mode", true, Some("User 1")), LockReason::OsHdrActive);
     }
+
+    #[test]
+    fn declared_choices_handles_low_and_high_byte_gamma_dynamic_crosshair_and_native_color_temp() {
+        let gamma = asusdisplay::protocol::catalog::lookup_static("XG27ACS", true, "gamma").unwrap();
+        let names = |f: &Feature, d: &[u16]| declared_choices(f, Some(d)).into_iter().map(|c| c.name.into_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&gamma, &[0x50, 0x64, 0x78, 0x8C, 0xA0]), ["1.8", "2.0", "2.2", "2.4", "2.6"]);
+        assert_eq!(names(&gamma, &[0x5000, 0x6400, 0x7800, 0x8C00, 0xA000]), ["1.8", "2.0", "2.2", "2.4", "2.6"]);
+        assert_eq!(names(&gamma, &[0x50, 0x78, 0x96]), ["1.8", "2.2", "2.5"]);
+
+        let xhair = asusdisplay::protocol::catalog::lookup_static("XG27ACS", true, "crosshair").unwrap();
+        assert!(!names(&xhair, &[0, 7, 8, 9, 10, 11, 12]).iter().any(|n| n.starts_with("dynamic")));
+        assert_eq!(names(&xhair, &[0, 7, 8, 9, 10, 11, 12, 13, 14, 15]).iter().filter(|n| n.starts_with("dynamic")).count(), 3);
+
+        // Read-only MCCS Native (0x0002) on Color Temperature stays out of writable choices and BaselineValue undo.
+        let ct = asusdisplay::protocol::catalog::lookup_static("XG27ACS", true, "color-temp").unwrap();
+        let reading = Reading { current: 0x0002, max: 11, text: "Native".into(), unavailable: false, on: None, selected: None };
+        let fs = FeatureState::from_reading(&ct, Some(&[3, 4, 5, 6, 7, 8, 9, 11]), Ok(reading), false, Some("sRGB Cal"));
+        assert_eq!(fs.text, "Native");
+        assert!(fs.selected.is_none());
+        assert!(!fs.choices.iter().any(|c| matches!(c.name.as_ref(), "srgb" | "native")));
+        assert!(BaselineValue::from_feature(&fs).is_none());
+    }
 }

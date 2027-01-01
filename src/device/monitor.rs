@@ -414,10 +414,34 @@ impl Monitor {
         Ok(if on { cur | f.bit } else { cur & !f.bit })
     }
 
+    /// Whether VCP `0x72` (Gamma) uses low-byte encoding (`0x0078`) rather than high-byte (`0x7800`).
+    /// Low-byte caps (`72(50 64 78 8C A0)`, e.g. XG27ACS/PG39WCDM) choose low byte; high-byte caps (`72(5000 ...)`)
+    /// choose high byte; bare `72` caps inspect the live/cached reading and default to high byte (XG27ACDMS/ProArt).
+    fn gamma_low_byte(&mut self) -> bool {
+        if let Ok(caps) = self.capabilities() && let Some(vals) = caps.values(catalog::GAMMA) && !vals.is_empty() {
+            return vals.iter().all(|&v| v <= 0xFF);
+        }
+        let vcp = self.shadow[usize::from(catalog::GAMMA)].or_else(|| self.raw_get(catalog::GAMMA).ok());
+        vcp.is_some_and(|v| v.current > 0 && v.current <= 0xFF && v.current != 0xFE && (v.max >> 8) == 0)
+    }
+
     fn choice_value(&mut self, f: &Feature, input: &str, force: bool) -> Result<u16> {
-        let mut value = f.choices.iter().find(|c| c.name.eq_ignore_ascii_case(input)).map(|c| c.raw)
-            .or_else(|| parse_number(input).and_then(|n| u16::try_from(n).ok()).map(|v| if f.mask == 0xFF00 && v > 0 && v <= 0xFF { v << 8 } else { v }))
+        let named = f.choices.iter().find(|c| c.name.eq_ignore_ascii_case(input)).map(|c| c.raw);
+        let mut value = named
+            .or_else(|| parse_number(input).and_then(|n| u16::try_from(n).ok()).map(|v| {
+                if f.mask == 0xFF00 && f.code != catalog::GAMMA && v > 0 && v <= 0xFF { v << 8 } else { v }
+            }))
             .ok_or_else(|| format!("{} takes one of: {}", f.key, f.choices.iter().map(|c| c.name.as_ref()).collect::<Vec<_>>().join(", ")))?;
+        if f.code == catalog::GAMMA && f.mask == 0xFF00 && (named.is_some() || !force) {
+            let low = self.gamma_low_byte();
+            value = if low {
+                if value > 0xFF { value >> 8 } else { value }
+            } else if value > 0 && value <= 0xFF {
+                value << 8
+            } else {
+                value
+            };
+        }
         if f.key == "hdr" && value == 0 && !force { return Err("can't switch HDR off over DDC/CI; turn off HDR in your display settings".into()); }
         if force { return Ok(value); }
         let (model, line) = (self.model.clone(), self.product_line);
@@ -455,6 +479,11 @@ fn packed_slider_part(f: &Feature, v: Vcp) -> Vcp {
 
 pub fn choice_is_declared(f: &Feature, value: u16, declared: &[u16]) -> bool {
     if declared.is_empty() || declared.contains(&value) { return true; }
+    if f.code == catalog::GAMMA {
+        if value > 0xFF && (value & 0xFF) != 0 { return false; }
+        let b = catalog::gamma_byte(value);
+        return declared.iter().any(|&d| catalog::gamma_byte(d) == b);
+    }
     if f.key == "hdr" {
         let (has_groups, lo, grp) = (declared.iter().any(|&v| v > 0xFF && (v & 0xFF) == 0), value & 0xFF, value & 0xFF00);
         return if has_groups && grp != 0 { declared.contains(&grp) && declared.contains(&lo) } else { declared.contains(&lo) };
@@ -490,6 +519,10 @@ fn describe(f: &Feature, vcp: Vcp) -> Reading {
         Kind::Toggle => { let on = vcp.current & f.bit != 0; r.on = Some(on); (if on { "on" } else { "off" }).into() }
         Kind::Enum => match f.choice_for(vcp.current) {
             Some(c) => { r.selected = Some(c.name.as_ref().into()); c.label.as_ref().into() }
+            // MCCS 2.2a 0x14 Color Preset: 0x01 = sRGB, 0x02 = Display Native. Monitors in sRGB/sRGB Cal mode can report
+            // these on read-back even when caps omit them; decode read-only without offering them as writable choices.
+            None if f.code == catalog::COLOR_TEMP && (vcp.current & f.mask) == 0x01 => "sRGB".into(),
+            None if f.code == catalog::COLOR_TEMP && (vcp.current & f.mask) == 0x02 => "Native".into(),
             None => format!("unknown (0x{:04X})", vcp.current),
         },
         Kind::Info if f.code == catalog::TABLE_VERSION => format!("{}.{} ({})", vcp.max >> 8, vcp.max & 0xFF, if vcp.max >> 8 == 2 { "new" } else { "legacy" }),
