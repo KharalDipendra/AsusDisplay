@@ -338,6 +338,11 @@ const OLD_CROSSHAIRS: &[Choice] = choices![
     (4, "green-crosshair", "Green Crosshair"), (8, "green-cross-1", "Green Cross 1"), (9, "cyan-cross-1", "Cyan Cross 1"), (10, "green-cross-2", "Green Cross 2"), (11, "cyan-cross-2", "Cyan Cross 2"),
 ];
 pub const OLD_CROSSHAIR: u8 = 0xEC;
+pub const OLD_KEY_LOCK: u8 = 0xE9;
+pub const OLD_ASCR: u8 = 0xE4;
+pub const OLD_DYNAMIC_DIMMING: u8 = 0xF3;
+/// Crosshair, timer, FPS counter and their positions. DisplayWidget re-reads the others after changing any of the first three.
+pub const OLD_GAMEPLUS: [u8; 7] = [OLD_CROSSHAIR, 0xEE, 0xF6, 0x95, 0x96, 0x97, 0x98];
 /// How much further than its reported limit an old-layout crosshair can go. With a Dial on, the XG27UQ reports 3722 x 2042, but its own
 /// menu reaches 3774 x 2094 (issue #11, read with Red Dial). The Target Points' limit is right; the Crosshairs' hasn't been measured.
 pub fn old_crosshair_extra(model: &str, crosshair: u16) -> u16 { profile(model).crosshair_extra(crosshair) }
@@ -358,11 +363,15 @@ pub fn old_layout_features(model: &str) -> Vec<Feature> {
     out.extend([
         c("mode", "GameVisual", MODE, "Picture", OLD_MODES).mask(0x00FF), c("gamma", "Gamma", GAMMA, "Picture", OLD_GAMMA).mask(0x00FF),
         s("blue-light", "Blue Light Filter", OLD_BLUE_LIGHT, "Picture"), c("shadow-boost", "Shadow Boost", 0xEF, "Picture", OLD_SHADOW_BOOST).need(&[3]),
-        c("ascr", "ASCR", 0xE4, "Picture", OFF_ON), s("od", "Variable OD", 0xE2, "Gaming"),
+        c("ascr", "ASCR", OLD_ASCR, "Picture", OFF_ON), c("dynamic-dimming", "Dynamic Dimming", OLD_DYNAMIC_DIMMING, "Picture", OFF_ON).need(&[1]).note("Turning this on turns ASCR off."), s("od", "Variable OD", 0xE2, "Gaming"),
         c("crosshair", "Crosshair", OLD_CROSSHAIR, "GamePlus", OLD_CROSSHAIRS).need(&[6]),
         s("crosshair-x", "Crosshair Position (Left / Right)", 0x95, "GamePlus"), s("crosshair-y", "Crosshair Position (Up / Down)", 0x96, "GamePlus"),
         c("timer", "Timer", 0xEE, "GamePlus", OLD_TIMER).need(&[0x1E]), c("fps-counter", "FPS Counter", 0xF6, "GamePlus", FPS_COUNTER).need(&[2]),
         s("timer-x", "Timer / FPS Position (Left / Right)", 0x97, "GamePlus"), s("timer-y", "Timer / FPS Position (Up / Down)", 0x98, "GamePlus"),
+        c("power-indicator", "Power Indicator", 0xEA, "System", OFF_ON).need(&[1]),
+        c("power-key-lock", "Power Key Lock", 0xEB, "System", OFF_ON).need(&[1]).note("Stops the power button from turning the monitor off."),
+        c("key-lock", "Key Lock", OLD_KEY_LOCK, "System", OFF_ON).need(&[1]).note("Locks the monitor's joystick and buttons. Turn it off here, or with the monitor's buttons."),
+        c("usb-hub", "USB Hub in Standby", 0xF4, "System", OFF_ON).need(&[1]).note("Keeps the monitor's USB ports on while it's in standby. Always on while Aura Sync is on."),
     ]);
     out
 }

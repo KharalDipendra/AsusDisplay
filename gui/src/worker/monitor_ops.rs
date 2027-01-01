@@ -176,13 +176,14 @@ impl WorkerState {
                 // Firmware lowers brightness / blue gain with the filter (see `Monitor::raw_set` shadow invalidation).
                 if let Some((rx, p)) = interrupt.as_mut() && check_interrupt(index, rx, p) { return; }
                 let Some(m) = self.monitors.get_mut(index) else { return };
-                let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "blue-light" | "brightness" | "blue")).collect();
+                // On the old layout it loads Racing's defaults, GameVisual included.
+                let old = m.old_layout();
+                let defs: Vec<_> = m.features(false).into_iter().filter(|x| matches!(x.key, "blue-light" | "brightness" | "blue") || (old && matches!(x.group, "Picture" | "Color" | "Gaming"))).collect();
                 self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
             }
-            // Like DisplayWidget: on old-layout monitors one GamePlus item can switch another off, and positions and their limits are re-read.
-            "crosshair" | "timer" | "fps-counter" if self.monitors.get_mut(index).is_some_and(|m| m.old_layout()) => {
-                thread::sleep(Duration::from_millis(300));
-                let defs: Vec<_> = self.monitors[index].features(false).into_iter().filter(|x| matches!(x.key, "crosshair" | "timer" | "fps-counter" | "crosshair-x" | "crosshair-y" | "timer-x" | "timer-y")).collect();
+            key if !self.old_layout_linked(index, key).is_empty() => {
+                let linked = self.old_layout_linked(index, key);
+                let defs: Vec<_> = self.monitors[index].features(false).into_iter().filter(|x| linked.contains(&x.key)).collect();
                 self.reload_subset(index, &defs, &mut HashMap::new(), interrupt);
             }
             _ if f.kind == Kind::Action || (f.kind == Kind::Continuous && !force_slider_reload) => {}
@@ -227,13 +228,25 @@ impl WorkerState {
     #[cfg(test)]
     pub(crate) fn write(&mut self, index: usize, key: &'static str, input: &str, force: bool) { self.write_with_interrupt(index, key, input, force, false, None); }
 
+    /// Settings that change together on old-layout monitors. Like DisplayWidget, re-read them all: one GamePlus item can switch another off,
+    /// and moves the positions and their limits. Dynamic Dimming turns ASCR off.
+    fn old_layout_linked(&mut self, index: usize, key: &str) -> &'static [&'static str] {
+        let linked: &[&str] = match key {
+            "crosshair" | "timer" | "fps-counter" => &["crosshair", "timer", "fps-counter", "crosshair-x", "crosshair-y", "timer-x", "timer-y", "key-lock"],
+            "dynamic-dimming" => &["dynamic-dimming", "ascr"],
+            _ => return &[],
+        };
+        if self.monitors.get_mut(index).is_some_and(|m| m.old_layout()) { linked } else { &[] }
+    }
+
     fn sync_baseline_after_write(&mut self, index: usize, key: &'static str) {
         match key {
+            "blue-light" if self.monitors.get_mut(index).is_some_and(|m| m.old_layout()) => self.commit_compare_baseline(index, false),
             "mode" | "color-space" | "reset" => self.commit_compare_baseline(index, false),
             "color-temp" => for k in ["color-temp", "red", "green", "blue"] { self.sync_baseline_key(index, k); },
             "blue-light" => for k in ["blue-light", "brightness", "blue"] { self.sync_baseline_key(index, k); },
             "elmb" | "vrr" => for k in ["elmb", "vrr"] { self.sync_baseline_key(index, k); },
-            _ => self.sync_baseline_key(index, key),
+            _ => match self.old_layout_linked(index, key) { [] => self.sync_baseline_key(index, key), linked => for &k in linked { self.sync_baseline_key(index, k); } },
         }
     }
 
@@ -494,13 +507,17 @@ mod tests {
         fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
         fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> {
             self.0.set(code, value)?;
-            if code == 0xEC { self.0.values.lock().unwrap().get_mut(&0x95).unwrap().max = if matches!(value, 1 | 2) { 3722 } else { 3824 }; }
+            let mut v = self.0.values.lock().unwrap();
+            if code == 0xEC { v.get_mut(&0x95).unwrap().max = if matches!(value, 1 | 2) { 3722 } else { 3824 }; }
+            // GamePlus items switch each other off, Blue Light loads Racing's defaults and Dynamic Dimming turns ASCR off.
+            let changes: &[(u8, u16)] = match code { 0xEC if value != 0 => &[(0xEE, 0)], 0xEE if value != 0 => &[(0xEC, 0)], 0xF0 if value != 0 => &[(0xDC, 0x11), (0x12, 50)], 0xF3 if value != 0 => &[(0xE4, 0)], _ => &[] };
+            for &(c, to) in changes { v.get_mut(&c).unwrap().current = to; }
             Ok(())
         }
-        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 95 DC(03 0B 0D 0E 11 12 13 14) EB(00 01) EC(00 01 02 03 04 05 06) EF(00 01 02 03)))".into()) }
+        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(vcp(10 12 95 DC(03 0B 0D 0E 11 12 13 14) E4(00 01) EB(00 01) EC(00 01 02 03 04 05 06) EE(00 1E 28 32 3C 5A) EF(00 01 02 03) F0(00 01 02 03 04) F3(00 01)))".into()) }
     }
     fn old_layout_monitor() -> Monitor {
-        let values = [(0x10, 50, 100), (0x95, 1920, 3824), (0xDC, 0x0D, 0x20), (0xEB, 0, 1), (0xEC, 0, 6), (0xEF, 0, 3)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+        let values = [(0x10, 50, 100), (0x12, 80, 100), (0x95, 1920, 3824), (0xDC, 0x0D, 0x20), (0xE4, 0, 1), (0xEB, 0, 1), (0xEC, 0, 6), (0xEE, 0, 90), (0xEF, 0, 3), (0xF0, 0, 4), (0xF3, 0, 1)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
         let edid = Edid { manufacturer: "AUS".into(), name: Some("ROG XG27UQ".into()), serial: None };
         let mut m = Monitor::new(Box::new(OldLayoutDdc(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] })), "old".into(), None, Some(edid), None);
         m.set_skip_sleeps(true);
@@ -519,6 +536,36 @@ mod tests {
             st.write(0, "crosshair-x", &max.to_string(), false);
             assert_eq!(st.monitors[0].get_vcp(0x95).unwrap().current, max);
         }
+    }
+
+    #[test]
+    fn an_old_layout_change_refreshes_everything_it_changed() {
+        let (mut st, rx) = worker(vec![old_layout_monitor()]);
+        st.load_monitor(0);
+        st.write(0, "timer", "30", false);
+        st.write(0, "ascr", "on", false);
+        updates(&rx, 0);
+        let mut shown = |key: &'static str, value: &str| -> HashMap<&'static str, (u16, bool)> { st.write(0, key, value, false); updates(&rx, 0).into_iter().map(|f| (f.key, (f.current, f.is_locked()))).collect() };
+        let got = shown("crosshair", "green-target");
+        assert_eq!((got.get("timer"), got.get("crosshair-x")), (Some(&(0, false)), Some(&(1920, false))), "{got:?}");
+        assert_eq!(shown("crosshair", "off").get("crosshair-x"), Some(&(1920, true)), "position slider stays usable with the crosshair off");
+        assert_eq!(shown("dynamic-dimming", "on").get("ascr"), Some(&(0, false)));
+        let got = shown("blue-light", "2");
+        assert_eq!((got.get("mode"), got.get("contrast")), (Some(&(0x11, false)), Some(&(50, false))), "{got:?}");
+    }
+
+    #[test]
+    fn a_kept_crosshair_change_also_keeps_what_it_switched_off() {
+        let (mut st, _rx) = worker(vec![old_layout_monitor()]);
+        st.monitors[0].set_vcp(0xEE, 30).unwrap();
+        st.load_monitor(0);
+        assert_eq!(st.compare_baselines[&0].get(&0xEE), Some(&30));
+        // The hotkey: it switches the 30 min timer off, which must not show up as an unsaved change or come back with undo.
+        st.execute_hotkey(asusdisplay::hotkeys_config::HotkeyAction::ToggleCrosshair, false);
+        assert_eq!(st.compare_baselines[&0].get(&0xEE), Some(&0));
+        assert_eq!(st.compare_feature_baselines[&0].get("timer"), Some(&BaselineValue::Enum("off".into())));
+        st.revert_compare_baseline(0);
+        assert_eq!((st.monitors[0].get_vcp(0xEC).unwrap().current, st.monitors[0].get_vcp(0xEE).unwrap().current), (6, 0));
     }
 
     #[test]

@@ -11,19 +11,40 @@ const XG27UQ_VALUES: &[(u8, u16, u16)] = &[
     (0xE2, 0, 5), (0xE4, 0, 1), (0xE6, 0, 1), (0xE9, 0, 1), (0xEA, 0, 1), (0xEB, 0, 1), (0xEC, 0, 6), (0xEE, 0, 90), (0xEF, 0, 3), (0xF0, 0, 4), (0xF2, 0, 2), (0xF3, 0, 1), (0xF4, 1, 1), (0xF6, 0, 2), (0xFD, 0x62, 0xFF), (0xFF, 2, 2),
 ];
 /// Every setting whose code means something else on, or is missing from, the current layout.
-const OLD: [(&str, u8); 13] = [
+const OLD: [(&str, u8); 18] = [
     ("mode", 0xDC), ("gamma", 0x72), ("blue-light", 0xF0), ("shadow-boost", 0xEF), ("ascr", 0xE4), ("od", 0xE2), ("crosshair", 0xEC), ("crosshair-x", 0x95), ("crosshair-y", 0x96),
     ("timer", 0xEE), ("fps-counter", 0xF6), ("timer-x", 0x97), ("timer-y", 0x98),
+    ("dynamic-dimming", 0xF3), ("power-indicator", 0xEA), ("power-key-lock", 0xEB), ("key-lock", 0xE9), ("usb-hub", 0xF4),
 ];
 
 #[derive(Default)]
-struct Bus { values: HashMap<u8, Vcp>, sets: Vec<(u8, u16)> }
+struct Bus { values: HashMap<u8, Vcp>, sets: Vec<(u8, u16)>, firmware: bool }
+impl Bus {
+    fn cur(&mut self, c: u8) -> &mut u16 { &mut self.values.get_mut(&c).unwrap().current }
+    /// What changing one setting does to the others, from the XG27UQ manual, DisplayWidget and the reporter's readings.
+    fn side_effects(&mut self, code: u8, value: u16) {
+        match code {
+            0xEC | 0xEE | 0xF6 if value != 0 => {
+                for c in [0xEC, 0xEE, 0xF6] { if c != code { *self.cur(c) = 0; } }
+                if code == 0xEC { self.values.insert(0x95, Vcp { current: 1920, max: if value <= 2 { 3722 } else { 3824 } }); }
+            }
+            0xF0 if value != 0 => for (c, v) in [(0xDC, 0x11), (0x10, 80), (0x12, 50), (0x14, 6), (0xEF, 0)] { *self.cur(c) = v; },
+            0xF3 if value != 0 => *self.cur(0xE4) = 0,
+            _ => {}
+        }
+    }
+    /// Settings the monitor ignores right now.
+    fn ignores(&mut self, code: u8) -> bool {
+        match code { 0x95 | 0x96 => *self.cur(0xEC) == 0, 0x97 | 0x98 => *self.cur(0xEE) == 0 && *self.cur(0xF6) == 0, 0xE4 => *self.cur(0xF3) != 0, _ => false }
+    }
+}
 struct FakeDdc { bus: Arc<Mutex<Bus>>, caps: Option<String> }
 impl Ddc for FakeDdc {
     fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.bus.lock().unwrap().values.get(&code).copied().ok_or_else(|| format!("0x{code:02X} unreadable")) }
     fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> {
         let mut b = self.bus.lock().unwrap();
         b.sets.push((code, value));
+        if b.firmware { if b.ignores(code) { return Ok(()); } b.side_effects(code, value); }
         b.values.entry(code).or_insert(Vcp { current: 0, max: 0 }).current = value;
         Ok(())
     }
@@ -32,7 +53,7 @@ impl Ddc for FakeDdc {
 
 fn monitor(name: &str, caps: Option<&str>, values: &[(u8, u16, u16)]) -> (Monitor, Arc<Mutex<Bus>>) { monitor_by("AUS", name, caps, values) }
 fn monitor_by(maker: &str, name: &str, caps: Option<&str>, values: &[(u8, u16, u16)]) -> (Monitor, Arc<Mutex<Bus>>) {
-    let bus = Arc::new(Mutex::new(Bus { values: values.iter().map(|&(c, current, max)| (c, Vcp { current, max })).collect(), sets: Vec::new() }));
+    let bus = Arc::new(Mutex::new(Bus { values: values.iter().map(|&(c, current, max)| (c, Vcp { current, max })).collect(), ..Bus::default() }));
     let edid = Edid { manufacturer: maker.into(), name: Some(name.into()), serial: None };
     let mut m = Monitor::new(Box::new(FakeDdc { bus: bus.clone(), caps: caps.map(Into::into) }), "fake".into(), None, Some(edid), None);
     m.set_skip_sleeps(true);
@@ -47,7 +68,7 @@ fn shows_what_the_reporter_was_missing() {
     let (mut m, _) = xg27uq();
     let shown: Vec<_> = m.features(false).iter().map(|f| (f.key, f.code)).collect();
     for want in OLD { assert!(shown.contains(&want), "{want:?} not in {shown:?}"); }
-    for (k, v) in [("mode", "sRGB"), ("gamma", "2.2"), ("crosshair", "Off"), ("timer", "Off"), ("fps-counter", "Off"), ("shadow-boost", "Off"), ("crosshair-x", "1920 / 3824"), ("blue-light", "0 / 4")] { assert_eq!(text(&mut m, k), v, "{k}"); }
+    for (k, v) in [("mode", "sRGB"), ("gamma", "2.2"), ("crosshair", "Off"), ("timer", "Off"), ("fps-counter", "Off"), ("shadow-boost", "Off"), ("crosshair-x", "turn on a crosshair first"), ("blue-light", "0 / 4"), ("key-lock", "Off"), ("power-key-lock", "Off"), ("power-indicator", "Off"), ("dynamic-dimming", "Off"), ("usb-hub", "On")] { assert_eq!(text(&mut m, k), v, "{k}"); }
 }
 
 #[test]
@@ -56,6 +77,7 @@ fn writes_go_to_the_old_codes() {
         ("mode", "user", 0xDC, 0x0E), ("mode", "rts", 0xDC, 0x12), ("mode", "fps", 0xDC, 0x13), ("mode", "cinema", 0xDC, 0x03), ("mode", "scenery", 0xDC, 0x0B), ("mode", "racing", 0xDC, 0x11), ("mode", "srgb", 0xDC, 0x0D), ("mode", "moba", 0xDC, 0x14),
         ("crosshair", "green-target", 0xEC, 6), ("crosshair", "off", 0xEC, 0), ("timer", "90", 0xEE, 90), ("timer", "off", 0xEE, 0), ("fps-counter", "graph", 0xF6, 2), ("crosshair-x", "+10", 0x95, 1930), ("crosshair-y", "0", 0x96, 0),
         ("timer-x", "0", 0x97, 0), ("timer-y", "-2", 0x98, 98), ("gamma", "2.5", 0x72, 0x96), ("blue-light", "4", 0xF0, 4), ("shadow-boost", "level2", 0xEF, 2), ("ascr", "on", 0xE4, 1), ("od", "3", 0xE2, 3),
+        ("dynamic-dimming", "on", 0xF3, 1), ("power-indicator", "on", 0xEA, 1), ("power-key-lock", "on", 0xEB, 1), ("key-lock", "on", 0xE9, 1), ("usb-hub", "off", 0xF4, 0),
     ];
     for (key, input, code, value) in cases {
         let (mut m, bus) = xg27uq();
@@ -70,11 +92,11 @@ fn writes_go_to_the_old_codes() {
 
 #[test]
 fn no_setting_from_the_current_layout_is_reachable() {
-    // 0xEB is the power key lock here, 0xEA the power indicator, 0xF3 dynamic dimming: "osd", "fps-counter" and "kvm" must not write them.
+    // 0xEB is the power key lock here, 0xEA the power indicator, 0xF3 dynamic dimming, 0xF4 USB in standby: "osd", "fps-counter", "kvm" and "pip-mode" must not write them.
     let (mut m, _) = xg27uq();
     let private: BTreeSet<_> = m.features(true).iter().filter(|f| asusdisplay::protocol::catalog::is_private(f.code)).map(|f| (f.key, f.code)).collect();
     assert_eq!(private, OLD.into_iter().filter(|&(_, c)| asusdisplay::protocol::catalog::is_private(c)).collect());
-    for k in ["osd", "reset", "kvm", "pixel-cleaning", "hdr", "gameplus-position"] { assert!(m.feature(k).is_none(), "{k}"); }
+    for k in ["osd", "reset", "kvm", "pip-mode", "osd-timeout", "pixel-cleaning", "hdr", "gameplus-position"] { assert!(m.feature(k).is_none(), "{k}"); }
 }
 
 #[test]
@@ -94,13 +116,65 @@ fn profiles_and_undo_cover_the_old_codes_only() {
     let undo = m.capture_undo_snapshot();
     let mut profile = capture_profile(&mut m, "Mine").unwrap();
     assert_eq!((undo.get(&0xEC), profile.vcp_values.get("0xEC")), (Some(&1), Some(&1)));
-    // Codes saved from a current monitor (OSD remote, toggles, blue light, KVM) must not reach this one.
-    for c in ["0xEB", "0xFD", "0xE6", "0xF3", "0xD6"] { assert!(!profile.vcp_values.contains_key(c), "{c}"); profile.vcp_values.insert(c.into(), 1); }
+    // A profile must never lock the buttons or cut USB power, nor write codes with no meaning here.
+    for c in ["0xE9", "0xEA", "0xEB", "0xF4", "0xFD", "0xE6", "0xD6"] { assert!(!profile.vcp_values.contains_key(c), "{c}"); profile.vcp_values.insert(c.into(), 1); }
+    for c in [0xE9, 0xEA, 0xEB, 0xF4] { assert!(!undo.contains_key(&c), "{c:02X}"); }
     set(&mut m, "crosshair", "off");
     bus.lock().unwrap().sets.clear();
     apply_profile(&mut m, &profile).unwrap();
-    // The position is written too: a crosshair change may have moved it.
-    assert_eq!(bus.lock().unwrap().sets, [(0x95, 1920), (0x96, 1080), (0xEC, 1)]);
+    // The timer, FPS counter and positions are only re-read: nothing moved.
+    assert_eq!(bus.lock().unwrap().sets, [(0xEC, 1)]);
+}
+
+/// Undo, compare and profiles must end on the saved settings although writing one changes others.
+#[test]
+fn restoring_survives_what_the_monitor_changes_by_itself() {
+    let dial: &[(&str, &str)] = &[("mode", "racing"), ("blue-light", "2"), ("contrast", "70"), ("color-temp", "user"), ("shadow-boost", "level1"), ("crosshair", "red-dial"), ("crosshair-x", "3700")];
+    let target: &[(&str, &str)] = &[("mode", "user"), ("blue-light", "0"), ("contrast", "30"), ("dynamic-dimming", "off"), ("ascr", "on"), ("crosshair", "green-target"), ("crosshair-x", "3800")];
+    let timer: &[(&str, &str)] = &[("mode", "fps"), ("blue-light", "0"), ("contrast", "40"), ("dynamic-dimming", "on"), ("timer", "30"), ("timer-x", "20")];
+    let fps: &[(&str, &str)] = &[("mode", "srgb"), ("blue-light", "0"), ("fps-counter", "graph"), ("timer-y", "40")];
+    let no_filter: &[(&str, &str)] = &[("mode", "racing"), ("blue-light", "0"), ("contrast", "70")];
+    let states = [dial, target, timer, fps, no_filter];
+    for (from, to) in (0..states.len()).flat_map(|a| (0..states.len()).map(move |b| (a, b))) {
+        let (mut m, bus) = xg27uq();
+        bus.lock().unwrap().firmware = true;
+        for (k, v) in states[to] { set(&mut m, k, v); }
+        let (saved, profile) = (m.capture_undo_snapshot(), capture_profile(&mut m, "Mine").unwrap());
+        for use_profile in [false, true] {
+            for (k, v) in states[from] { set(&mut m, k, v); }
+            if use_profile { apply_profile(&mut m, &profile).unwrap(); } else { m.restore_compare_snapshot(&saved).unwrap(); }
+            let mut b = bus.lock().unwrap();
+            for (&c, &v) in &saved { if !b.ignores(c) { assert_eq!(*b.cur(c), v, "0x{c:02X}, state {from} -> {to}, profile: {use_profile}"); } }
+        }
+    }
+}
+
+#[test]
+fn a_profile_from_the_other_kind_of_monitor_only_brings_standard_settings() {
+    use asusdisplay::profiles::MonitorProfile;
+    let profile = |model: &str, v: &[(&str, u16)]| MonitorProfile { name: "P".into(), model: model.into(), vcp_values: v.iter().map(|&(c, n)| (c.to_string(), n)).collect(), asus_compat: Default::default() };
+    // Current monitor -> XG27UQ: its timer, FPS counter and KVM would become ASCR, the power light and Dynamic Dimming.
+    let (mut m, bus) = xg27uq();
+    apply_profile(&mut m, &profile("XG27ACDMS", &[("0x10", 40), ("0x72", 0x6400), ("0xDC", 5), ("0xE4", 1), ("0xEA", 1), ("0xEE", 1), ("0xF3", 1)])).unwrap();
+    assert_eq!(bus.lock().unwrap().sets, [(0x10, 40)]);
+    // XG27UQ -> current monitor.
+    let (mut m, bus) = monitor("XG27ACDMS", Some("(vcp(10 DC(01 05) E4(00 01) EE(00 01) EF))"), &[(0x10, 50, 100), (0xDC, 1, 10), (0xE4, 0, 5), (0xEE, 0, 1), (0xEF, 0xB1, 0x0217)]);
+    apply_profile(&mut m, &profile("ROG XG27UQ", &[("0x10", 40), ("0x95", 1920), ("0xDC", 0x11), ("0xE4", 1), ("0xEC", 1), ("0xEE", 30)])).unwrap();
+    assert_eq!(bus.lock().unwrap().sets, [(0x10, 40)]);
+}
+
+#[test]
+fn settings_that_cant_do_anything_right_now_say_so() {
+    let (mut m, bus) = xg27uq();
+    for (k, v) in [("crosshair-y", "turn on a crosshair first"), ("timer-x", "turn on the timer or FPS counter first"), ("key-lock", "Off")] { assert_eq!(text(&mut m, k), v); }
+    set(&mut m, "fps-counter", "number");
+    assert_eq!((text(&mut m, "timer-x"), text(&mut m, "key-lock")), ("100 / 100".into(), "turn off the crosshair, timer and FPS counter first".into()));
+    // A lock that is already on can always be turned off here.
+    bus.lock().unwrap().values.insert(0xE9, Vcp { current: 1, max: 1 });
+    assert_eq!(text(&mut m, "key-lock"), "On");
+    // A monitor that doesn't answer doesn't block anything.
+    bus.lock().unwrap().values.remove(&0xEC);
+    assert_eq!(text(&mut m, "crosshair-x"), "1920 / 3824");
 }
 
 #[test]

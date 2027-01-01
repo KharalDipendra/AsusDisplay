@@ -17,6 +17,8 @@ use crate::transport::Ddc;
 
 pub const BLOCKED_BATCH_CODES: [u8; 10] = [0x04, 0x05, 0x06, 0x08, 0x0A, 0xD6, 0xE2, 0xE8, 0xEB, 0xEC];
 pub const PIXEL_CLEANING_BIT: u16 = 0x0010;
+/// How long DisplayWidget waits after a crosshair or FPS counter change before it reads the new position and limit.
+const OLD_GAMEPLUS_SETTLE_MS: u64 = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reading {
@@ -78,17 +80,18 @@ impl Monitor {
     fn raw_set(&mut self, code: u8, value: u16) -> Result<()> {
         self.ddc.set(code, value)?;
         let (is_mode, idx) = (code == catalog::MODE || (code == catalog::PROART_PRESET && self.product_line == ProductLine::ProArt), usize::from(code));
-        if is_mode || matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0x0A) || (code == catalog::RESET_MODE && !self.old_layout()) {
-            let max = self.shadow[idx].map_or(0, |p| p.max);
+        let old = matches!(code, catalog::OLD_CROSSHAIR | 0xEE | 0xF6 | catalog::OLD_DYNAMIC_DIMMING | catalog::OLD_BLUE_LIGHT) && self.old_layout();
+        let max = self.shadow[idx].map_or(0, |p| p.max);
+        // On the old layout 0xEC is the crosshair, and turning Blue Light on loads Racing's defaults: as good as a mode change.
+        if is_mode || matches!(code, 0x04 | 0x05 | 0x06 | 0x08 | 0x0A) || (code == catalog::RESET_MODE && !old) || (code == catalog::OLD_BLUE_LIGHT && old) {
             self.shadow = [None; 256];
             if is_mode && !(code == catalog::PROART_PRESET && matches!(value, 0x1100 | 0x1200)) { self.shadow[idx] = Some(Vcp { current: value, max }); }
         } else {
-            self.shadow[idx] = Some(Vcp { current: value, max: self.shadow[idx].map_or(0, |p| p.max) });
-            for &c in match code { catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..],
-                // Old layout: DisplayWidget re-reads the position and its limit after changing the crosshair, timer or FPS counter.
-                catalog::RESET_MODE => &[0x95, 0x96][..], 0xEE | 0xF6 => &[0x97, 0x98][..], _ => &[] } {
+            for &c in match code { catalog::BLUE_LIGHT => &[catalog::BRIGHTNESS, catalog::BLUE_GAIN][..], catalog::COLOR_TEMP => &[catalog::RED_GAIN, catalog::GREEN_GAIN, catalog::BLUE_GAIN][..],
+                catalog::OLD_DYNAMIC_DIMMING if old => &[catalog::OLD_ASCR][..], _ if old => &catalog::OLD_GAMEPLUS[..], _ => &[] } {
                 self.shadow[usize::from(c)] = None;
             }
+            self.shadow[idx] = Some(Vcp { current: value, max });
         }
         Ok(())
     }
@@ -118,9 +121,14 @@ impl Monitor {
         self.product_line == ProductLine::Gaming && self.edid.as_ref().is_some_and(|e| e.manufacturer == "AUS") && self.version().is_some_and(|v| !catalog::is_asus_vendor(v.current))
             && self.capabilities().is_ok_and(|c| c.values(catalog::MODE).is_some_and(catalog::has_old_layout_modes))
     }
-    /// Codes that undo, compare and profiles must not write. On the old layout only its own settings pass, since other codes mean something else there.
+    /// Codes that undo, compare and profiles must not write. On the old layout only its own settings pass, since other codes mean something else there,
+    /// and of those never the button locks, power light or standby USB power (the same rule as for 0xFC on current monitors).
     pub fn is_blocked(&mut self, code: u8) -> bool {
-        if self.old_layout() { self.ensure_catalog(); return !self.table_features.as_ref().expect("catalog").iter().any(|f| f.code == code && !f.force && !matches!(f.kind, Kind::Action | Kind::Info)); }
+        if self.old_layout() {
+            self.ensure_catalog();
+            return !self.table_features.as_ref().expect("catalog").iter().any(|f| f.code == code && !f.force && !matches!(f.kind, Kind::Action | Kind::Info)
+                && !matches!(f.key, "key-lock" | "power-key-lock" | "power-indicator" | "usb-hub"));
+        }
         let nt = self.new_table();
         Self::is_blocked_code(code, nt) || (catalog::is_private(code) && (self.is_other_maker() || self.capabilities().is_err()))
     }
@@ -221,11 +229,24 @@ impl Monitor {
             if f.key == "proximity-timer" && vcp.current & 0x00FF == 0 {
                 (r.unavailable, r.text) = (true, "turn on the detection distance first".into());
             }
+            // Old layout: these positions do nothing while what they move is off, and ASUS's app won't lock the buttons while GamePlus is on screen.
+            if let Some(why) = match f.key {
+                "crosshair-x" | "crosshair-y" if self.any_on(&[catalog::OLD_CROSSHAIR], cache) == Some(false) => Some("turn on a crosshair first"),
+                "timer-x" | "timer-y" if self.any_on(&[0xEE, 0xF6], cache) == Some(false) => Some("turn on the timer or FPS counter first"),
+                "key-lock" if f.code == catalog::OLD_KEY_LOCK && vcp.current == 0 && self.any_on(&[catalog::OLD_CROSSHAIR, 0xEE, 0xF6], cache) == Some(true) => Some("turn off the crosshair, timer and FPS counter first"),
+                _ => None,
+            } { (r.unavailable, r.text) = (true, why.into()); }
             if matches!(f.key, "red" | "green" | "blue") && self.product_line != ProductLine::ProArt && !self.read_vcp_cached(catalog::COLOR_TEMP, cache).map(|v| (v.current & 0xFF) == 0x0B).unwrap_or(true) {
                 (r.unavailable, r.text) = (true, "set Color Temperature to User".into());
             }
         }
         Ok(r)
+    }
+
+    /// Whether any of these codes reads above zero, or `None` when that can't be told because one didn't answer.
+    fn any_on(&mut self, codes: &[u8], cache: &mut HashMap<u8, Result<Vcp>>) -> Option<bool> {
+        let read: Vec<u16> = codes.iter().filter_map(|&c| self.read_vcp_cached(c, cache).ok()).map(|v| v.current).collect();
+        if read.iter().any(|&v| v != 0) { Some(true) } else { (read.len() == codes.len()).then_some(false) }
     }
 
     pub fn write(&mut self, f: &Feature, input: &str, force: bool) -> Result<()> {
@@ -235,7 +256,7 @@ impl Monitor {
         let input = input.trim();
         match f.kind {
             Kind::Continuous if f.packed => { let v = self.packed_slider_raw(f, input)?; self.raw_set(f.code, v)?; }
-            Kind::Continuous => { let v = self.slider_value(f, input)?; self.raw_set(f.code, v)?; if f.key == "blue-light" { self.delay(100); } }
+            Kind::Continuous => { let v = self.slider_value(f, input)?; self.raw_set(f.code, v)?; if f.key == "blue-light" { self.delay(if f.code == catalog::OLD_BLUE_LIGHT { 300 } else { 100 }); } }
             Kind::Toggle => { if !force && self.support_reason(f).is_some() { return Err(format!("{} does not support {}", self.model, f.key)); } let v = self.toggle_value(f, input)?; self.raw_set(f.code, v)?; }
             _ => { let v = self.choice_value(f, input, force)?; self.write_choice(f, v)?; }
         }
@@ -252,6 +273,7 @@ impl Monitor {
 
     pub fn apply_vcp_batch(&mut self, values: &BTreeMap<u8, u16>, skip_unchanged: bool) -> Result<usize> {
         let mut pending: BTreeMap<u8, u16> = values.iter().filter(|&(&c, _)| !self.is_blocked(c)).map(|(&c, &v)| (c, v)).collect();
+        let old = self.old_layout();
         let (mut applied, mode_code) = (0usize, if self.product_line == ProductLine::ProArt { catalog::PROART_PRESET } else { catalog::MODE });
         if let Some(target) = pending.remove(&mode_code) {
             let cur = self.shadow[usize::from(mode_code)].map(|v| v.current).or_else(|| self.raw_get(mode_code).ok().map(|v| v.current));
@@ -261,9 +283,15 @@ impl Monitor {
                 self.raw_set(mode_code, target)?; applied += 1; self.delay(if unchanged { 150 } else { 1000 });
             }
         }
-        if let Some(temp) = pending.remove(&catalog::COLOR_TEMP) && !(skip_unchanged && self.shadow_eq(catalog::COLOR_TEMP, temp)) { self.raw_set(catalog::COLOR_TEMP, temp)?; applied += 1; }
+        if !old && let Some(temp) = pending.remove(&catalog::COLOR_TEMP) && !(skip_unchanged && self.shadow_eq(catalog::COLOR_TEMP, temp)) { self.raw_set(catalog::COLOR_TEMP, temp)?; applied += 1; }
         let (saved_b, saved_blue, mut wrote_blf) = (pending.get(&catalog::BRIGHTNESS).copied(), pending.get(&catalog::BLUE_GAIN).copied(), false);
-        for (code, value) in pending {
+        let mut order: Vec<(u8, u16)> = pending.into_iter().collect();
+        // Old layout: first what changes other settings (Blue Light loads Racing's defaults, Dynamic Dimming turns ASCR off), last GamePlus.
+        // Its items switch each other off, so off goes before on, and a position only holds once its item is on.
+        if old { order.sort_by_key(|&(c, v)| match c { catalog::OLD_BLUE_LIGHT => 0, catalog::COLOR_TEMP | catalog::OLD_DYNAMIC_DIMMING => 1, 0x95..=0x98 => 5, c if catalog::OLD_GAMEPLUS.contains(&c) => 3 + u8::from(v != 0), _ => 2 }); }
+        let mut gameplus_changed = false;
+        for (code, value) in order {
+            if matches!(code, 0x95..=0x98) && std::mem::take(&mut gameplus_changed) { self.delay(OLD_GAMEPLUS_SETTLE_MS); }
             if code == catalog::TOGGLES {
                 let safe_mask: u16 = self.features(false).into_iter()
                     .filter(|f| f.code == catalog::TOGGLES && f.kind == Kind::Toggle && !f.force)
@@ -277,8 +305,9 @@ impl Monitor {
                 }
             }
             let safe = if code == catalog::TOGGLES { value & !PIXEL_CLEANING_BIT } else { value };
-            if skip_unchanged && self.shadow_eq(code, safe) { continue; }
-            self.raw_set(code, safe)?; applied += 1; wrote_blf |= matches!(code, catalog::BLUE_LIGHT | catalog::OLD_BLUE_LIGHT);
+            if skip_unchanged && (self.shadow_eq(code, safe) || (old && catalog::OLD_GAMEPLUS.contains(&code) && self.raw_get(code).is_ok_and(|v| v.current == safe))) { continue; }
+            self.raw_set(code, safe)?; applied += 1; wrote_blf |= code == catalog::BLUE_LIGHT;
+            if old { if code == catalog::OLD_BLUE_LIGHT { self.delay(1000); } gameplus_changed |= matches!(code, catalog::OLD_CROSSHAIR | 0xEE | 0xF6); }
         }
         if wrote_blf && (saved_b.is_some() || saved_blue.is_some()) {
             self.delay(150);
@@ -292,7 +321,7 @@ impl Monitor {
             key,
             "input" | "kvm" | "power" | "hdr" | "volume" | "language"
                 | "osd-shortcut-1" | "osd-shortcut-2"
-                | "mute" | "power-indicator" | "power-key-lock" | "key-lock" | "auto-input" | "osd-timeout" | "osd-transparency"
+                | "mute" | "power-indicator" | "power-key-lock" | "key-lock" | "usb-hub" | "auto-input" | "osd-timeout" | "osd-transparency"
                 | "pip-mode" | "pip-source-a" | "pip-source-b" | "pip-mode-a" | "pip-mode-b"
                 | "rest-reminder" | "pixel-clean-reminder" | "screen-move"
                 | "proximity-distance" | "proximity-timer"
@@ -411,6 +440,8 @@ impl Monitor {
         if proart_mode && matches!(value, 0x11FF | 0x12FF) { self.raw_set(f.code, value & 0xFF00)?; self.delay(100); }
         self.raw_set(f.code, value)?;
         if f.code == catalog::MODE || proart_mode { self.delay(150); }
+        // Every caller may read or write a position or ASCR next.
+        if matches!(f.code, catalog::OLD_CROSSHAIR | 0xEE | 0xF6 | catalog::OLD_DYNAMIC_DIMMING) && self.old_layout() { self.delay(OLD_GAMEPLUS_SETTLE_MS); }
         Ok(())
     }
 }

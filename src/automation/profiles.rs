@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 use serde::{Deserialize, Serialize};
-use crate::{device::monitor::Monitor, platform::{config_dir, write_json}, protocol::{Result, catalog::{Feature, Kind, ProductLine}, parse_number}};
+use crate::{device::monitor::Monitor, platform::{config_dir, write_json}, protocol::{Result, catalog::{self, Feature, Kind, ProductLine}, parse_number}};
 
 const CORE_VCP_CODES: [u8; 7] = [0xDC, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A];
 const PIXEL_CLEANING_BIT: u16 = 0x0010;
@@ -120,7 +120,12 @@ pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> 
 }
 
 pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usize> {
-    let parsed: BTreeMap<u8, u16> = profile.vcp_values.iter().filter_map(|(k, &v)| Some((parse_vcp_code(k)?, v))).collect();
+    let mut parsed: BTreeMap<u8, u16> = profile.vcp_values.iter().filter_map(|(k, &v)| Some((parse_vcp_code(k)?, v))).collect();
+    // ASUS codes mean other things on the old DisplayWidget layout, so a profile from the other kind of monitor only brings standard settings.
+    // Only old-layout profiles hold 0xEC (the crosshair): on current monitors it's Reset Mode, which is never saved.
+    if !profile.model.eq_ignore_ascii_case(&mon.model) && parsed.contains_key(&catalog::OLD_CROSSHAIR) != mon.old_layout() {
+        parsed.retain(|&c, _| !catalog::is_private(c) && c != catalog::GAMMA && !catalog::OLD_GAMEPLUS.contains(&c));
+    }
     mon.apply_vcp_batch(&parsed, true)
 }
 
