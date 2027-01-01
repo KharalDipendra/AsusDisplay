@@ -1,6 +1,6 @@
 pkgbase = asusdisplay
 	pkgdesc = Control ASUS monitors over DDC/CI, a free alternative to ASUS DisplayWidget Center
-	pkgver = 1.2.1
+	pkgver = 1.3.0
 	pkgrel = 1
 	url = https://github.com/KharalDipendra/AsusDisplay
 	arch = x86_64
@@ -25,7 +25,7 @@ pkgbase = asusdisplay
 	optdepends = xprintidle: dim when idle on X11
 	options = !debug
 	options = !lto
-	source = asusdisplay-1.2.1.tar.gz::https://github.com/KharalDipendra/AsusDisplay/archive/refs/tags/v1.2.1.tar.gz
-	sha256sums = 4aa225edc8f9dbce21a28983f6b1a8a4e5b552e7f0c0d8c641cdd84e41961e71
+	source = asusdisplay-1.3.0.tar.gz::https://github.com/KharalDipendra/AsusDisplay/archive/refs/tags/v1.3.0.tar.gz
+	sha256sums = 00e1572e63803344e9573a6a7645cf12f2131255cde3450369173943253237cd
 
 pkgname = asusdisplay

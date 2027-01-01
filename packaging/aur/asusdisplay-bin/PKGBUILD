@@ -1,6 +1,6 @@
 # Maintainer: Dipendra Kharal <https://github.com/KharalDipendra>
 pkgname=asusdisplay-bin
-pkgver=1.2.1
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Control ASUS monitors over DDC/CI, a free alternative to ASUS DisplayWidget Center"
 arch=('x86_64')
@@ -31,7 +31,7 @@ provides=("asusdisplay=$pkgver")
 conflicts=('asusdisplay')
 options=('!debug' '!strip') # already stripped
 source=("$url/releases/download/v$pkgver/asusdisplay-v$pkgver-linux-x86_64.tar.gz")
-sha256sums=('77a1244275fabfdbb003f065eb5a1b55816dbb09a4bd94fdb6d2e1848723be3b')
+sha256sums=('39a17a4e92163f397de026c982db26c042fd784c544984b105a48685e27fd763')
 
 package() {
     cd "asusdisplay-v$pkgver-linux-x86_64"
