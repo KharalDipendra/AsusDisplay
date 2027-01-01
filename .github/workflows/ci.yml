@@ -37,7 +37,7 @@ jobs:
           done
 
           # Verify LF line endings on tracked text source/doc files
-          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' 'packaging/aur/*' | xargs -r grep -l $'\r'; then
+          if git ls-files '*.rs' '*.md' '*.toml' '*.yml' 'packaging/aur/*' 'data/monitors.json' | xargs -r grep -l $'\r'; then
             echo "CRLF line endings found (violates .gitattributes eol=lf)"; exit 1
           fi
 

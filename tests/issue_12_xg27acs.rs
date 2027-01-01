@@ -135,9 +135,11 @@ fn xg27acs_low_byte_gamma_reads_and_writes_low_byte() {
         let got = m.read(&f).unwrap();
         assert_eq!((got.text.as_str(), got.selected.as_deref()), (name, Some(name)));
     }
-    // Numeric inputs normalize to low byte; undeclared 2.5 is rejected without --force and written low-byte with --force.
+    // Numeric inputs normalize to low byte; malformed 0x7805 and undeclared 2.5 are rejected without --force.
     m.write(&f, "0x7800", false).unwrap();
     assert_eq!(bus.lock().unwrap().values[&0x72].current, 0x0078);
+    assert!(m.write(&f, "0x7805", false).is_err());
+    assert_eq!(f.choice_for(0x7805), None);
     assert!(m.write(&f, "2.5", false).is_err());
     m.write(&f, "2.5", true).unwrap();
     assert_eq!(bus.lock().unwrap().values[&0x72].current, 0x0096);
@@ -213,12 +215,18 @@ fn bare_72_gamma_keeps_high_byte_default_and_detects_low_byte_live_reading() {
     low.write(&f_low, "2.4", false).unwrap();
     assert_eq!(bus_low.lock().unwrap().values[&0x72].current, 0x008C);
 
-    // Bare `72` when locked (0x00FE / 0x00FE) => defaults to high byte.
+    // Bare `72` when locked (0x00FE / 0x00FE) => uses verified profile gamma if known (XG27ACS -> low byte), else defaults to high byte (PG32UCDM).
     let (mut locked, bus_locked) = make_monitor("PG32UCDM", "(vcp(72 EF FF))", &[(0x72, 0x00FE, 0x00FE), (0xEF, 0x00B1, 0x0207), (0xFF, 1, 100)]);
     let f_locked = locked.feature("gamma").unwrap();
     assert!(locked.read(&f_locked).unwrap().unavailable);
     locked.write(&f_locked, "2.2", false).unwrap();
     assert_eq!(bus_locked.lock().unwrap().values[&0x72].current, 0x7800);
+
+    let (mut locked_acs, bus_locked_acs) = make_monitor("XG27ACS", "(vcp(72 EF FF))", &[(0x72, 0x00FE, 0x00FE), (0xEF, 0x00B1, 0x0207), (0xFF, 1, 102)]);
+    let f_locked_acs = locked_acs.feature("gamma").unwrap();
+    assert!(locked_acs.read(&f_locked_acs).unwrap().unavailable);
+    locked_acs.write(&f_locked_acs, "2.2", false).unwrap();
+    assert_eq!(bus_locked_acs.lock().unwrap().values[&0x72].current, 0x0078);
 }
 
 // ============================================================================

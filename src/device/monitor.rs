@@ -11,7 +11,7 @@ pub use crate::protocol::parse_number;
 use crate::protocol::caps::{self, Capabilities};
 use crate::protocol::catalog::{self, Feature, Kind, ProductLine};
 use crate::protocol::edid::Edid;
-use crate::protocol::registry::{MonitorRegistry, ProfileMatch};
+use crate::protocol::registry::{GammaEncoding, MonitorRegistry, ProfileMatch};
 use crate::protocol::{Result, Vcp, format_fw_label, parse_bool};
 use crate::transport::Ddc;
 
@@ -118,7 +118,7 @@ impl Monitor {
     /// The older DisplayWidget code layout (see [`catalog::old_layout_features`]). An unreadable 0xEF never selects it: on a current
     /// monitor its crosshair code is Reset Mode.
     pub fn old_layout(&mut self) -> bool {
-        self.product_line == ProductLine::Gaming && self.edid.as_ref().is_some_and(|e| e.manufacturer == "AUS") && self.version().is_some_and(|v| !catalog::is_asus_vendor(v.current))
+        self.product_line == ProductLine::Gaming && self.edid.as_ref().is_some_and(|e| MonitorRegistry::global().is_asus_manufacturer(&e.manufacturer)) && self.version().is_some_and(|v| !catalog::is_asus_vendor(v.current))
             && self.capabilities().is_ok_and(|c| c.values(catalog::MODE).is_some_and(catalog::has_old_layout_modes))
     }
     /// Codes that undo, compare and profiles must not write. On the old layout only its own settings pass, since other codes mean something else there,
@@ -275,6 +275,13 @@ impl Monitor {
         let mut pending: BTreeMap<u8, u16> = values.iter().filter(|&(&c, _)| !self.is_blocked(c)).map(|(&c, &v)| (c, v)).collect();
         let old = self.old_layout();
         let (mut applied, mode_code) = (0usize, if self.product_line == ProductLine::ProArt { catalog::PROART_PRESET } else { catalog::MODE });
+        if old && pending.get(&catalog::OLD_BLUE_LIGHT) == Some(&0) {
+            pending.remove(&catalog::OLD_BLUE_LIGHT);
+            let cur = self.shadow[usize::from(catalog::OLD_BLUE_LIGHT)].map(|v| v.current).or_else(|| self.raw_get(catalog::OLD_BLUE_LIGHT).ok().map(|v| v.current));
+            if !(skip_unchanged && cur == Some(0)) {
+                self.raw_set(catalog::OLD_BLUE_LIGHT, 0)?; applied += 1; self.delay(1000);
+            }
+        }
         if let Some(target) = pending.remove(&mode_code) {
             let cur = self.shadow[usize::from(mode_code)].map(|v| v.current).or_else(|| self.raw_get(mode_code).ok().map(|v| v.current));
             let unchanged = cur == Some(target);
@@ -416,13 +423,16 @@ impl Monitor {
 
     /// Whether VCP `0x72` (Gamma) uses low-byte encoding (`0x0078`) rather than high-byte (`0x7800`).
     /// Low-byte caps (`72(50 64 78 8C A0)`, e.g. XG27ACS/PG39WCDM) choose low byte; high-byte caps (`72(5000 ...)`)
-    /// choose high byte; bare `72` caps inspect the live/cached reading and default to high byte (XG27ACDMS/ProArt).
+    /// choose high byte; bare `72` caps inspect the live/cached reading, then the verified profile, defaulting to high byte.
     fn gamma_low_byte(&mut self) -> bool {
         if let Ok(caps) = self.capabilities() && let Some(vals) = caps.values(catalog::GAMMA) && !vals.is_empty() {
             return vals.iter().all(|&v| v <= 0xFF);
         }
         let vcp = self.shadow[usize::from(catalog::GAMMA)].or_else(|| self.raw_get(catalog::GAMMA).ok());
-        vcp.is_some_and(|v| v.current > 0 && v.current <= 0xFF && v.current != 0xFE && (v.max >> 8) == 0)
+        if let Some(v) = vcp && v.current > 0 && v.current != 0xFE {
+            return v.current <= 0xFF && (v.max >> 8) == 0;
+        }
+        self.profile.gamma_encoding() == Some(GammaEncoding::LowByte)
     }
 
     fn choice_value(&mut self, f: &Feature, input: &str, force: bool) -> Result<u16> {
@@ -435,7 +445,7 @@ impl Monitor {
         if f.code == catalog::GAMMA && f.mask == 0xFF00 && (named.is_some() || !force) {
             let low = self.gamma_low_byte();
             value = if low {
-                if value > 0xFF { value >> 8 } else { value }
+                if value > 0xFF && (value & 0xFF) == 0 { value >> 8 } else { value }
             } else if value > 0 && value <= 0xFF {
                 value << 8
             } else {

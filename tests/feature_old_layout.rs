@@ -152,15 +152,37 @@ fn restoring_survives_what_the_monitor_changes_by_itself() {
 #[test]
 fn a_profile_from_the_other_kind_of_monitor_only_brings_standard_settings() {
     use asusdisplay::profiles::MonitorProfile;
-    let profile = |model: &str, v: &[(&str, u16)]| MonitorProfile { name: "P".into(), model: model.into(), vcp_values: v.iter().map(|&(c, n)| (c.to_string(), n)).collect(), asus_compat: Default::default() };
+    let profile = |model: &str, v: &[(&str, u16)], old_layout: Option<bool>| MonitorProfile { name: "P".into(), model: model.into(), vcp_values: v.iter().map(|&(c, n)| (c.to_string(), n)).collect(), asus_compat: Default::default(), old_layout };
     // Current monitor -> XG27UQ: its timer, FPS counter and KVM would become ASCR, the power light and Dynamic Dimming.
     let (mut m, bus) = xg27uq();
-    apply_profile(&mut m, &profile("XG27ACDMS", &[("0x10", 40), ("0x72", 0x6400), ("0xDC", 5), ("0xE4", 1), ("0xEA", 1), ("0xEE", 1), ("0xF3", 1)])).unwrap();
+    apply_profile(&mut m, &profile("XG27ACDMS", &[("0x10", 40), ("0x72", 0x6400), ("0xDC", 5), ("0xE4", 1), ("0xEA", 1), ("0xEE", 1), ("0xF3", 1)], None)).unwrap();
     assert_eq!(bus.lock().unwrap().sets, [(0x10, 40)]);
-    // XG27UQ -> current monitor.
+    // XG27UQ -> current monitor (both with 0xEC and without 0xEC via 0xDC >= 0x0B or explicit old_layout).
     let (mut m, bus) = monitor("XG27ACDMS", Some("(vcp(10 DC(01 05) E4(00 01) EE(00 01) EF))"), &[(0x10, 50, 100), (0xDC, 1, 10), (0xE4, 0, 5), (0xEE, 0, 1), (0xEF, 0xB1, 0x0217)]);
-    apply_profile(&mut m, &profile("ROG XG27UQ", &[("0x10", 40), ("0x95", 1920), ("0xDC", 0x11), ("0xE4", 1), ("0xEC", 1), ("0xEE", 30)])).unwrap();
+    apply_profile(&mut m, &profile("ROG XG27UQ", &[("0x10", 40), ("0x95", 1920), ("0xDC", 0x11), ("0xE4", 1), ("0xEC", 1), ("0xEE", 30)], None)).unwrap();
     assert_eq!(bus.lock().unwrap().sets, [(0x10, 40)]);
+    bus.lock().unwrap().sets.clear();
+    apply_profile(&mut m, &profile("ROG XG27UQ", &[("0x10", 45), ("0xDC", 0x11), ("0xE4", 1)], None)).unwrap();
+    assert_eq!(bus.lock().unwrap().sets, [(0x10, 45)]);
+    bus.lock().unwrap().sets.clear();
+    apply_profile(&mut m, &profile("XG27UQ", &[("0x10", 55), ("0xE4", 1)], Some(true))).unwrap();
+    assert_eq!(bus.lock().unwrap().sets, [(0x10, 55)]);
+}
+
+#[test]
+fn clearing_old_blue_light_happens_before_mode_restore() {
+    let (mut m, bus) = xg27uq();
+    bus.lock().unwrap().firmware = true;
+    set(&mut m, "mode", "user");
+    set(&mut m, "blue-light", "0");
+    let saved = m.capture_undo_snapshot();
+    set(&mut m, "blue-light", "2");
+    bus.lock().unwrap().sets.clear();
+    m.restore_compare_snapshot(&saved).unwrap();
+    let sets = bus.lock().unwrap().sets.clone();
+    let f0_pos = sets.iter().position(|&(c, v)| c == 0xF0 && v == 0).expect("0xF0=0 written");
+    let dc_pos = sets.iter().position(|&(c, v)| c == 0xDC && v == 0x0E).expect("0xDC=0x0E written");
+    assert!(f0_pos < dc_pos, "Blue Light must turn off before restoring GameVisual mode: {sets:?}");
 }
 
 #[test]
@@ -186,9 +208,11 @@ fn only_a_positive_match_selects_the_old_layout() {
         let (mut m, _) = monitor("ROG XG27UQ", caps, &values(ef));
         assert!(!m.old_layout() && private(&mut m) == 0, "{caps:?} {ef:?}");
     }
-    // Another maker's monitor never matches.
+    // Another maker's monitor never matches, while ASUS's legacy ACI maker ID does.
     let (mut m, _) = monitor_by("XYZ", "ROG XG27UQ", Some(XG27UQ_CAPS), XG27UQ_VALUES);
     assert!(!m.old_layout() && private(&mut m) == 0);
+    let (mut m, _) = monitor_by("ACI", "ROG XG27UQ", Some(XG27UQ_CAPS), XG27UQ_VALUES);
+    assert!(m.old_layout() && private(&mut m) > 0);
     // An ASUS vendor ID means the current layout whatever the modes look like (PG49WCD lists the old ones); so does a normal mode list.
     let current = "(vcp(10 DC(01 02 04 05 06 07 08) E3(00 01) EC(00 01) EF))";
     for (name, caps, ef) in [("PG49WCD", XG27UQ_CAPS, (0xB1, 0x0217)), ("XG27AQ", current, (0xB1, 0x0110)), ("XG27AQ", current, (0, 3))] {

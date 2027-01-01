@@ -349,10 +349,11 @@ impl WorkerState {
         self.write_and_keep(index, key, &choices[if wrap { (pos + step).rem_euclid(len) } else { (pos + step).clamp(0, len - 1) } as usize].name, false);
     }
 
-    /// Sends an OSD key, only where 0xEB is the OSD remote: on old-layout monitors it is the power key lock.
+    /// Sends an OSD key, only where 0xEB is confirmed as the OSD remote (not on old-layout monitors where 0xEB is the power key lock,
+    /// and never on unverified monitors whose capabilities couldn't be read).
     pub(crate) fn osd_operate(&mut self, index: usize, op: u16) -> bool {
         let Some(m) = self.monitors.get_mut(index) else { return false };
-        let res = if m.feature("osd").is_some() { m.set_vcp(0xEB, op) } else { Err("this monitor has no on-screen menu remote".into()) };
+        let res = if m.feature("osd").is_some_and(|f| m.support_reason(&f).is_none()) { m.set_vcp(0xEB, op) } else { Err("this monitor has no on-screen menu remote".into()) };
         if let Err(e) = &res { self.emit_status(format!("OSD command failed: {e}"), true); }
         res.is_ok()
     }
@@ -489,7 +490,7 @@ mod tests {
             for &(trigger, other, to) in &self.side_effects { if trigger == code && let Some(o) = v.get_mut(&other) { o.current = to; } }
             Ok(())
         }
-        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(prot(monitor)type(LCD)model(XG27ACDMS)vcp(10 12 1A DC(04 05) E6 EF FD(0029)))".into()) }
+        fn capabilities(&mut self) -> asusdisplay::Result<String> { Ok("(prot(monitor)type(LCD)model(XG27ACDMS)vcp(10 12 1A DC(04 05) E6 EB(00 01 02 03 04 05 06 07) EF FD(0029)))".into()) }
     }
 
     fn fake_monitor(id: &str, side_effects: Vec<(u8, u8, u16)>) -> Monitor {
@@ -571,15 +572,26 @@ mod tests {
     #[test]
     fn osd_keys_reach_current_monitors_but_never_an_old_layout_one() {
         // 0xEB is the OSD remote on current monitors but the power key lock on the XG27UQ (issue #11).
-        let values = [(0x10, 50, 100), (0xEB, 0, 1), (0xEF, 0xB1, 0x0217)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect();
+        // Unverified monitors whose capabilities couldn't be read must also never receive 0xEB.
+        struct NoCapsDdc(FakeDdc);
+        impl Ddc for NoCapsDdc {
+            fn get(&mut self, code: u8) -> asusdisplay::Result<Vcp> { self.0.get(code) }
+            fn set(&mut self, code: u8, value: u16) -> asusdisplay::Result<()> { self.0.set(code, value) }
+            fn capabilities(&mut self) -> asusdisplay::Result<String> { Err("no capabilities".into()) }
+        }
+        let values = [(0x10, 50, 100), (0xEB, 0, 1), (0xEF, 0xB1, 0x0217)].into_iter().map(|(c, current, max)| (c, Vcp { current, max })).collect::<HashMap<_, _>>();
         let edid = Edid { manufacturer: "AUS".into(), name: Some("XG27ACDMS".into()), serial: None };
-        let current = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] }), "current".into(), None, Some(edid), None);
-        let (mut st, _rx) = worker(vec![old_layout_monitor(), current]);
+        let current = Monitor::new(Box::new(FakeDdc { values: Arc::new(Mutex::new(values.clone())), side_effects: vec![] }), "current".into(), None, Some(edid), None);
+        let unverified_edid = Edid { manufacturer: "AUS".into(), name: Some("XG27UCS".into()), serial: None };
+        let unverified = Monitor::new(Box::new(NoCapsDdc(FakeDdc { values: Arc::new(Mutex::new(values)), side_effects: vec![] })), "unverified".into(), None, Some(unverified_edid), None);
+        let (mut st, _rx) = worker(vec![old_layout_monitor(), current, unverified]);
         assert!(st.osd_operate(1, 1));
         assert_eq!(st.monitors[1].get_vcp(0xEB).unwrap().current, 1);
         st.execute_hotkey(asusdisplay::hotkeys_config::HotkeyAction::EzOsdToggle, false);
         assert!(!st.osd_operate(0, 1) && st.ez_osd_open.is_none());
         assert_eq!(st.monitors[0].get_vcp(0xEB).unwrap().current, 0);
+        assert!(!st.osd_operate(2, 1));
+        assert_eq!(st.monitors[2].get_vcp(0xEB).unwrap().current, 0);
     }
 
     fn worker(monitors: Vec<Monitor>) -> (WorkerState, async_channel::Receiver<WorkerEvent>) {

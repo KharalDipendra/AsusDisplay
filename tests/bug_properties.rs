@@ -1359,6 +1359,7 @@ fn prop_class_f_profiles_safety_ordering_and_dwc() {
                 model: model.into(),
                 vcp_values,
                 asus_compat: BTreeMap::new(),
+                old_layout: None,
             };
 
             log.lock().unwrap().sets.clear();

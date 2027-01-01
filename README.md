@@ -168,7 +168,9 @@ cd AsusDisplay/packaging/aur/asusdisplay-bin
 makepkg -si
 ```
 
-They aren't on the AUR yet. Once they are, `yay -S asusdisplay-bin` will do the same.
+They aren't on the AUR yet. Once they are, `yay -S asusdisplay-bin` will do the same. After
+installing for the first time, reboot or run `sudo modprobe i2c-dev` once so `/dev/i2c-*` is
+available immediately.
 
 **Other distros (tarball):** download the `.tar.gz` above, extract it, and run `./install.sh`.
 

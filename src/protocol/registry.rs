@@ -319,6 +319,7 @@ impl<'a> ProfileMatch<'a> {
     pub fn is_self_calibration(&self) -> bool { self.model.is_some_and(|m| m.self_calibration) }
     pub fn has_clone_outputs(&self) -> bool { self.model.is_some_and(|m| m.clone_outputs) }
     pub fn usage_time_unit(&self) -> UsageTimeUnit { self.model.map_or(UsageTimeUnit::Hours, |m| m.usage_time_unit) }
+    pub fn gamma_encoding(&self) -> Option<GammaEncoding> { self.model.and_then(|m| m.gamma) }
     pub fn crosshair_extra(&self, crosshair: u16) -> u16 { self.model.and_then(|m| m.crosshair_extra.as_ref()).filter(|x| x.crosshairs.contains(&crosshair)).map_or(0, |x| x.add) }
     pub fn evidence(&self) -> Option<&'a str> { self.model.and_then(|m| m.evidence.as_deref()) }
     pub fn color_profile(&self) -> ColorProfile {

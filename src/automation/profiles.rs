@@ -8,7 +8,13 @@ const CORE_VCP_CODES: [u8; 7] = [0xDC, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A];
 const PIXEL_CLEANING_BIT: u16 = 0x0010;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MonitorProfile { pub name: String, pub model: String, pub vcp_values: BTreeMap<String, u16>, #[serde(default)] pub asus_compat: BTreeMap<String, i32> }
+pub struct MonitorProfile {
+    pub name: String,
+    pub model: String,
+    pub vcp_values: BTreeMap<String, u16>,
+    #[serde(default)] pub asus_compat: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub old_layout: Option<bool>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DwcExportJson {
@@ -83,7 +89,7 @@ pub fn parse_imported_profile(json: &str, fallback_name: &str) -> Result<Monitor
         if let Ok(v32) = i32::try_from(n) { asus_compat.insert(hex, v32); }
     }
     if vcp_values.is_empty() { return Err("no VCP values found in profile JSON".into()); }
-    Ok(MonitorProfile { name, model, vcp_values, asus_compat })
+    Ok(MonitorProfile { name, model, vcp_values, asus_compat, old_layout: None })
 }
 
 pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> {
@@ -116,14 +122,20 @@ pub fn capture_profile(mon: &mut Monitor, name: &str) -> Result<MonitorProfile> 
         }
     }
     if vcp_values.is_empty() && let Some(err) = last_err { return Err(err); }
-    Ok(MonitorProfile { name: name.into(), model: mon.model.clone(), vcp_values, asus_compat })
+    Ok(MonitorProfile { name: name.into(), model: mon.model.clone(), vcp_values, asus_compat, old_layout: Some(mon.old_layout()) })
 }
 
 pub fn apply_profile(mon: &mut Monitor, profile: &MonitorProfile) -> Result<usize> {
     let mut parsed: BTreeMap<u8, u16> = profile.vcp_values.iter().filter_map(|(k, &v)| Some((parse_vcp_code(k)?, v))).collect();
     // ASUS codes mean other things on the old DisplayWidget layout, so a profile from the other kind of monitor only brings standard settings.
-    // Only old-layout profiles hold 0xEC (the crosshair): on current monitors it's Reset Mode, which is never saved.
-    if !profile.model.eq_ignore_ascii_case(&mon.model) && parsed.contains_key(&catalog::OLD_CROSSHAIR) != mon.old_layout() {
+    let mon_old = mon.old_layout();
+    let same_model = catalog::bare_model(&profile.model).eq_ignore_ascii_case(catalog::bare_model(&mon.model));
+    let profile_old = profile.old_layout.unwrap_or_else(|| {
+        parsed.contains_key(&catalog::OLD_CROSSHAIR)
+            || parsed.keys().any(|&c| matches!(c, 0x95..=0x98))
+            || parsed.get(&catalog::MODE).is_some_and(|&v| (0x0B..=0xFF).contains(&v))
+    });
+    if (!same_model || profile.old_layout.is_some()) && profile_old != mon_old {
         parsed.retain(|&c, _| !catalog::is_private(c) && c != catalog::GAMMA && !catalog::OLD_GAMEPLUS.contains(&c));
     }
     mon.apply_vcp_batch(&parsed, true)
@@ -145,11 +157,11 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let vcp_values = BTreeMap::from([("0x10".into(), 50)]);
-        let p1 = MonitorProfile { name: "A/B".into(), model: "X".into(), vcp_values: vcp_values.clone(), asus_compat: BTreeMap::new() };
+        let p1 = MonitorProfile { name: "A/B".into(), model: "X".into(), vcp_values: vcp_values.clone(), asus_compat: BTreeMap::new(), old_layout: None };
         write_json(&tmp.join(format!("{}.json", sanitize_profile_name(&p1.name))), &p1).unwrap();
         assert!(find_profile_file(&tmp, "A:B").is_none() && find_profile_file(&tmp, "A/B").is_some());
         let custom = tmp.join("renamed_file.json");
-        write_json(&custom, &MonitorProfile { name: "Renamed".into(), model: "X".into(), vcp_values, asus_compat: BTreeMap::new() }).unwrap();
+        write_json(&custom, &MonitorProfile { name: "Renamed".into(), model: "X".into(), vcp_values, asus_compat: BTreeMap::new(), old_layout: None }).unwrap();
         assert_eq!(find_profile_file(&tmp, "renamed").map(|(p, _)| p), Some(custom));
         let _ = fs::remove_dir_all(&tmp);
     }

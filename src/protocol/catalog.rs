@@ -98,6 +98,7 @@ impl Feature {
     }
     pub fn choice_for(&self, value: u16) -> Option<&Choice> {
         if self.code == GAMMA {
+            if value > 0xFF && (value & 0xFF) != 0 { return None; }
             let b = gamma_byte(value);
             return self.choices.iter().find(|c| gamma_byte(c.raw) == b);
         }

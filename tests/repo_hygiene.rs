@@ -184,7 +184,10 @@ fn zero_crlf_in_tracked_source_and_docs() {
         root.join("Cargo.toml"),
         root.join("gui/Cargo.toml"),
         root.join("README.md"),
+        root.join("data/monitors.json"),
         root.join(".github/workflows/ci.yml"),
+        root.join(".github/workflows/aur.yml"),
+        root.join(".github/workflows/release.yml"),
         root.join("packaging/aur/asusdisplay/PKGBUILD"),
         root.join("packaging/aur/asusdisplay/.SRCINFO"),
         root.join("packaging/aur/asusdisplay-bin/PKGBUILD"),
@@ -193,6 +196,7 @@ fn zero_crlf_in_tracked_source_and_docs() {
     collect_files(&root.join("src"), &["rs"], &mut files);
     collect_files(&root.join("gui/src"), &["rs"], &mut files);
     collect_files(&root.join("tests"), &["rs"], &mut files);
+    collect_files(&root.join("examples"), &["rs"], &mut files);
     collect_files(&root.join("docs"), &["md"], &mut files);
 
     let mut offending = Vec::new();

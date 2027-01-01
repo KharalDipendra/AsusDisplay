@@ -41,9 +41,14 @@ pub fn generate_device_report(mon: &mut Monitor) -> String {
         Err(e) => ("unavailable".into(), Err(e)),
     };
 
+    let pm = mon.profile_match();
+    let profile_info = match pm.category() {
+        Some(cat) => format!("{:?} ({:?})", pm.trust, cat),
+        None => format!("{:?}", pm.trust),
+    };
     let _ = writeln!(out, "## Monitor Identity\n\n| Field | Value |\n|---|---|");
     let _ = writeln!(out, "| Model | {} |\n| Connector | {} |\n| Bus / ID | `{}` |", md_escape(&model), md_escape(&connector), md_escape(&id));
-    let _ = writeln!(out, "| Panel Type | {} |\n| ASUS Detected | {is_asus} (0xEF vendor: {is_asus_vcp}) |", md_escape(&panel));
+    let _ = writeln!(out, "| Panel Type | {} |\n| Registry Profile | {} |\n| ASUS Detected | {is_asus} (0xEF vendor: {is_asus_vcp}) |", md_escape(&panel), md_escape(&profile_info));
     let _ = writeln!(out, "| VCP Table | {table_kind} |\n| Firmware | {} |\n| Capabilities VCP Count | {caps_count} |", md_escape(&fw));
 
     let raw_body = caps_raw.unwrap_or_else(|e| format!("<unavailable: {e}>"));
