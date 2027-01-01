@@ -24,6 +24,7 @@ pkgbase = asusdisplay
 	optdepends = xorg-xrandr: match monitors to screens and rotate them on X11
 	optdepends = xprintidle: dim when idle on X11
 	options = !debug
+	options = !lto
 	source = asusdisplay-1.2.1.tar.gz::https://github.com/KharalDipendra/AsusDisplay/archive/refs/tags/v1.2.1.tar.gz
 	sha256sums = 4aa225edc8f9dbce21a28983f6b1a8a4e5b552e7f0c0d8c641cdd84e41961e71
 

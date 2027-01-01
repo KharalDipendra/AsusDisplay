@@ -28,7 +28,7 @@ optdepends=(
     'xorg-xrandr: match monitors to screens and rotate them on X11'
     'xprintidle: dim when idle on X11'
 )
-options=('!debug') # the release profile strips the binaries
+options=('!debug' '!lto') # release strips binaries; Arch GCC -flto breaks lld linking C shims (wayland-backend)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('4aa225edc8f9dbce21a28983f6b1a8a4e5b552e7f0c0d8c641cdd84e41961e71')
 
